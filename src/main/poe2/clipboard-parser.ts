@@ -261,22 +261,27 @@ function parseAdvancedHeader(line: string): AdvancedHeaderInfo | null {
     const inner = trimmed.slice(1, -1).trim()
     if (!inner) return null
 
+    // Only inspect the modifier-type prefix before any quoted affix name,
+    // tier/rank parenthetical, or dash tag separator so affix names like
+    // "of the Rune" or trailing tags cannot misclassify bucket/affixSide.
+    const kindPart = inner.split(/["—–(]|\s+-\s+/)[0].trim()
+
     const info: AdvancedHeaderInfo = {}
-    if (/\bPrefix\s+Modifier\b/i.test(inner)) {
+    if (/\bPrefix\s+Modifier\b/i.test(kindPart)) {
       info.affixSide = 'prefix'
-    } else if (/\bSuffix\s+Modifier\b/i.test(inner)) {
+    } else if (/\bSuffix\s+Modifier\b/i.test(kindPart)) {
       info.affixSide = 'suffix'
     }
 
-    if (/\bFractured\b/i.test(inner)) {
+    if (/\bFractured\b/i.test(kindPart)) {
       info.bucket = 'fractured'
-    } else if (/\bDesecrated\b/i.test(inner)) {
+    } else if (/\bDesecrated\b/i.test(kindPart)) {
       info.bucket = 'desecrated'
-    } else if (/\bImplicit\b/i.test(inner)) {
+    } else if (/\bImplicit\b/i.test(kindPart)) {
       info.bucket = 'implicit'
-    } else if (/\bEnchant\b/i.test(inner)) {
+    } else if (/\bEnchant\b/i.test(kindPart)) {
       info.bucket = 'enchant'
-    } else if (/\b(?:Rune|Soul\s+Core)\b/i.test(inner)) {
+    } else if (/\b(?:Rune|Soul\s+Core)\b/i.test(kindPart)) {
       info.bucket = 'rune'
     }
 
@@ -753,7 +758,8 @@ function parseWaystone(
   let sawAdvancedAffix = false
   let explicitPrefixCount: number | undefined
   let explicitSuffixCount: number | undefined
-  let sawModsSection = false
+  let unidentified = false
+  let sawExplicitModsSection = false
   const mods: string[] = []
 
   for (let i = 1; i < sections.length; i++) {
@@ -782,20 +788,27 @@ function parseWaystone(
     if (section.every((line) => BOILERPLATE_LINE_RE.test(line))) {
       for (const line of section) {
         if (/^Corrupted$/i.test(line)) corrupted = true
+        else if (/^Unidentified$/i.test(line)) unidentified = true
       }
       continue
     }
 
+    const hasModTagsOrHeaders = section.some(
+      (l) =>
+        parseAdvancedHeader(l) !== null ||
+        /\((?:implicit|enchant|rune|fractured|desecrated)\)\s*$/i.test(l)
+    )
     if (
       header.rarity === 'unique' &&
-      !section.some((l) => parseAdvancedHeader(l) !== null) &&
-      (sawModsSection || isLikelyFlavorTextSection(section))
+      !hasModTagsOrHeaders &&
+      (sawExplicitModsSection || unidentified || isLikelyFlavorTextSection(section))
     ) {
       continue
     }
 
     let inReminderBlock = false
-    let sectionAddedMod = false
+    let currentHeader: AdvancedHeaderInfo | null = null
+    let sectionAddedExplicitMod = false
 
     for (const line of section) {
       if (inReminderBlock) {
@@ -804,6 +817,10 @@ function parseWaystone(
       }
       if (/^Corrupted$/i.test(line)) {
         corrupted = true
+        continue
+      }
+      if (/^Unidentified$/i.test(line)) {
+        unidentified = true
         continue
       }
       if (BOILERPLATE_LINE_RE.test(line) || isReminderLine(line)) continue
@@ -837,6 +854,7 @@ function parseWaystone(
 
       const advHeader = parseAdvancedHeader(line)
       if (advHeader) {
+        currentHeader = advHeader
         if (advHeader.affixSide === 'prefix') {
           prefixesCount += 1
           sawAdvancedAffix = true
@@ -847,15 +865,24 @@ function parseWaystone(
         continue
       }
 
-      const { text } = extractLineTags(line)
+      const { text, tags } = extractLineTags(line)
       if (text) {
         mods.push(text)
-        sectionAddedMod = true
+        const isTaggedSpecial =
+          tags.has('enchant') ||
+          tags.has('implicit') ||
+          tags.has('rune') ||
+          tags.has('fractured') ||
+          tags.has('desecrated') ||
+          currentHeader?.bucket !== undefined
+        if (!isTaggedSpecial) {
+          sectionAddedExplicitMod = true
+        }
       }
     }
 
-    if (sectionAddedMod) {
-      sawModsSection = true
+    if (sectionAddedExplicitMod) {
+      sawExplicitModsSection = true
     }
   }
 
@@ -1093,14 +1120,103 @@ function getAffixLimits(itemClass: string, rarity: Poe2Rarity): {
   return { maxPrefixes: 0, maxSuffixes: 0 }
 }
 
+interface EquipmentPropertyState {
+  quality?: number
+  sockets: number
+  defences: NonNullable<ParsedEquipment['defences']>
+  physAvg: number
+  eleAvg: number
+  chaosAvg: number
+  aps?: number
+  critChance?: number
+  propertySpirit?: { value: number; augmented: boolean }
+}
+
+function consumeEquipmentPropertyLine(line: string, state: EquipmentPropertyState): boolean {
+  let m = /^Quality(?:\s*\([^)]+\))?:\s*\+?(\d+)%/i.exec(line)
+  if (m) {
+    state.quality = parseFiniteInt(m[1])
+    return true
+  }
+  m = /^Sockets:\s*(.+)$/i.exec(line)
+  if (m) {
+    state.sockets = parseSocketsCount(m[1])
+    return true
+  }
+  m = /^Armour:\s*(\d+)/i.exec(line)
+  if (m) {
+    state.defences.armour = parseFiniteInt(m[1])
+    return true
+  }
+  m = /^Evasion Rating:\s*(\d+)/i.exec(line)
+  if (m) {
+    state.defences.evasion = parseFiniteInt(m[1])
+    return true
+  }
+  m = /^Energy Shield:\s*(\d+)/i.exec(line)
+  if (m) {
+    state.defences.energyShield = parseFiniteInt(m[1])
+    return true
+  }
+  m = /^(?:Block chance|Chance to Block):\s*(\d+)%/i.exec(line)
+  if (m) {
+    state.defences.block = parseFiniteInt(m[1])
+    return true
+  }
+  m = /^Physical Damage:\s*(.+)$/i.exec(line)
+  if (m) {
+    state.physAvg += parseDamageRangesAverage(m[1])
+    return true
+  }
+  m = /^(?:Elemental|Fire|Cold|Lightning) Damage:\s*(.+)$/i.exec(line)
+  if (m) {
+    state.eleAvg += parseDamageRangesAverage(m[1])
+    return true
+  }
+  m = /^Chaos Damage:\s*(.+)$/i.exec(line)
+  if (m) {
+    state.chaosAvg += parseDamageRangesAverage(m[1])
+    return true
+  }
+  m = /^Attacks per Second:\s*(\d+(?:\.\d+)?)/i.exec(line)
+  if (m) {
+    state.aps = parseFiniteFloat(m[1])
+    return true
+  }
+  m = /^Critical (?:Hit|Strike) Chance:\s*(\d+(?:\.\d+)?)%/i.exec(line)
+  if (m) {
+    state.critChance = parseFiniteFloat(m[1])
+    return true
+  }
+  m = /^Spirit:\s*(\d+)/i.exec(line)
+  if (m) {
+    const val = parseFiniteInt(m[1])
+    if (val !== undefined) {
+      state.propertySpirit = { value: val, augmented: /\(augmented\)/i.test(line) }
+    }
+    return true
+  }
+  return EQUIPMENT_PROPERTY_RE.test(line) || FLASK_CHARM_PROPERTY_RE.test(line)
+}
+
 function isPropertiesSection(section: string[]): boolean {
   if (section.length === 0) return false
   let propertyCount = 0
+  let inReminderBlock = false
   for (const line of section) {
+    if (inReminderBlock) {
+      if (line.endsWith(')')) inReminderBlock = false
+      continue
+    }
+    if (isReminderLine(line)) continue
+    if (line.startsWith('(') && !line.endsWith(')')) {
+      inReminderBlock = true
+      continue
+    }
     if (
       EQUIPMENT_PROPERTY_RE.test(line) ||
       FLASK_CHARM_PROPERTY_RE.test(line) ||
-      (/^Grants Skill:/i.test(line) && !/\(implicit\)/i.test(line))
+      /^Grants Skill:/i.test(line)
     ) {
       propertyCount += 1
     } else {
@@ -1123,8 +1239,6 @@ function parseEquipment(
   sections: string[][]
 ): ParsedEquipment {
   let ilvl: number | undefined
-  let quality: number | undefined
-  let sockets = 0
   let corrupted = false
   let unidentified = false
   let mirrored = false
@@ -1138,13 +1252,13 @@ function parseEquipment(
   const fractured: string[] = []
   const desecrated: string[] = []
 
-  const defences: NonNullable<ParsedEquipment['defences']> = {}
-  let physAvg = 0
-  let eleAvg = 0
-  let chaosAvg = 0
-  let aps: number | undefined
-  let critChance: number | undefined
-  let propertySpirit: { value: number; augmented: boolean } | undefined
+  const propState: EquipmentPropertyState = {
+    sockets: 0,
+    defences: {},
+    physAvg: 0,
+    eleAvg: 0,
+    chaosAvg: 0
+  }
 
   const pendingAffixes: PendingAffix[] = []
   let sawExplicitSection = false
@@ -1161,15 +1275,20 @@ function parseEquipment(
 
     if (isOnlyMetadataLines(section, /^Sockets:/i)) {
       const m = /^Sockets:\s*(.+)$/i.exec(section[0])
-      if (m) sockets = parseSocketsCount(m[1])
+      if (m) propState.sockets = parseSocketsCount(m[1])
       continue
     }
 
     if (isPropertiesSection(section)) {
+      let inReminderBlock = false
       for (const line of section) {
-        let m = /^Quality(?:\s*\([^)]+\))?:\s*\+?(\d+)%/i.exec(line)
-        if (m) {
-          quality = parseFiniteInt(m[1])
+        if (inReminderBlock) {
+          if (line.endsWith(')')) inReminderBlock = false
+          continue
+        }
+        if (isReminderLine(line)) continue
+        if (line.startsWith('(') && !line.endsWith(')')) {
+          inReminderBlock = true
           continue
         }
         if (/^Grants Skill:/i.test(line)) {
@@ -1177,63 +1296,7 @@ function parseEquipment(
           if (text) implicits.push(text)
           continue
         }
-        m = /^Sockets:\s*(.+)$/i.exec(line)
-        if (m) {
-          sockets = parseSocketsCount(m[1])
-          continue
-        }
-        m = /^Armour:\s*(\d+)/i.exec(line)
-        if (m) {
-          defences.armour = parseFiniteInt(m[1])
-          continue
-        }
-        m = /^Evasion Rating:\s*(\d+)/i.exec(line)
-        if (m) {
-          defences.evasion = parseFiniteInt(m[1])
-          continue
-        }
-        m = /^Energy Shield:\s*(\d+)/i.exec(line)
-        if (m) {
-          defences.energyShield = parseFiniteInt(m[1])
-          continue
-        }
-        m = /^(?:Block chance|Chance to Block):\s*(\d+)%/i.exec(line)
-        if (m) {
-          defences.block = parseFiniteInt(m[1])
-          continue
-        }
-        m = /^Physical Damage:\s*(.+)$/i.exec(line)
-        if (m) {
-          physAvg += parseDamageRangesAverage(m[1])
-          continue
-        }
-        m = /^(?:Elemental|Fire|Cold|Lightning) Damage:\s*(.+)$/i.exec(line)
-        if (m) {
-          eleAvg += parseDamageRangesAverage(m[1])
-          continue
-        }
-        m = /^Chaos Damage:\s*(.+)$/i.exec(line)
-        if (m) {
-          chaosAvg += parseDamageRangesAverage(m[1])
-          continue
-        }
-        m = /^Attacks per Second:\s*(\d+(?:\.\d+)?)/i.exec(line)
-        if (m) {
-          aps = parseFiniteFloat(m[1])
-          continue
-        }
-        m = /^Critical (?:Hit|Strike) Chance:\s*(\d+(?:\.\d+)?)%/i.exec(line)
-        if (m) {
-          critChance = parseFiniteFloat(m[1])
-          continue
-        }
-        m = /^Spirit:\s*(\d+)/i.exec(line)
-        if (m) {
-          const val = parseFiniteInt(m[1])
-          if (val !== undefined) {
-            propertySpirit = { value: val, augmented: /\(augmented\)/i.test(line) }
-          }
-        }
+        consumeEquipmentPropertyLine(line, propState)
       }
       continue
     }
@@ -1263,7 +1326,8 @@ function parseEquipment(
 
     let currentHeader: AdvancedHeaderInfo | null = null
     let currentAffix: PendingAffix | null = null
-    let sectionAddedExplicitLike = false
+    let sectionAddedExplicit = false
+    let sectionConsumedProperty = false
     let inReminderBlock = false
 
     for (const rawLine of section) {
@@ -1288,6 +1352,15 @@ function parseEquipment(
         inReminderBlock = true
         continue
       }
+      if (/^Item Level:/i.test(rawLine)) {
+        const parsedIlvl = parseItemLevel([rawLine])
+        if (parsedIlvl !== undefined) ilvl = parsedIlvl
+        continue
+      }
+      if (consumeEquipmentPropertyLine(rawLine, propState)) {
+        sectionConsumedProperty = true
+        continue
+      }
 
       const advHeader = parseAdvancedHeader(rawLine)
       if (advHeader) {
@@ -1300,7 +1373,6 @@ function parseEquipment(
             lines: []
           }
           pendingAffixes.push(currentAffix)
-          sectionAddedExplicitLike = true
         } else {
           currentAffix = null
         }
@@ -1315,7 +1387,11 @@ function parseEquipment(
         bucket = 'enchant'
       } else if (tags.has('rune') || currentHeader?.bucket === 'rune') {
         bucket = 'rune'
-      } else if (tags.has('implicit') || currentHeader?.bucket === 'implicit') {
+      } else if (
+        tags.has('implicit') ||
+        currentHeader?.bucket === 'implicit' ||
+        /^Grants Skill:/i.test(text)
+      ) {
         bucket = 'implicit'
       } else if (tags.has('fractured') || currentHeader?.bucket === 'fractured') {
         bucket = 'fractured'
@@ -1338,15 +1414,13 @@ function parseEquipment(
           break
         case 'fractured':
           fractured.push(text)
-          sectionAddedExplicitLike = true
           break
         case 'desecrated':
           desecrated.push(text)
-          sectionAddedExplicitLike = true
           break
         case 'explicit':
           explicits.push(text)
-          sectionAddedExplicitLike = true
+          sectionAddedExplicit = true
           break
       }
 
@@ -1355,7 +1429,7 @@ function parseEquipment(
       }
     }
 
-    if (sectionAddedExplicitLike) {
+    if (sectionAddedExplicit && !sectionConsumedProperty) {
       sawExplicitSection = true
     }
   }
@@ -1388,20 +1462,24 @@ function parseEquipment(
   }
 
   let weaponDps: ParsedEquipment['weaponDps']
-  if (aps !== undefined && aps > 0 && (physAvg > 0 || eleAvg > 0 || chaosAvg > 0)) {
+  if (
+    propState.aps !== undefined &&
+    propState.aps > 0 &&
+    (propState.physAvg > 0 || propState.eleAvg > 0 || propState.chaosAvg > 0)
+  ) {
     weaponDps = {
-      physical: round1(physAvg * aps),
-      elemental: round1(eleAvg * aps),
-      chaos: round1(chaosAvg * aps),
-      total: round1((physAvg + eleAvg + chaosAvg) * aps),
-      aps
+      physical: round1(propState.physAvg * propState.aps),
+      elemental: round1(propState.eleAvg * propState.aps),
+      chaos: round1(propState.chaosAvg * propState.aps),
+      total: round1((propState.physAvg + propState.eleAvg + propState.chaosAvg) * propState.aps),
+      aps: propState.aps
     }
-    if (critChance !== undefined) weaponDps.critChance = critChance
+    if (propState.critChance !== undefined) weaponDps.critChance = propState.critChance
   }
 
   const { resistances, attributes, spirit } = extractEquipmentStats(
     [...implicits, ...explicits, ...enchants, ...runes, ...fractured, ...desecrated],
-    propertySpirit
+    propState.propertySpirit
   )
 
   const result: ParsedEquipment = {
@@ -1412,7 +1490,7 @@ function parseEquipment(
     name: header.name,
     baseType: header.baseType,
     slotCandidates: resolveSlotCandidates(header.itemClass),
-    sockets,
+    sockets: propState.sockets,
     runes,
     enchants,
     requirements,
@@ -1424,13 +1502,13 @@ function parseEquipment(
   }
 
   if (ilvl !== undefined) result.ilvl = ilvl
-  if (quality !== undefined) result.quality = quality
+  if (propState.quality !== undefined) result.quality = propState.quality
   if (anoint !== undefined) result.anoint = anoint
   if (unidentified) result.unidentified = true
   if (mirrored) result.mirrored = true
   if (advancedAffixes) result.advancedAffixes = advancedAffixes
   if (weaponDps) result.weaponDps = weaponDps
-  if (Object.keys(defences).length > 0) result.defences = defences
+  if (Object.keys(propState.defences).length > 0) result.defences = propState.defences
   if (resistances) result.resistances = resistances
   if (attributes) result.attributes = attributes
   if (spirit !== undefined) result.spirit = spirit

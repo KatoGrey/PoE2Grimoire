@@ -1223,5 +1223,146 @@ describe('PoE 2 clipboard parser — additional real-world variations', () => {
     expect(parsedSceptre.implicits).toEqual(['Grants Skill: Level 16 Skeletal Warrior'])
     expect(parsedSceptre.explicits).toEqual(['+2 to Level of all Minion Skills'])
   })
+
+  it('preserves explicit mods on an instilled Unique Waystone with preceding enchant section and strips flavor text', () => {
+    const uniqueWaystone = [
+      'Item Class: Waystones',
+      'Rarity: Unique',
+      'The Fractured Lake',
+      'Waystone (Tier 14)',
+      '--------',
+      'Waystone Tier: 14',
+      'Waystone Drop Chance: +150% (augmented)',
+      '--------',
+      'Item Level: 81',
+      '--------',
+      'Players in Area are 30% Delirious (enchant)',
+      '--------',
+      'Area contains two Unique Bosses',
+      'Monsters deal 35% of Damage as Extra Cold',
+      '--------',
+      'Beneath the mirror lies only silence.',
+      '--------',
+      'Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.'
+    ].join('\n')
+
+    const parsed = parsePoe2Clipboard(uniqueWaystone) as ParsedWaystone
+    expect(parsed.kind).toBe('waystone')
+    expect(parsed.rarity).toBe('unique')
+    expect(parsed.tier).toBe(14)
+    expect(parsed.waystoneDropChance).toBe(150)
+    expect(parsed.mods).toEqual([
+      'Players in Area are 30% Delirious',
+      'Area contains two Unique Bosses',
+      'Monsters deal 35% of Damage as Extra Cold'
+    ])
+    expect(parsed.mods.some((m) => m.includes('silence'))).toBe(false)
+  })
+
+  it('preserves explicit mods on Unique equipment preceded by tagged fractured/desecrated sections while still stripping flavor text', () => {
+    const uniqueBody = [
+      'Item Class: Body Armours',
+      'Rarity: Unique',
+      'Abyssal Shroud',
+      'Tattered Robe',
+      '--------',
+      'Energy Shield: 150',
+      '--------',
+      'Item Level: 78',
+      '--------',
+      '+25% to Chaos Resistance (desecrated)',
+      '--------',
+      '+110 to maximum Energy Shield',
+      '50% of Maximum Life Converted to Energy Shield',
+      '--------',
+      'Woven from the quiet between heartbeats.'
+    ].join('\n')
+
+    const parsed = parsePoe2Clipboard(uniqueBody) as ParsedEquipment
+    expect(parsed.kind).toBe('equipment')
+    expect(parsed.rarity).toBe('unique')
+    expect(parsed.desecrated).toEqual(['+25% to Chaos Resistance'])
+    expect(parsed.explicits).toEqual([
+      '+110 to maximum Energy Shield',
+      '50% of Maximum Life Converted to Energy Shield'
+    ])
+    expect(parsed.explicits.some((m) => m.includes('heartbeats'))).toBe(false)
+    expect(parsed.resistances).toEqual({ chaos: 25 })
+  })
+
+  it('parses properties even when Spirit/defences share a section with tagged Grants Skill, reminders, or unrecognized property lines', () => {
+    const sceptreMixed = [
+      'Item Class: Sceptres',
+      'Rarity: Rare',
+      'Rattle Crown',
+      'Rattling Sceptre',
+      '--------',
+      'Spirit: 100',
+      '(Spirit is reserved by Persistent Skills)',
+      'Grants Skill: Level 12 Skeletal Warrior (implicit)',
+      '--------',
+      'Item Level: 76',
+      '--------',
+      '+3 to Level of all Minion Skills'
+    ].join('\n')
+
+    const parsedSceptre = parsePoe2Clipboard(sceptreMixed) as ParsedEquipment
+    expect(parsedSceptre.spirit).toBe(100)
+    expect(parsedSceptre.implicits).toEqual(['Grants Skill: Level 12 Skeletal Warrior'])
+    expect(parsedSceptre.explicits).toEqual(['+3 to Level of all Minion Skills'])
+
+    const shieldWithUnknownProp = [
+      'Item Class: Shields',
+      'Rarity: Rare',
+      'Aegis Bastion',
+      'Expert Stone Tower Shield',
+      '--------',
+      'Quality: +20% (augmented)',
+      'Block chance: 26% (augmented)',
+      'Armour: 420 (augmented)',
+      'Unrecognized Future Stat: 99',
+      '--------',
+      'Item Level: 80',
+      '--------',
+      '+95 to maximum Life'
+    ].join('\n')
+
+    const parsedShield = parsePoe2Clipboard(shieldWithUnknownProp) as ParsedEquipment
+    expect(parsedShield.quality).toBe(20)
+    expect(parsedShield.defences).toEqual({ block: 26, armour: 420 })
+    expect(parsedShield.explicits).toContain('+95 to maximum Life')
+    expect(parsedShield.explicits.some((l) => /^Quality:|^Block chance:|^Armour:/i.test(l))).toBe(false)
+  })
+
+  it('does not misroute Ctrl+Alt+C Prefix/Suffix modifiers whose name or tags contain Rune/Enchant/Implicit words', () => {
+    const ring = [
+      'Item Class: Rings',
+      'Rarity: Rare',
+      'Runic Loop',
+      'Amethyst Ring',
+      '--------',
+      'Item Level: 82',
+      '--------',
+      '{ Prefix Modifier "Enchanted" (Tier: 1) — Mana }',
+      '+85(80-89) to maximum Mana',
+      '{ Suffix Modifier "of the Rune" (Tier: 2) — Chaos }',
+      '+23(20-25)% to Chaos Resistance'
+    ].join('\n')
+
+    const parsed = parsePoe2Clipboard(ring) as ParsedEquipment
+    expect(parsed.kind).toBe('equipment')
+    expect(parsed.runes).toEqual([])
+    expect(parsed.enchants).toEqual([])
+    expect(parsed.explicits).toEqual(['+85 to maximum Mana', '+23% to Chaos Resistance'])
+    expect(parsed.resistances).toEqual({ chaos: 23 })
+    expect(parsed.advancedAffixes).toEqual({
+      prefixes: [{ name: 'Enchanted', tier: 1, text: '+85 to maximum Mana' }],
+      suffixes: [{ name: 'of the Rune', tier: 2, text: '+23% to Chaos Resistance' }],
+      maxPrefixes: 3,
+      maxSuffixes: 3,
+      openPrefixes: 2,
+      openSuffixes: 2
+    })
+  })
 })
 
