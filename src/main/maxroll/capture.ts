@@ -168,6 +168,7 @@ function parsePlannerData(raw: unknown): Poe2PlannerData | undefined {
 }
 
 function unwrapPlannerObject(raw: unknown): Obj | undefined {
+  if (isObj(raw) && 'id' in raw && 'data' in raw) return raw
   const route = routeData(raw, PLANNER_ROUTES, 'profile')
   if (route && isObj(route.profile)) return route.profile
   return isObj(raw) ? raw : undefined
@@ -490,7 +491,11 @@ export function attachPlannerToGuide(guide: GuideDoc, rawPlanner: unknown, now: 
     capturedAt: now
   }
 
-  if (defaultVariant !== undefined) merged.defaultVariant = defaultVariant
+  if (defaultVariant !== undefined) {
+    merged.defaultVariant = defaultVariant
+  } else {
+    delete merged.defaultVariant
+  }
   if (!merged.className && classInfo.className) merged.className = classInfo.className
   if (!merged.ascendancy && classInfo.ascendancy) merged.ascendancy = classInfo.ascendancy
   if (!merged.patch && profile.patch) merged.patch = profile.patch

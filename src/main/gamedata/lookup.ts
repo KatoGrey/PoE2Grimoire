@@ -211,10 +211,10 @@ function humanizeSnakeStat(raw: string): string {
 }
 
 function humanizeGemLeaf(leaf: string, fromGemPath: boolean): string {
-  const isSupportLeaf = /^Support(?:Gem)?[A-Z]/i.test(leaf)
+  const isSupportLeaf = /^Support(?:Gem)?(?:[A-Z_]|$)/.test(leaf) || /_support\b/i.test(leaf)
   let body = leaf.replace(/^(?:SupportGem|SkillGem|SpiritGem|MetaGem)/i, '')
   if (body === leaf && fromGemPath) {
-    body = leaf.replace(/^(?:Support|Gem)/i, '')
+    body = leaf.replace(/^(?:Support|Gem)(?=[A-Z_])/, '')
   }
   if (!body) body = leaf
   const words = splitIdentifierWords(body)
@@ -332,9 +332,12 @@ export function formatIconUrl(key: string | undefined): string | undefined {
 }
 
 function inferGemKindFromId(id: string): GemKind {
-  if (/(?:SupportGem|^Support[A-Z]|_support\b)/i.test(id)) return 'support'
-  if (/(?:MetaGem|CastOn|CastWhile)/i.test(id)) return 'meta'
-  if (/(?:SpiritGem|Persistent|Aura|Herald|Blasphemy)/i.test(id)) return 'spirit'
+  const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
+  if (/^Support(?:Gem)?(?:[A-Z_]|$)/.test(leaf) || /SupportGem/i.test(leaf) || /_support\b/i.test(leaf)) {
+    return 'support'
+  }
+  if (/(?:MetaGem|CastOn|CastWhile)/i.test(leaf)) return 'meta'
+  if (/(?:SpiritGem|Persistent|Aura|Herald|Blasphemy)/i.test(leaf)) return 'spirit'
   return 'active'
 }
 
@@ -583,13 +586,16 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
   const gemsByLowerId = new Map<string, ResolvedGemInfo>()
   const gemsByName = new Map<string, ResolvedGemInfo>()
 
+  const isMetadataId = (value: string): boolean => /^Metadata\//i.test(value)
+
   const registerGem = (rawKey: string, entry: Obj, hintKind?: GemKind): void => {
-    const id = nonEmpty(entry.id) ?? nonEmpty(entry.base_item) ?? rawKey
+    const baseItem = nonEmpty(entry.base_item)
+    const id = nonEmpty(entry.id) ?? baseItem ?? rawKey
     const name = nonEmpty(entry.name) ?? nonEmpty(entry.display_name) ?? (humanizeMetadataId(id) || 'Unknown Gem')
     const tags = mapTags(entry.gem_tags ?? entry.tags)
     const lowerTags = new Set(tags.map((t) => t.toLowerCase()))
     const spiritCost = finiteNum(entry.spiritCost ?? entry.spirit_cost ?? entry.spirit ?? entry.reservation)
-    const acq = findAcq(id) ?? findAcq(name)
+    const acq = findAcq(id) ?? (baseItem ? findAcq(baseItem) : undefined) ?? findAcq(name)
 
     let kind: GemKind
     if (
@@ -628,9 +634,13 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     const uncutTier = finiteNum(entry.uncutTier ?? entry.tier) ?? acq?.tier
     const requiredLevel = finiteNum(entry.requiredLevel ?? entry.required_level ?? entry.reqLevel) ?? acq?.requiredLevel
 
-    const prev = gemsById.get(id) ?? gemsByLowerId.get(id.toLowerCase())
+    const prev =
+      gemsById.get(id) ??
+      gemsByLowerId.get(id.toLowerCase()) ??
+      (baseItem ? gemsById.get(baseItem) ?? gemsByLowerId.get(baseItem.toLowerCase()) : undefined)
+    const canonicalId = isMetadataId(id) ? id : prev && isMetadataId(prev.id) ? prev.id : prev?.id ?? id
     const merged: ResolvedGemInfo = {
-      id: prev?.id ?? id,
+      id: canonicalId,
       name: nonEmpty(entry.name) ?? nonEmpty(entry.display_name) ?? prev?.name ?? name,
       kind: prev && prev.kind !== 'active' && kind === 'active' ? prev.kind : kind,
       attribute: attribute !== 'none' ? attribute : prev?.attribute ?? 'none',
@@ -645,19 +655,28 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     const finalIcon = icon ?? prev?.icon
     if (finalIcon !== undefined) merged.icon = finalIcon
 
-    gemsById.set(merged.id, merged)
-    gemsByLowerId.set(merged.id.toLowerCase(), merged)
-    gemsByLowerId.set(rawKey.toLowerCase(), merged)
+    const canWrite = (existing: ResolvedGemInfo | undefined): boolean =>
+      !existing || !isMetadataId(existing.id) || isMetadataId(merged.id)
+
+    if (canWrite(gemsById.get(merged.id))) {
+      gemsById.set(merged.id, merged)
+      gemsByLowerId.set(merged.id.toLowerCase(), merged)
+    }
+    if (canWrite(gemsByLowerId.get(rawKey.toLowerCase()))) {
+      gemsByLowerId.set(rawKey.toLowerCase(), merged)
+    }
     if (merged.id.includes('/')) {
       const leaf = merged.id.slice(merged.id.lastIndexOf('/') + 1).toLowerCase()
-      if (leaf && !gemsByLowerId.has(leaf)) gemsByLowerId.set(leaf, merged)
+      if (leaf && canWrite(gemsByLowerId.get(leaf))) gemsByLowerId.set(leaf, merged)
     }
-    const baseItem = nonEmpty(entry.base_item)
-    if (baseItem) {
+    if (baseItem && canWrite(gemsById.get(baseItem))) {
       gemsById.set(baseItem, merged)
       gemsByLowerId.set(baseItem.toLowerCase(), merged)
     }
-    gemsByName.set(merged.name.toLowerCase(), merged)
+    const nameKey = merged.name.toLowerCase()
+    if (canWrite(gemsByName.get(nameKey))) {
+      gemsByName.set(nameKey, merged)
+    }
   }
 
   const grantedEffectsMap = isObj(data.granted_effects) ? data.granted_effects : {}
@@ -678,17 +697,18 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     }
   }
 
+  // Register least-specific to most-specific so canonical Metadata/ item entries take precedence.
+  for (const [k, entry] of iterEntries(data.active_skills)) {
+    registerGem(k, entry, 'active')
+  }
+  for (const [k, entry] of iterEntries(data.granted_effects)) {
+    registerGem(k, mergeGemLinks(entry))
+  }
   for (const [k, entry] of iterEntries(data.items)) {
     const cls = nonEmpty(entry.item_class ?? entry.itemClass) ?? ''
     if (/\/gems\//i.test(k) || /gem/i.test(cls) || entry.granted_effect !== undefined) {
       registerGem(k, mergeGemLinks(entry))
     }
-  }
-  for (const [k, entry] of iterEntries(data.granted_effects)) {
-    registerGem(k, mergeGemLinks(entry))
-  }
-  for (const [k, entry] of iterEntries(data.active_skills)) {
-    registerGem(k, entry, 'active')
   }
 
   /* 5. Item Bases index */

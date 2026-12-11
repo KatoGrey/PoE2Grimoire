@@ -191,6 +191,8 @@ describe('GameDataLookup — graceful fallbacks on empty or partial data (Review
     )
     expect(empty.humanizeMetadataId('Metadata/Items/Gems/MetaGemCastOnShock')).toBe('Cast on Shock')
     expect(empty.humanizeMetadataId('Metadata/Items/Gems/SkillGemChosenOne')).toBe('Chosen One')
+    expect(empty.humanizeMetadataId('Metadata/Items/Gems/SupportArcaneTempo')).toBe('Arcane Tempo')
+    expect(empty.humanizeMetadataId('Metadata/Items/Gems/SupportiveStrikeOne')).toBe('Supportive Strike One')
   })
 
   it('returns readable fallback objects from gemById, itemBase, and modLabel when data.min.json is not loaded', () => {
@@ -216,6 +218,14 @@ describe('GameDataLookup — graceful fallbacks on empty or partial data (Review
     const meta = empty.gemById('Metadata/Items/Gems/MetaGemCastOnShock')
     expect(meta.name).toBe('Cast on Shock')
     expect(meta.kind).toBe('meta')
+
+    const pathPrefixedSupport = empty.gemById('Metadata/Items/Gems/SupportArcaneTempo')
+    expect(pathPrefixedSupport.name).toBe('Arcane Tempo')
+    expect(pathPrefixedSupport.kind).toBe('support')
+
+    const supportiveActive = empty.gemById('Metadata/Items/Gems/SupportiveStrikeOne')
+    expect(supportiveActive.name).toBe('Supportive Strike One')
+    expect(supportiveActive.kind).toBe('active')
 
     const rune = empty.itemBase('Metadata/Items/SoulCores/RuneLightningGreater')
     expect(rune.name).toBe('Greater Lightning Rune')
@@ -375,6 +385,8 @@ describe('GameDataLookup — full bundle resolution', () => {
         },
         granted_effects: {
           FrostboltPlayer: {
+            id: 'FrostboltPlayer',
+            base_item: 'Metadata/Items/Gems/SkillGemFrostbolt',
             active_skill: 'frostbolt',
             stat_requirements: { int: 100 }
           }
@@ -433,6 +445,7 @@ describe('GameDataLookup — full bundle resolution', () => {
       icon: 'https://assets-ng.maxroll.gg/poe2/icons/gems/frostbolt.webp',
       tags: ['Cold', 'Spell']
     })
+    expect(splitLookup.gemByName('Frostbolt')).toEqual(frostbolt)
 
     expect(splitLookup.passiveNode(9001)).toEqual({
       id: 9001,

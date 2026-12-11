@@ -321,6 +321,21 @@ describe('guideFromPlannerResponse', () => {
     expect(doc!.profile!.data.profiles[1].skills?.steps?.[0].name).toBe('Act 1')
   })
 
+  it('does not mis-unwrap a direct planner response when user or data contains a nested profile object', () => {
+    const raw = {
+      ...makePlannerApiResponse(true),
+      user: {
+        username: 'CrouchingTuna',
+        profile: { avatar: 'https://assets-ng.maxroll.gg/avatars/tuna.webp' }
+      }
+    }
+    const doc = guideFromPlannerResponse(raw, 'https://maxroll.gg/poe2/planner/ir20u90w#1', NOW)
+    expect(doc).not.toBeNull()
+    expect(doc!.key).toBe('planner:ir20u90w')
+    expect(doc!.author).toBe('CrouchingTuna')
+    expect(doc!.defaultVariant).toBe(1)
+  })
+
   it('returns null cleanly when data JSON is malformed or required fields are missing', () => {
     const url = 'https://maxroll.gg/poe2/planner/bad'
     expect(guideFromPlannerResponse(null, url, NOW)).toBeNull()
@@ -380,6 +395,32 @@ describe('guideFromRemixData & attachPlannerToGuide', () => {
     const wrongPlanner = { ...makePlannerApiResponse(true), id: 'different99' }
     expect(attachPlannerToGuide(baseGuide, wrongPlanner, NOW + 1000)).toBe(baseGuide)
     expect(attachPlannerToGuide(baseGuide, { broken: true }, NOW + 1000)).toBe(baseGuide)
+  })
+
+  it('clears stale pre-attach defaultVariant hint when attached planner has no visible variants', () => {
+    const baseGuide = guideFromLoaderData(
+      makeGuideRemixContext({ embedProfile: false }),
+      'https://maxroll.gg/poe2/build-guides/arc-stormweaver-build-guide',
+      NOW
+    )!
+    expect(baseGuide.defaultVariant).toBe(1)
+
+    const allHiddenPlanner = {
+      ...makePlannerApiResponse(false),
+      data: {
+        items: {},
+        profiles: [
+          { id: 'hidden-1', name: 'Draft 1', hidden: true },
+          { id: 'hidden-2', name: 'Draft 2', hidden: true }
+        ]
+      }
+    }
+
+    const merged = attachPlannerToGuide(baseGuide, allHiddenPlanner, NOW + 2000)
+    expect(merged.profile?.id).toBe('ir20u90w')
+    expect(merged.defaultVariant).toBeUndefined()
+    expect('defaultVariant' in merged).toBe(false)
+    expect(baseGuide.defaultVariant).toBe(1)
   })
 })
 
