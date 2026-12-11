@@ -556,4 +556,54 @@ describe('Item Verdict Engine (evaluateItemVerdict)', () => {
       ringVerdict.warnings.some((w) => /Intelligence to 140/i.test(w) && /Archmage Robe/i.test(w))
     ).toBe(true)
   })
+
+  it('routes skill-level priorities without "all" or "skill_gem_level" through matchSkillLevelPriority', () => {
+    const sheet = makeSheet([
+      makeBuildGear('Weapon', {
+        name: 'Lightning Wand',
+        priority: {
+          required: [
+            makePriority('trade_lightning_level', '# to Level of Lightning Spell Skills', true, 1, 2)
+          ],
+          optional: []
+        }
+      })
+    ])
+
+    // Exact category mod with "all"
+    const lightningWand = makeEquipment({
+      itemClass: 'Wands',
+      name: 'Sparkling Wand',
+      baseType: 'Attuned Wand',
+      slotCandidates: ['Weapon'],
+      explicits: ['+2 to Level of all Lightning Spell Skills']
+    })
+    const lightningVerdict = evaluateItemVerdict(lightningWand, sheet)
+    expect(lightningVerdict.matchedRequired.map((s) => s.id)).toEqual(['trade_lightning_level'])
+    expect(lightningVerdict.verdict).toBe('upgrade')
+
+    // Broader "+2 to Level of all Spell Skills" also satisfies Lightning Spell Skills (proves matchSkillLevelPriority ran)
+    const spellWand = makeEquipment({
+      itemClass: 'Wands',
+      name: 'Arcane Wand',
+      baseType: 'Attuned Wand',
+      slotCandidates: ['Weapon'],
+      explicits: ['+2 to Level of all Spell Skills']
+    })
+    const spellVerdict = evaluateItemVerdict(spellWand, sheet)
+    expect(spellVerdict.matchedRequired.map((s) => s.id)).toEqual(['trade_lightning_level'])
+    expect(spellVerdict.verdict).toBe('upgrade')
+
+    // Incompatible element must NOT match
+    const fireWand = makeEquipment({
+      itemClass: 'Wands',
+      name: 'Ember Wand',
+      baseType: 'Attuned Wand',
+      slotCandidates: ['Weapon'],
+      explicits: ['+4 to Level of all Fire Spell Skills']
+    })
+    const fireVerdict = evaluateItemVerdict(fireWand, sheet)
+    expect(fireVerdict.matchedRequired).toEqual([])
+    expect(fireVerdict.verdict).toBe('sell')
+  })
 })

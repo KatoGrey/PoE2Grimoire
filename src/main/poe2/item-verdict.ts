@@ -226,7 +226,7 @@ function matchSkillLevelPriority(labelLower: string, allMods: string[]): { match
   let total = 0
 
   for (const mod of allMods) {
-    const m = /([+-]?\d+)\s+to\s+Level\s+of\s+all\s+([a-z\s]*?)Skills?\b/i.exec(mod)
+    const m = /([+-]?\d+)\s+to\s+Level\s+of\s+(?:all\s+)?([a-z\s]*?)Skills?\b/i.exec(mod)
     if (!m) continue
     const modTokens = m[2]
       .trim()
@@ -388,7 +388,7 @@ function matchesPriorityStat(
   }
 
   // 4. Skill gem levels
-  if (/level\s+of\s+all\b.*skills?|skill_gem_level/i.test(combined)) {
+  if (/level\s+of\s+(?:all\s+)?.*skills?|skill_gem_level/i.test(combined)) {
     const r = matchSkillLevelPriority(labelLower, allMods)
     return meetsMin(r.matched, r.total, priority.min)
   }

@@ -406,15 +406,30 @@ function resolveRequiredSupportTier(gem: GemRef, lookup: GameDataLookup): 1 | 2 
   return 1
 }
 
+// Approximate PoE 2 character level thresholds for Uncut Skill/Spirit Gem levels 1..20.
+const UNCUT_GEM_CHAR_LEVEL_THRESHOLDS: readonly number[] = [
+  1, 6, 10, 14, 18, 22, 26, 31, 36, 41, 46, 52, 58, 64, 68, 72, 76, 78, 84, 90
+]
+
+function charLevelToUncutGemLevel(requiredLevel: number): number {
+  if (!Number.isFinite(requiredLevel) || requiredLevel <= 1) return 1
+  for (let i = UNCUT_GEM_CHAR_LEVEL_THRESHOLDS.length - 1; i >= 0; i--) {
+    if (requiredLevel >= UNCUT_GEM_CHAR_LEVEL_THRESHOLDS[i]) {
+      return i + 1
+    }
+  }
+  return 1
+}
+
 function resolveRequiredUncutLevel(gem: GemRef, lookup: GameDataLookup): number {
   if (gem.uncutTier !== undefined && Number.isFinite(gem.uncutTier)) return gem.uncutTier
   const acq = lookup.gemAcquisition(gem.id) ?? lookup.gemAcquisition(gem.name)
   if (acq?.tier !== undefined && Number.isFinite(acq.tier)) return acq.tier
   if (gem.requiredLevel !== undefined && Number.isFinite(gem.requiredLevel)) {
-    return gem.requiredLevel
+    return charLevelToUncutGemLevel(gem.requiredLevel)
   }
   if (acq?.requiredLevel !== undefined && Number.isFinite(acq.requiredLevel)) {
-    return acq.requiredLevel
+    return charLevelToUncutGemLevel(acq.requiredLevel)
   }
   return 1
 }

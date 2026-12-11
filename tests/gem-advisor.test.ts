@@ -634,6 +634,63 @@ describe('Gem Advisor (adviseForGem)', () => {
         expect(advice.uncutRecommendations?.[0]?.name).toBe('Arcane Tempo II')
       }
     })
+
+    it('converts character requiredLevel to PoE 2 uncut gem level when uncutTier and gemAcquisition are absent (offline fallback)', () => {
+      const offlineLookup = createGameDataLookup({})
+      const offlineSheet = makeSheet({
+        skillSteps: [
+          {
+            index: 0,
+            name: 'Endgame',
+            minLevel: 65,
+            totalSpirit: 100,
+            groups: [
+              {
+                id: '0:0:Metadata/Items/Gems/SpiritGemArchmage',
+                active: {
+                  id: 'Metadata/Items/Gems/SpiritGemArchmage',
+                  name: 'Archmage',
+                  kind: 'spirit',
+                  attribute: 'int',
+                  spiritCost: 100,
+                  requiredLevel: 58
+                },
+                supports: [],
+                weaponSet: 'both',
+                enabled: true
+              }
+            ]
+          }
+        ]
+      })
+
+      // Uncut Spirit Gem Level 8 should exclude Archmage (requiredLevel 58 -> Uncut Level 13)
+      const lvl8 = adviseForGem(
+        makeParsedUncutGem({ uncutKind: 'spirit', level: 8, name: 'Uncut Spirit Gem' }),
+        offlineSheet,
+        { stepIndex: 0, lookup: offlineLookup }
+      )
+      expect(lvl8.inBuild).toBe(false)
+      expect(lvl8.uncutRecommendations).toEqual([])
+
+      // Uncut Spirit Gem Level 13 should recommend Archmage
+      const lvl13 = adviseForGem(
+        makeParsedUncutGem({ uncutKind: 'spirit', level: 13, name: 'Uncut Spirit Gem' }),
+        offlineSheet,
+        { stepIndex: 0, lookup: offlineLookup }
+      )
+      expect(lvl13.inBuild).toBe(true)
+      expect(lvl13.uncutRecommendations?.map((r) => r.name)).toEqual(['Archmage'])
+
+      // Uncut Spirit Gem Level 20 should also recommend Archmage
+      const lvl20 = adviseForGem(
+        makeParsedUncutGem({ uncutKind: 'spirit', level: 20, name: 'Uncut Spirit Gem' }),
+        offlineSheet,
+        { stepIndex: 0, lookup: offlineLookup }
+      )
+      expect(lvl20.inBuild).toBe(true)
+      expect(lvl20.uncutRecommendations?.map((r) => r.name)).toEqual(['Archmage'])
+    })
   })
 
   describe('Support Gems', () => {
