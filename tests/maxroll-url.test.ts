@@ -14,6 +14,13 @@ import {
 } from '@shared/layout'
 import { PEEK_OPACITY_MAX, PEEK_OPACITY_MIN, peekWindowState } from '@shared/peek'
 import { TAB_ORDER, tabForDigit } from '@shared/tabs'
+import {
+  GEAR_SLOT_KEYS,
+  GEAR_SLOT_LABELS,
+  type Poe2BuildSheet,
+  type Poe2JewelItem,
+  type Poe2PlannerProfile
+} from '@shared/poe2-types'
 
 describe('parseMaxrollPoe2Url', () => {
   it('parses PoE 2 build guide URLs', () => {
@@ -168,5 +175,73 @@ describe('tabs', () => {
     expect(tabForDigit('5')).toBeUndefined()
     expect(tabForDigit('0')).toBeUndefined()
     expect(tabForDigit('a')).toBeUndefined()
+  })
+})
+
+describe('poe2-types schema contracts', () => {
+  it('constructs Poe2BuildSheet jewels cleanly with Poe2JewelItem without equipment-slot casts', () => {
+    const jewel: Poe2JewelItem = {
+      slot: 'Jewel',
+      slotLabel: 'Jewel Socket',
+      nodeId: 2491,
+      itemId: '42',
+      name: 'Prism of Belief',
+      baseType: 'Diamond',
+      rarity: 'unique',
+      implicits: [],
+      explicits: ['+3 to Level of all Arc Skills'],
+      enchants: [],
+      runes: [],
+      sockets: 0,
+      priority: { required: [], optional: [] }
+    }
+    const jewels: Poe2BuildSheet['jewels'] = [jewel]
+    expect(jewels[0].slot).toBe('Jewel')
+    expect(jewels[0].nodeId).toBe(2491)
+    expect(GEAR_SLOT_KEYS).toHaveLength(17)
+    for (const slot of GEAR_SLOT_KEYS) {
+      expect(GEAR_SLOT_LABELS[slot]).toBeTruthy()
+    }
+  })
+
+  it('accepts live Maxroll PoE 2 planner payloads with numeric item/jewel IDs, bitmask flags, and priority rank', () => {
+    const profile: Poe2PlannerProfile = {
+      id: 'ir20u90w',
+      name: 'Arc Stormweaver',
+      data: {
+        items: {
+          '101': { id: 101, base: 'Metadata/Items/Weapons/TwoHandWeapons/Staves/Staff20', flags: 5, rarity: 2 },
+          '202': { id: 202, base: 'Metadata/Items/Jewels/JewelInt', flags: 0, rarity: 3 }
+        },
+        profiles: [
+          {
+            name: 'Endgame',
+            equipment: {
+              variants: [
+                {
+                  items: { Weapon: 101, Helm: '102' },
+                  priority: {
+                    Weapon: {
+                      required: [{ id: 'spell_damage', rank: 1, min: 100 }],
+                      optional: [{ id: 'cast_speed', rank: 2 }]
+                    }
+                  }
+                }
+              ]
+            },
+            passives: {
+              variants: [
+                {
+                  jewels: { '2491': 202 }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+    expect(profile.data.items['101'].flags).toBe(5)
+    expect(profile.data.profiles[0].equipment?.variants?.[0].items?.Weapon).toBe(101)
+    expect(profile.data.profiles[0].passives?.variants?.[0].jewels?.['2491']).toBe(202)
   })
 })

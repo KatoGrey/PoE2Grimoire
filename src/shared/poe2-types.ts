@@ -86,19 +86,20 @@ export interface Poe2PriorityStatRaw {
   max?: number
   weight?: number
   value?: number
+  rank?: number
   text?: string
   [key: string]: unknown
 }
 
 export interface Poe2PlannerItem {
-  id?: string
+  id?: string | number
   base?: string
   name?: string
   unique?: string
   ilvl?: number
   quality?: number
   rarity?: number | string
-  flags?: Record<string, unknown> | string[]
+  flags?: number | Record<string, unknown> | string[]
   sockets?: Array<string | { id?: string; item?: string; rune?: string }>
   runes?: string[]
   anoint?: number | string
@@ -112,7 +113,7 @@ export interface Poe2PlannerItem {
 
 export interface Poe2PlannerEquipmentVariantRaw {
   name?: string
-  items?: Record<string, string>
+  items?: Record<string, string | number>
   priority?: Record<
     string,
     {
@@ -164,7 +165,7 @@ export interface Poe2PlannerPassiveVariantRaw {
   name?: string
   history?: Poe2PlannerPassiveHistoryStepRaw[]
   attributes?: Record<string, 0 | 1 | 2 | 'str' | 'dex' | 'int'>
-  jewels?: Record<string, string>
+  jewels?: Record<string, string | number>
   masteries?: Record<string, number | string>
   notes?: unknown
   [key: string]: unknown
@@ -179,7 +180,7 @@ export interface Poe2PlannerVariant {
   gggBuildId?: string
   equipment?: {
     variants?: Poe2PlannerEquipmentVariantRaw[]
-    items?: Record<string, string>
+    items?: Record<string, string | number>
     priority?: Poe2PlannerEquipmentVariantRaw['priority']
     [key: string]: unknown
   }
@@ -191,7 +192,7 @@ export interface Poe2PlannerVariant {
     variants?: Poe2PlannerPassiveVariantRaw[]
     history?: Poe2PlannerPassiveHistoryStepRaw[]
     attributes?: Record<string, 0 | 1 | 2 | 'str' | 'dex' | 'int'>
-    jewels?: Record<string, string>
+    jewels?: Record<string, string | number>
     masteries?: Record<string, number | string>
     [key: string]: unknown
   }
@@ -345,6 +346,12 @@ export interface Poe2GearItem {
   notes?: string
 }
 
+export type Poe2JewelItem = Omit<Poe2GearItem, 'slot' | 'weaponSet' | 'anoint'> & {
+  slot: 'Jewel'
+  /** Passive tree socket node ID holding this jewel, when placed on the tree. */
+  nodeId?: number
+}
+
 export interface QuestRewardEntry {
   id: string
   act: string
@@ -431,7 +438,7 @@ export interface Poe2BuildSheet {
   duplicateSupports: Record<string, string[]>
   rotations: SkillRotationGroup[]
   gear: Poe2GearItem[]
-  jewels: Poe2GearItem[]
+  jewels: Poe2JewelItem[]
   spiritBudget: { total: number; reserved: number }
   passivesSummary: {
     totalPoints: number
