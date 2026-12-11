@@ -1,0 +1,138 @@
+import {
+  DEFAULT_SETTINGS,
+  POE2_ACCENTS,
+  type HudAnchor,
+  type Poe2Accent,
+  type Settings
+} from '@shared/types'
+import { HUD_ANCHORS, LAYOUT_PRESETS } from '@shared/layout'
+import { PEEK_KEYS, PEEK_OPACITY_MAX, PEEK_OPACITY_MIN } from '@shared/peek'
+
+const ANCHORS: HudAnchor[] = [...HUD_ANCHORS, 'custom']
+const PRESETS: string[] = ['auto', 'custom', ...LAYOUT_PRESETS.map((p) => p.id)]
+
+const clamp = (v: unknown, lo: number, hi: number, d: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d
+
+const finiteOpt = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
+
+const nonEmptyStr = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined
+
+function normalizeWindowBounds(
+  raw: unknown
+): Settings['windowBounds'] {
+  if (!raw || typeof raw !== 'object') return undefined
+  const b = raw as Record<string, unknown>
+  const x = finiteOpt(b.x)
+  const y = finiteOpt(b.y)
+  const width = finiteOpt(b.width)
+  const height = finiteOpt(b.height)
+  if (x === undefined || y === undefined || width === undefined || height === undefined) {
+    return undefined
+  }
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.max(360, Math.round(width)),
+    height: Math.max(300, Math.round(height))
+  }
+}
+
+/** Merge a stored or patched settings object onto PoE2Grimoire defaults and clamp every bound. */
+export function normalizeSettings(raw: unknown): Settings {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Settings>
+  const d = DEFAULT_SETTINGS
+  const rawHotkeys = (s.hotkeys && typeof s.hotkeys === 'object' ? s.hotkeys : {}) as Partial<Settings['hotkeys']>
+  const rawHud = (s.hud && typeof s.hud === 'object' ? s.hud : {}) as Partial<Settings['hud']>
+  const rawComp = (s.companion && typeof s.companion === 'object' ? s.companion : {}) as Partial<Settings['companion']>
+  const rawEe2 = (s.ee2 && typeof s.ee2 === 'object' ? s.ee2 : {}) as Partial<Settings['ee2']>
+
+  const hudX = finiteOpt(rawHud.x)
+  const hudY = finiteOpt(rawHud.y)
+  const compX = finiteOpt(rawComp.x)
+  const compY = finiteOpt(rawComp.y)
+  const customConfigPath = nonEmptyStr(rawEe2.customConfigPath)
+  const windowBounds = normalizeWindowBounds(s.windowBounds)
+
+  const out: Settings = {
+    hotkeys: {
+      toggleCodex: typeof rawHotkeys.toggleCodex === 'string' ? rawHotkeys.toggleCodex : d.hotkeys.toggleCodex,
+      toggleHud: typeof rawHotkeys.toggleHud === 'string' ? rawHotkeys.toggleHud : d.hotkeys.toggleHud,
+      openSearch: typeof rawHotkeys.openSearch === 'string' ? rawHotkeys.openSearch : d.hotkeys.openSearch,
+      togglePeek: typeof rawHotkeys.togglePeek === 'string' ? rawHotkeys.togglePeek : d.hotkeys.togglePeek
+    },
+    hotkeysOnlyInGame: s.hotkeysOnlyInGame !== false,
+    keepGameFocus: s.keepGameFocus !== false,
+    mode: s.mode === 'window' ? 'window' : 'overlay',
+    dock: s.dock === 'left' ? 'left' : 'right',
+    panelWidth: Math.round(clamp(s.panelWidth, 420, 1100, d.panelWidth)),
+    panelOpacity: Math.round(clamp(s.panelOpacity, 0.6, 1, d.panelOpacity) * 100) / 100,
+    uiScale: Math.round(clamp(s.uiScale, 0.8, 1.4, d.uiScale) * 100) / 100,
+    autoHide: s.autoHide !== false,
+    hud: {
+      enabled: rawHud.enabled !== false,
+      opacity: Math.round(clamp(rawHud.opacity, 0.35, 1, d.hud.opacity) * 100) / 100,
+      width: Math.round(clamp(rawHud.width, 240, 640, d.hud.width)),
+      scale: Math.round(clamp(rawHud.scale, 0.7, 1.6, d.hud.scale) * 100) / 100,
+      anchor: ANCHORS.includes(rawHud.anchor as HudAnchor) ? (rawHud.anchor as HudAnchor) : d.hud.anchor,
+      locked: rawHud.locked !== false,
+      ...(hudX !== undefined ? { x: Math.round(hudX) } : {}),
+      ...(hudY !== undefined ? { y: Math.round(hudY) } : {})
+    },
+    companion: {
+      enabled: rawComp.enabled !== false,
+      skillsKey: nonEmptyStr(rawComp.skillsKey) ?? d.companion.skillsKey,
+      passivesKey: nonEmptyStr(rawComp.passivesKey) ?? d.companion.passivesKey,
+      autoCloseOnEsc: rawComp.autoCloseOnEsc !== false,
+      chatSafe: rawComp.chatSafe !== false,
+      side: rawComp.side === 'left' ? 'left' : 'right',
+      scale: Math.round(clamp(rawComp.scale, 0.8, 1.4, d.companion.scale) * 100) / 100,
+      ...(compX !== undefined ? { x: Math.round(compX) } : {}),
+      ...(compY !== undefined ? { y: Math.round(compY) } : {})
+    },
+    ee2: {
+      enabled: rawEe2.enabled !== false,
+      watchClipboard: rawEe2.watchClipboard !== false,
+      showItemVerdicts: rawEe2.showItemVerdicts !== false,
+      showGemAdvisor: rawEe2.showGemAdvisor !== false,
+      showWaystoneDanger: rawEe2.showWaystoneDanger !== false,
+      bubbleDurationMs: Math.round(clamp(rawEe2.bubbleDurationMs, 3000, 60000, d.ee2.bubbleDurationMs)),
+      ...(customConfigPath !== undefined ? { customConfigPath } : {})
+    },
+    display: nonEmptyStr(s.display) ?? 'auto',
+    layoutPreset: PRESETS.includes(s.layoutPreset as string)
+      ? (s.layoutPreset as Settings['layoutPreset'])
+      : 'auto',
+    panelGapTop: Math.round(clamp(s.panelGapTop, 0, 0.4, d.panelGapTop) * 1000) / 1000,
+    panelGapBottom: Math.round(clamp(s.panelGapBottom, 0, 0.3, d.panelGapBottom) * 1000) / 1000,
+    fadeWhilePlaying: Math.round(clamp(s.fadeWhilePlaying, 0.25, 1, d.fadeWhilePlaying) * 100) / 100,
+    peek: s.peek === true,
+    peekKey: PEEK_KEYS.includes(s.peekKey as Settings['peekKey']) ? (s.peekKey as Settings['peekKey']) : d.peekKey,
+    peekOpacity: Math.round(clamp(s.peekOpacity, PEEK_OPACITY_MIN, PEEK_OPACITY_MAX, d.peekOpacity) * 100) / 100,
+    accent: POE2_ACCENTS.includes(s.accent as Poe2Accent) ? (s.accent as Poe2Accent) : d.accent,
+    checkUpdates: s.checkUpdates !== false,
+    autoUpdate: s.autoUpdate !== false,
+    setupDone: s.setupDone === true,
+    importer: s.importer === true,
+    blockAds: s.blockAds !== false,
+    startWithWindows: s.startWithWindows === true,
+    reduceMotion: s.reduceMotion === true
+  }
+
+  if (windowBounds) out.windowBounds = windowBounds
+  return out
+}
+
+/** Deep-merge a partial settings patch from the renderer onto current settings and normalize. */
+export function patchSettings(current: Settings, patch: Partial<Settings>): Settings {
+  return normalizeSettings({
+    ...current,
+    ...patch,
+    hotkeys: { ...current.hotkeys, ...(patch.hotkeys ?? {}) },
+    hud: { ...current.hud, ...(patch.hud ?? {}) },
+    companion: { ...current.companion, ...(patch.companion ?? {}) },
+    ee2: { ...current.ee2, ...(patch.ee2 ?? {}) }
+  })
+}

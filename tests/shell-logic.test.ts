@@ -1,0 +1,480 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type GuideDoc } from '@shared/types'
+import type { Ee2ConfigSummary, ParsedEquipment } from '@shared/poe2-types'
+
+vi.mock('electron', () => ({
+  app: { getPath: () => tmpdir(), getVersion: () => '0.1.0', isPackaged: false },
+  BrowserWindow: class {},
+  Menu: { buildFromTemplate: () => ({ popup: () => undefined }) },
+  Tray: class {},
+  nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+  WebContentsView: class {},
+  clipboard: { readText: vi.fn(), writeText: vi.fn() },
+  dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() },
+  globalShortcut: { register: vi.fn(), unregister: vi.fn() },
+  ipcMain: { handle: vi.fn() },
+  screen: {},
+  session: { fromPartition: vi.fn() },
+  shell: { openExternal: vi.fn() }
+}))
+
+import { bubblePlacement } from '../src/main/windows/bubble'
+import { companionBounds } from '../src/main/windows/companion'
+import { normalizeSettings, patchSettings } from '../src/main/settings'
+import { Library } from '../src/main/library'
+import { isAllowedPoe2Url, matchGameDataKind } from '../src/main/web/pane'
+import { shouldBlock } from '../src/main/web/blocker'
+import { HotkeyManager, type GlobalShortcutLike } from '../src/main/hotkeys'
+import { GameWatcher, isEe2Image, isGameImage } from '../src/main/game-watch'
+import type { Win32 } from '../src/main/win32'
+import { recomputeCharacterFromEquipped } from '../src/main/app'
+
+function makeGuideDoc(overrides: Partial<GuideDoc> = {}): GuideDoc {
+  return {
+    key: 'guide:spark-stormweaver',
+    url: 'https://maxroll.gg/poe2/build-guides/spark-stormweaver',
+    slug: 'spark-stormweaver',
+    title: 'Spark Stormweaver Guide',
+    className: 'Sorceress',
+    ascendancy: 'Stormweaver',
+    tags: ['Endgame', 'Mapping'],
+    patch: '0.2.0',
+    toc: [{ id: 'skills', title: 'Skills' }],
+    plannerId: 'abc123',
+    defaultVariant: 1,
+    profile: {
+      id: 'abc123',
+      name: 'Spark Stormweaver',
+      class: 'Sorceress',
+      ascendancy: 'Stormweaver',
+      data: {
+        activeProfile: 1,
+        profiles: [
+          { name: 'Campaign', level: 45, class: 'Sorceress', ascendancy: 'Stormweaver' },
+          { name: 'Endgame', level: 92, class: 'Sorceress', ascendancy: 'Stormweaver' },
+          { name: 'Hidden Draft', level: 95, hidden: true }
+        ],
+        items: {}
+      }
+    },
+    capturedAt: 1_700_000_000_000,
+    source: 'page',
+    ...overrides
+  }
+}
+
+describe('bubblePlacement', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1080 }
+  const size = { width: 340, height: 220 }
+
+  it('places ctrl-c bubble right of cursor on right half and left of cursor on left half', () => {
+    const rightHalf = bubblePlacement({ x: 1200, y: 500 }, area, size, 'ctrl-c')
+    expect(rightHalf.side).toBe('right')
+    expect(rightHalf.x).toBeGreaterThan(1200)
+    expect(rightHalf.x + size.width).toBeLessThanOrEqual(area.width)
+
+    const leftHalf = bubblePlacement({ x: 600, y: 500 }, area, size, 'ctrl-c')
+    expect(leftHalf.side).toBe('left')
+    expect(leftHalf.x + size.width).toBeLessThan(600)
+    expect(leftHalf.x).toBeGreaterThanOrEqual(0)
+  })
+
+  it('uses wider clearance (gap >= 34) on ee2-ctrl-d when room exists on the opposite side', () => {
+    const ctrlC = bubblePlacement({ x: 1200, y: 500 }, area, size, 'ctrl-c')
+    const ee2 = bubblePlacement({ x: 1200, y: 500 }, area, size, 'ee2-ctrl-d')
+    expect(ee2.side).toBe('right')
+    expect(ee2.x - 1200).toBe(34)
+    expect(ee2.x).toBeGreaterThan(ctrlC.x)
+
+    const ee2Left = bubblePlacement({ x: 600, y: 500 }, area, size, 'ee2-ctrl-d')
+    expect(ee2Left.side).toBe('left')
+    expect(600 - (ee2Left.x + size.width)).toBe(34)
+  })
+
+  it('avoids EE2 center-facing popup (~460px) when ee2-ctrl-d cursor is cramped near screen edges', () => {
+    // Cursor near far-right edge (inventory): EE2 opens to the left of cursor (~[1390, 1850])
+    const nearRightEdge = bubblePlacement({ x: 1850, y: 500 }, area, size, 'ee2-ctrl-d')
+    expect(nearRightEdge.side).toBe('left')
+    expect(nearRightEdge.x + size.width).toBeLessThanOrEqual(1850 - 460)
+    expect(nearRightEdge.x).toBeGreaterThanOrEqual(area.x)
+
+    // Cursor near far-left edge (stash): EE2 opens to the right of cursor (~[80, 540])
+    const nearLeftEdge = bubblePlacement({ x: 80, y: 500 }, area, size, 'ee2-ctrl-d')
+    expect(nearLeftEdge.side).toBe('right')
+    expect(nearLeftEdge.x).toBeGreaterThanOrEqual(80 + 460)
+    expect(nearLeftEdge.x + size.width).toBeLessThanOrEqual(area.x + area.width)
+  })
+
+  it('strictly clamps inside area bounds even on cramped/offset displays and top/bottom edges', () => {
+    const offsetArea = { x: 1920, y: 100, width: 800, height: 600 }
+    for (const source of ['ctrl-c', 'ee2-ctrl-d'] as const) {
+      for (const cursor of [
+        { x: 1930, y: 105 },
+        { x: 2710, y: 695 },
+        { x: 2320, y: 400 }
+      ]) {
+        const placed = bubblePlacement(cursor, offsetArea, size, source)
+        expect(placed.x).toBeGreaterThanOrEqual(offsetArea.x)
+        expect(placed.x + size.width).toBeLessThanOrEqual(offsetArea.x + offsetArea.width)
+        expect(placed.y).toBeGreaterThanOrEqual(offsetArea.y)
+        expect(placed.y + size.height).toBeLessThanOrEqual(offsetArea.y + offsetArea.height)
+      }
+    }
+  })
+})
+
+describe('companionBounds', () => {
+  const area = { x: 0, y: 0, width: 2560, height: 1440 }
+  const size = { width: 360, height: 520 }
+
+  it('docks cleanly on the right edge with 24px margin by default', () => {
+    const rect = companionBounds(area, size, { side: 'right' })
+    expect(rect.x).toBe(2560 - 360 - 24)
+    expect(rect.width).toBe(360)
+    expect(rect.height).toBe(520)
+    expect(rect.y).toBeGreaterThanOrEqual(area.y + 24)
+    expect(rect.y + rect.height).toBeLessThanOrEqual(area.y + area.height)
+  })
+
+  it('docks on the left edge when side is left and clamps custom coordinates inside area', () => {
+    const left = companionBounds(area, size, { side: 'left' })
+    expect(left.x).toBe(24)
+
+    const clamped = companionBounds(area, size, { side: 'right', x: 9999, y: -500 })
+    expect(clamped.x).toBe(2560 - 360)
+    expect(clamped.y).toBe(0)
+  })
+})
+
+describe('normalizeSettings & patchSettings', () => {
+  it('preserves EE2-safe default hotkeys and Wraeclast defaults on empty input', () => {
+    const s = normalizeSettings({})
+    expect(s.hotkeys).toEqual({
+      toggleCodex: 'F6',
+      toggleHud: 'F7',
+      openSearch: 'Shift+F6',
+      togglePeek: 'Ctrl+F7'
+    })
+    expect(s.accent).toBe('exalted')
+    expect(s.companion.skillsKey).toBe('G')
+    expect(s.companion.passivesKey).toBe('P')
+    expect(s.ee2.enabled).toBe(true)
+    expect(s.ee2.watchClipboard).toBe(true)
+    expect(s.ee2.bubbleDurationMs).toBe(DEFAULT_SETTINGS.ee2.bubbleDurationMs)
+  })
+
+  it('clamps numeric bounds and sanitizes invalid enum values', () => {
+    const s = normalizeSettings({
+      panelWidth: 9999,
+      panelOpacity: 0.1,
+      uiScale: 5,
+      panelGapTop: 0.9,
+      panelGapBottom: -1,
+      fadeWhilePlaying: 0.05,
+      peekOpacity: 2,
+      accent: 'not-a-theme' as never,
+      hud: { enabled: true, opacity: 0.01, width: 50, scale: 9, anchor: 'invalid' as never, locked: true },
+      companion: { enabled: true, skillsKey: '', passivesKey: '  ', autoCloseOnEsc: true, chatSafe: true, side: 'right', scale: 4 },
+      ee2: { enabled: true, watchClipboard: true, showItemVerdicts: true, showGemAdvisor: true, showWaystoneDanger: true, bubbleDurationMs: 100 }
+    })
+
+    expect(s.panelWidth).toBe(1100)
+    expect(s.panelOpacity).toBe(0.6)
+    expect(s.uiScale).toBe(1.4)
+    expect(s.panelGapTop).toBe(0.4)
+    expect(s.panelGapBottom).toBe(0)
+    expect(s.fadeWhilePlaying).toBe(0.25)
+    expect(s.peekOpacity).toBe(0.9)
+    expect(s.accent).toBe('exalted')
+    expect(s.hud.opacity).toBe(0.35)
+    expect(s.hud.width).toBe(240)
+    expect(s.hud.scale).toBe(1.6)
+    expect(s.hud.anchor).toBe('left')
+    expect(s.companion.skillsKey).toBe('G')
+    expect(s.companion.passivesKey).toBe('P')
+    expect(s.companion.scale).toBe(1.4)
+    expect(s.ee2.bubbleDurationMs).toBe(3000)
+  })
+
+  it('deep-merges nested patches without clobbering sibling fields', () => {
+    const base = normalizeSettings({})
+    const next = patchSettings(base, {
+      hotkeys: { ...base.hotkeys, toggleCodex: 'F8' },
+      companion: { ...base.companion, side: 'left', scale: 1.2 },
+      ee2: { ...base.ee2, showWaystoneDanger: false, bubbleDurationMs: 15000 }
+    })
+    expect(next.hotkeys.toggleCodex).toBe('F8')
+    expect(next.hotkeys.toggleHud).toBe('F7')
+    expect(next.companion.side).toBe('left')
+    expect(next.companion.skillsKey).toBe('G')
+    expect(next.companion.scale).toBe(1.2)
+    expect(next.ee2.showWaystoneDanger).toBe(false)
+    expect(next.ee2.showItemVerdicts).toBe(true)
+    expect(next.ee2.bubbleDurationMs).toBe(15000)
+  })
+})
+
+describe('Library CRUD, gem progress, gear checklist, and undoRemove', () => {
+  let tempDir: string
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'poe2g-lib-'))
+  })
+
+  afterEach(() => {
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it('adds a guide, resolves visible variants, switches variant & skillStep, and persists checklists', () => {
+    const lib = new Library(tempDir)
+    const doc = makeGuideDoc()
+    const entry = lib.add(doc)
+
+    expect(entry.key).toBe('guide:spark-stormweaver')
+    expect(entry.hasBuild).toBe(true)
+    expect(entry.variants.map((v) => v.name)).toEqual(['Campaign', 'Endgame'])
+    expect(entry.variant).toBe(1)
+
+    lib.setVariant(entry.key, 0)
+    expect(lib.entry(entry.key)?.variant).toBe(0)
+
+    lib.setSkillStep(entry.key, 3)
+    expect(lib.entry(entry.key)?.skillStep).toBe(3)
+
+    lib.toggleGemChecked(entry.key, '0:0:SupportGemArcaneTempo', true)
+    expect(lib.entry(entry.key)?.checkedGems['0:0:SupportGemArcaneTempo']).toBe(true)
+    lib.toggleGemChecked(entry.key, '0:0:SupportGemArcaneTempo', false)
+    expect(lib.entry(entry.key)?.checkedGems['0:0:SupportGemArcaneTempo']).toBeUndefined()
+
+    lib.toggleGear(entry.key, 1, 'Weapon', true)
+    expect(lib.entry(entry.key)?.checkedGear['1:Weapon']).toBe(true)
+    lib.toggleGear(entry.key, 1, 'Weapon', false)
+    expect(lib.entry(entry.key)?.checkedGear['1:Weapon']).toBeUndefined()
+
+    lib.toggleQuest(entry.key, 'act2-venom-draught', true)
+    expect(lib.entry(entry.key)?.checkedQuests?.['act2-venom-draught']).toBe(true)
+
+    lib.flush()
+    const reloaded = new Library(tempDir)
+    expect(reloaded.entry(entry.key)?.skillStep).toBe(3)
+    expect(reloaded.entry(entry.key)?.checkedQuests?.['act2-venom-draught']).toBe(true)
+    expect(reloaded.doc(entry.key)?.title).toBe('Spark Stormweaver Guide')
+  })
+
+  it('removes and restores a guide at its original index (undoRemove)', () => {
+    const lib = new Library(tempDir)
+    lib.add(makeGuideDoc({ key: 'guide:first', slug: 'first', title: 'First Build' }))
+    lib.add(makeGuideDoc({ key: 'guide:second', slug: 'second', title: 'Second Build' }))
+    expect(lib.list().map((e) => e.key)).toEqual(['guide:second', 'guide:first'])
+
+    const removed = lib.remove('guide:second')
+    expect(removed).toBeDefined()
+    expect(removed?.index).toBe(0)
+    expect(lib.has('guide:second')).toBe(false)
+
+    lib.restore(removed!)
+    expect(lib.list().map((e) => e.key)).toEqual(['guide:second', 'guide:first'])
+    expect(lib.doc('guide:second')?.title).toBe('Second Build')
+  })
+})
+
+describe('isAllowedPoe2Url & matchGameDataKind', () => {
+  it('allows only HTTPS Maxroll/Discord auth URLs and blocks off-site or insecure schemes', () => {
+    expect(isAllowedPoe2Url('https://maxroll.gg/poe2/build-guides/spark-stormweaver')).toBe(true)
+    expect(isAllowedPoe2Url('https://www.maxroll.gg/poe2/planner/abc123')).toBe(true)
+    expect(isAllowedPoe2Url('https://planners.maxroll.gg/profiles/poe2/abc123')).toBe(true)
+    expect(isAllowedPoe2Url('https://assets-ng.maxroll.gg/poe2planner/game/data.min.json')).toBe(true)
+    expect(isAllowedPoe2Url('http://maxroll.gg/poe2/build-guides/spark')).toBe(false)
+    expect(isAllowedPoe2Url('https://evil.example/poe2/build-guides/spark')).toBe(false)
+    expect(isAllowedPoe2Url('https://maxroll.gg.evil.example/poe2')).toBe(false)
+    expect(isAllowedPoe2Url('javascript:alert(1)')).toBe(false)
+    expect(isAllowedPoe2Url('file:///C:/Windows/System32')).toBe(false)
+  })
+
+  it('matches all 6 Maxroll PoE 2 game JSON filenames and ignores non-PoE2 or unrelated JSONs', () => {
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/data.min.json')).toBe('data')
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/tree405.json')).toBe('tree')
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/tree512.json?v=3')).toBe('tree')
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/endgame.json')).toBe('endgame')
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/endgame405.json')).toBe('endgame')
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/gemAcquisition.min.json')).toBe(
+      'gemAcquisition'
+    )
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/trade_stats.json')).toBe('tradeStats')
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/uniques.json')).toBe('uniques')
+
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/unknown.json')).toBeNull()
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/d4-tools/game/data.min.json')).toBeNull()
+  })
+
+  it('blocks ad-tech hosts while allowing Maxroll main frames and game data', () => {
+    expect(shouldBlock('https://securepubads.g.doubleclick.net/tag/js/gpt.js', 'script')).toBe(true)
+    expect(shouldBlock('https://maxroll.gg/poe2/build-guides/spark', 'mainFrame')).toBe(false)
+    expect(shouldBlock('https://assets-ng.maxroll.gg/poe2planner/game/data.min.json', 'xhr')).toBe(false)
+  })
+})
+
+describe('HotkeyManager EE2 deconfliction', () => {
+  it('never registers any hotkey that conflicts with Exiled Exchange 2 and reports conflict cleanly', () => {
+    const registered = new Set<string>()
+    const gs: GlobalShortcutLike = {
+      register: vi.fn((acc: string) => {
+        registered.add(acc)
+        return true
+      }),
+      unregister: vi.fn((acc: string) => {
+        registered.delete(acc)
+      })
+    }
+    const mgr = new HotkeyManager(gs, {
+      toggleCodex: vi.fn(),
+      toggleHud: vi.fn(),
+      openSearch: vi.fn(),
+      togglePeek: vi.fn()
+    })
+    const ee2: Ee2ConfigSummary = {
+      configPath: 'C:/fake/config.json',
+      overlayKey: 'Shift+Space',
+      priceCheckHotkeys: ['Ctrl+D', 'Alt+D'],
+      hotkeys: ['Shift+Space', 'Ctrl+D', 'Alt+D', 'F6'],
+      restoreClipboard: false,
+      mapStats: [],
+      loadedAt: 1000
+    }
+
+    const res = mgr.apply(DEFAULT_SETTINGS.hotkeys, true, ee2)
+    expect(registered.has('F6')).toBe(false)
+    expect(registered.has('F7')).toBe(true)
+    expect(registered.has('Shift+F6')).toBe(true)
+    expect(registered.has('Ctrl+F7')).toBe(true)
+    expect(res.conflicts).toHaveLength(1)
+    expect(res.conflicts[0].grimoireAction).toBe('toggleCodex')
+    expect(res.conflicts[0].hotkey).toBe('F6')
+    expect(res.errors.some((e) => e.includes('F6') && e.includes('Exiled Exchange 2'))).toBe(true)
+
+    // Deactivating releases all registered keys
+    mgr.apply(DEFAULT_SETTINGS.hotkeys, false, ee2)
+    expect(registered.size).toBe(0)
+  })
+})
+
+describe('GameWatcher & EE2 clipboard-target handoff', () => {
+  it('recognizes all PoE 2 executables and Exiled Exchange 2 executables', () => {
+    expect(isGameImage('C:\\Steam\\steamapps\\common\\Path of Exile 2\\PathOfExileSteam.exe')).toBe(true)
+    expect(isGameImage('C:\\Program Files\\Grinding Gear Games\\PathOfExile.exe')).toBe(true)
+    expect(isGameImage('C:\\Games\\PoE2\\PathOfExile_x64.exe')).toBe(true)
+    expect(isGameImage('C:\\Windows\\notepad.exe')).toBe(false)
+
+    expect(isEe2Image('C:\\Users\\player\\AppData\\Local\\Programs\\Exiled Exchange 2\\Exiled Exchange 2.exe')).toBe(
+      true
+    )
+    expect(isEe2Image('C:\\Tools\\exiled-exchange-2.exe')).toBe(true)
+    expect(isEe2Image('C:\\Windows\\explorer.exe')).toBe(false)
+  })
+
+  it('keeps isClipboardTargetActive true during PoE 2 and EE2 foreground handoffs', () => {
+    let fgHwnd = 100n
+    const pidMap = new Map<bigint, number>([
+      [100n, 1001],
+      [200n, 2002],
+      [300n, 3003]
+    ])
+    const imgMap = new Map<number, string>([
+      [1001, 'C:\\Games\\PathOfExileSteam.exe'],
+      [2002, 'C:\\Apps\\Exiled Exchange 2.exe'],
+      [3003, 'C:\\Windows\\notepad.exe']
+    ])
+
+    const fakeWin32: Win32 = {
+      foregroundWindow: () => fgHwnd,
+      windowPid: (h) => pidMap.get(h) ?? 0,
+      findGameWindow: () => 100n,
+      processImage: (pid) => imgMap.get(pid) ?? null,
+      windowRect: () => ({ x: 0, y: 0, width: 2560, height: 1440 }),
+      setForeground: () => true,
+      isIconic: () => false,
+      keyDown: () => false,
+      clipboardSequenceNumber: () => 1,
+      readClipboardText: () => ''
+    }
+
+    const watcher = new GameWatcher(fakeWin32, { ownPid: 9999 })
+    watcher.poll()
+    expect(watcher.status().running).toBe(true)
+    expect(watcher.status().foreground).toBe(true)
+    expect(watcher.isClipboardTargetActive()).toBe(true)
+
+    // Focus hands off to Exiled Exchange 2 on Ctrl+D
+    fgHwnd = 200n
+    watcher.poll()
+    expect(watcher.status().foreground).toBe(false)
+    expect(watcher.status().ee2Foreground).toBe(true)
+    expect(watcher.isClipboardTargetActive()).toBe(true)
+
+    // Focus moves to Notepad
+    fgHwnd = 300n
+    watcher.poll()
+    expect(watcher.status().ee2Foreground).toBe(false)
+    expect(watcher.isClipboardTargetActive()).toBe(false)
+  })
+})
+
+describe('recomputeCharacterFromEquipped', () => {
+  it('sums resistances, attributes, and campaign base Spirit + gear Spirit across equipped items', () => {
+    const ring: ParsedEquipment = {
+      kind: 'equipment',
+      raw: '',
+      itemClass: 'Rings',
+      rarity: 'rare',
+      name: 'Tempest Coil',
+      baseType: 'Prismatic Ring',
+      slotCandidates: ['Ring', 'Ring2'],
+      sockets: 0,
+      runes: [],
+      enchants: [],
+      requirements: {},
+      implicits: [],
+      explicits: [],
+      fractured: [],
+      desecrated: [],
+      corrupted: false,
+      resistances: { fire: 35, cold: 20, lightning: 15 },
+      attributes: { int: 28, str: 10 }
+    }
+    const amulet: ParsedEquipment = {
+      kind: 'equipment',
+      raw: '',
+      itemClass: 'Amulets',
+      rarity: 'rare',
+      name: 'Solar Pendant',
+      baseType: 'Solar Amulet',
+      slotCandidates: ['Amulet'],
+      sockets: 0,
+      runes: [],
+      enchants: [],
+      requirements: {},
+      implicits: [],
+      explicits: [],
+      fractured: [],
+      desecrated: [],
+      corrupted: false,
+      resistances: { fire: 10, chaos: 17 },
+      attributes: { dex: 18, int: 12 },
+      spirit: 45
+    }
+
+    const updated = recomputeCharacterFromEquipped({
+      ...DEFAULT_CHARACTER,
+      spirit: { total: 100, reserved: 60 },
+      equipped: { Ring: ring, Amulet: amulet }
+    })
+
+    expect(updated.resistances).toEqual({ fire: 45, cold: 20, lightning: 15, chaos: 17 })
+    expect(updated.attributes).toEqual({ str: 10, dex: 18, int: 40 })
+    expect(updated.spirit).toEqual({ total: 145, reserved: 60 })
+    expect(updated.updatedAt).toBeTypeOf('number')
+  })
+})

@@ -1,0 +1,108 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { InvokeName, Poe2Bridge, Pushes, RendererPage } from '@shared/ipc'
+
+const INVOKE_ALLOW: Record<InvokeName, true> = {
+  'state:get': true,
+  'ui:tab': true,
+  'ui:buildSubTab': true,
+  'ui:keyboard': true,
+  'ui:toggle': true,
+  'ui:hidden': true,
+  'ui:mode': true,
+  'ui:bounds': true,
+  'ui:minimize': true,
+  'ui:wide': true,
+  'ui:getBounds': true,
+  'ui:hover': true,
+  'settings:patch': true,
+  'layout:apply': true,
+  'library:addUrl': true,
+  'library:addCurrent': true,
+  'library:open': true,
+  'library:openSection': true,
+  'library:remove': true,
+  'library:undoRemove': true,
+  'library:rename': true,
+  'library:reorder': true,
+  'library:variant': true,
+  'library:skillStep': true,
+  'library:follow': true,
+  'library:toggleGear': true,
+  'library:toggleQuest': true,
+  'library:notes': true,
+  'library:refresh': true,
+  'library:export': true,
+  'library:import': true,
+  toggleGemChecked: true,
+  equipCopiedItem: true,
+  syncEe2Config: true,
+  dismissBubble: true,
+  openBuildSection: true,
+  'build:get': true,
+  'build:tree': true,
+  'build:diff': true,
+  'character:patch': true,
+  'character:unequip': true,
+  'companion:toggle': true,
+  'companion:close': true,
+  'companion:setStep': true,
+  'companion:setMode': true,
+  'companion:size': true,
+  'bubble:size': true,
+  'pins:set': true,
+  'pins:add': true,
+  'hud:lock': true,
+  'hud:toggle': true,
+  'hud:height': true,
+  'web:slot': true,
+  'web:navigate': true,
+  'web:nav': true,
+  'web:section': true,
+  'web:state': true,
+  lookup: true,
+  'gamedata:refresh': true,
+  'app:copy': true,
+  'app:openExternal': true,
+  'app:checkUpdates': true,
+  'app:installUpdate': true,
+  'app:quit': true
+}
+
+const PUSH_ALLOW: Record<keyof Pushes, true> = {
+  state: true,
+  web: true,
+  toast: true,
+  command: true,
+  hudRoom: true,
+  'hud:update': true,
+  'companion:update': true,
+  'bubble:update': true
+}
+
+function detectPage(): RendererPage {
+  const path = location.pathname.toLowerCase()
+  if (path.includes('companion')) return 'companion'
+  if (path.includes('bubble')) return 'bubble'
+  if (path.includes('hud')) return 'hud'
+  return 'codex'
+}
+
+const bridge: Poe2Bridge = {
+  page: detectPage(),
+  invoke(name: InvokeName, ...args: unknown[]) {
+    if (!Object.prototype.hasOwnProperty.call(INVOKE_ALLOW, name)) {
+      return Promise.reject(new Error(`Unknown invoke channel: ${String(name)}`))
+    }
+    return ipcRenderer.invoke('g:' + name, ...args)
+  },
+  on(channel, cb) {
+    if (!Object.prototype.hasOwnProperty.call(PUSH_ALLOW, channel)) {
+      throw new Error(`Unknown push channel: ${String(channel)}`)
+    }
+    const listener = (_e: IpcRendererEvent, payload: unknown): void => cb(payload as never)
+    ipcRenderer.on('p:' + channel, listener)
+    return () => ipcRenderer.removeListener('p:' + channel, listener)
+  }
+} as Poe2Bridge
+
+contextBridge.exposeInMainWorld('poe2', bridge)

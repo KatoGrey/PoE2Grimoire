@@ -1,0 +1,215 @@
+// Polls cheap user32 queries to detect whether Path of Exile 2 is running, whether PoE 2,
+// Exiled Exchange 2, or PoE2Grimoire is foreground, and where PoE 2's window sits on screen.
+
+import { EventEmitter } from 'node:events'
+import type { GameStatus } from '@shared/types'
+import { EE2_EXES, GAME_EXES, type Rect, type Win32 } from './win32'
+
+export interface WatchStatus extends GameStatus {
+  /** One of PoE2Grimoire's own windows is foreground (owned by the main process PID). */
+  ownForeground: boolean
+  /** Exiled Exchange 2 is foreground (kept target-active during Ctrl+D focus handoffs). */
+  ee2Foreground: boolean
+  /** Path of Exile 2 window in physical pixels; absent when not running or minimized. */
+  gameRect?: Rect
+}
+
+export interface GameWatcherOptions {
+  ownPid: number
+  intervalMs?: number
+}
+
+const DEFAULT_INTERVAL_MS = 250
+
+const GAME_EXE_SET = new Set(GAME_EXES.map((e) => e.toLowerCase()))
+const EE2_EXE_SET = new Set(EE2_EXES.map((e) => e.toLowerCase()))
+
+export function imageBasename(path: string | null): string {
+  if (!path) return ''
+  return path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1).toLowerCase()
+}
+
+export function isGameImage(path: string | null): boolean {
+  const base = imageBasename(path)
+  return base !== '' && GAME_EXE_SET.has(base)
+}
+
+export function isEe2Image(path: string | null): boolean {
+  const base = imageBasename(path)
+  return base !== '' && EE2_EXE_SET.has(base)
+}
+
+function roundRect(r: Rect): Rect {
+  return {
+    x: Math.round(r.x),
+    y: Math.round(r.y),
+    width: Math.round(r.width),
+    height: Math.round(r.height)
+  }
+}
+
+function sameRect(a?: Rect, b?: Rect): boolean {
+  if (!a || !b) return a === b
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
+function sameStatus(a: WatchStatus, b: WatchStatus): boolean {
+  return (
+    a.running === b.running &&
+    a.foreground === b.foreground &&
+    a.ownForeground === b.ownForeground &&
+    a.ee2Foreground === b.ee2Foreground &&
+    sameRect(a.gameRect, b.gameRect)
+  )
+}
+
+export class GameWatcher extends EventEmitter {
+  private readonly win32: Win32
+  private readonly ownPid: number
+  private readonly intervalMs: number
+  private timer: ReturnType<typeof setInterval> | null = null
+  private current: WatchStatus = {
+    running: false,
+    foreground: false,
+    ownForeground: false,
+    ee2Foreground: false
+  }
+  /** Fallback PoE 2 HWND recognized by executable image when FindWindowW misses it. */
+  private imageHwnd = 0n
+  private imagePid = 0
+  /** Cached classification for the last foreground HWND/PID pair. */
+  private lastFg = { hwnd: 0n, pid: 0, isGame: false, isEe2: false }
+
+  constructor(win32: Win32, opts: GameWatcherOptions) {
+    super()
+    this.win32 = win32
+    this.ownPid = opts.ownPid
+    this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS
+  }
+
+  start(): void {
+    if (this.timer) return
+    this.poll()
+    this.timer = setInterval(() => this.poll(), this.intervalMs)
+    this.timer.unref?.()
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+  }
+
+  status(): WatchStatus {
+    return {
+      ...this.current,
+      ...(this.current.gameRect ? { gameRect: { ...this.current.gameRect } } : {})
+    }
+  }
+
+  /**
+   * Synchronous foreground check for ClipboardWatcher: returns true when either Path of Exile 2
+   * or Exiled Exchange 2 currently owns the foreground window, preventing missed Ctrl+D handoffs.
+   */
+  isClipboardTargetActive(): boolean {
+    try {
+      const fg = this.win32.foregroundWindow()
+      if (fg === 0n) return false
+      const gameHwnd = this.gameWindow()
+      if (gameHwnd !== 0n && fg === gameHwnd) return true
+      const pid = this.win32.windowPid(fg)
+      if (!pid || pid === this.ownPid) return false
+      const cls = this.classifyForeground(fg, pid)
+      return cls.isGame || cls.isEe2
+    } catch {
+      return false
+    }
+  }
+
+  /** Single polling step (also callable right after an intentional focus transition). */
+  poll(): void {
+    let next: WatchStatus
+    try {
+      next = this.read()
+    } catch {
+      return
+    }
+    if (sameStatus(next, this.current)) return
+    this.current = next
+    this.emit('change', this.status())
+  }
+
+  /** Hand keyboard focus back to Path of Exile 2. False when not running, minimized, or denied. */
+  focusGame(): boolean {
+    try {
+      const hwnd = this.gameWindow()
+      if (hwnd === 0n || this.win32.isIconic(hwnd)) return false
+      return this.win32.setForeground(hwnd)
+    } catch {
+      return false
+    }
+  }
+
+  private gameWindow(): bigint {
+    const byClass = this.win32.findGameWindow()
+    if (byClass !== 0n) return byClass
+    if (this.imageHwnd !== 0n && this.win32.windowPid(this.imageHwnd) === this.imagePid) {
+      return this.imageHwnd
+    }
+    this.imageHwnd = 0n
+    this.imagePid = 0
+    return 0n
+  }
+
+  private classifyForeground(hwnd: bigint, pid: number): { isGame: boolean; isEe2: boolean } {
+    if (hwnd !== this.lastFg.hwnd || pid !== this.lastFg.pid) {
+      const img = this.win32.processImage(pid)
+      this.lastFg = {
+        hwnd,
+        pid,
+        isGame: isGameImage(img),
+        isEe2: isEe2Image(img)
+      }
+    }
+    return { isGame: this.lastFg.isGame, isEe2: this.lastFg.isEe2 }
+  }
+
+  private read(): WatchStatus {
+    const w = this.win32
+    const fg = w.foregroundWindow()
+    const fgPid = fg === 0n ? 0 : w.windowPid(fg)
+    let gameHwnd = this.gameWindow()
+
+    let fgIsGame = false
+    let fgIsEe2 = false
+
+    if (fg !== 0n) {
+      if (gameHwnd !== 0n && fg === gameHwnd) {
+        fgIsGame = true
+      } else if (fgPid !== 0 && fgPid !== this.ownPid) {
+        const cls = this.classifyForeground(fg, fgPid)
+        fgIsGame = cls.isGame
+        fgIsEe2 = cls.isEe2
+        if (fgIsGame && gameHwnd === 0n) {
+          this.imageHwnd = fg
+          this.imagePid = fgPid
+          gameHwnd = fg
+        }
+      }
+    }
+
+    const running = gameHwnd !== 0n
+    const status: WatchStatus = {
+      running,
+      foreground: fgIsGame,
+      ownForeground: fgPid !== 0 && fgPid === this.ownPid,
+      ee2Foreground: fgIsEe2
+    }
+    if (running && !w.isIconic(gameHwnd)) {
+      const rect = w.windowRect(gameHwnd)
+      if (rect && rect.width > 0 && rect.height > 0) {
+        status.gameRect = roundRect(rect)
+      }
+    }
+    return status
+  }
+}

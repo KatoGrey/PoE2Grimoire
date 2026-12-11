@@ -1,0 +1,321 @@
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import type { GearSlotKey, Poe2BuildVariantRef } from '@shared/poe2-types'
+import type { GuideDoc, LibraryEntry } from '@shared/types'
+import { resolvePoe2Ascendancy } from './gamedata/lookup'
+import { dataDir } from './paths'
+import { JsonStore, readJson, writeJson } from './store'
+
+export interface RemovedLibraryItem {
+  entry: LibraryEntry
+  doc?: GuideDoc
+  index: number
+}
+
+/** Extract visible planner variants from a captured PoE 2 GuideDoc. */
+export function visibleVariants(doc: GuideDoc): Poe2BuildVariantRef[] {
+  const profiles = doc.profile?.data?.profiles ?? []
+  if (profiles.length === 0) return []
+
+  const visible: Poe2BuildVariantRef[] = []
+  profiles.forEach((p, index) => {
+    if (p.hidden === true) return
+    const rawAsc = typeof p.ascendancy === 'string' ? p.ascendancy : typeof p.class === 'string' ? p.class : undefined
+    const asc = rawAsc ? resolvePoe2Ascendancy(rawAsc).ascendancy : undefined
+    const ref: Poe2BuildVariantRef = {
+      index,
+      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : `Variant ${index + 1}`
+    }
+    if (typeof p.level === 'number' && Number.isFinite(p.level)) ref.level = p.level
+    if (asc) ref.ascendancy = asc
+    visible.push(ref)
+  })
+
+  if (visible.length > 0) return visible
+  return profiles.map((p, index) => ({
+    index,
+    name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : `Variant ${index + 1}`,
+    ...(typeof p.level === 'number' && Number.isFinite(p.level) ? { level: p.level } : {})
+  }))
+}
+
+function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
+  return {
+    ...raw,
+    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    variants: Array.isArray(raw.variants) ? raw.variants : [],
+    variant: typeof raw.variant === 'number' && Number.isFinite(raw.variant) ? Math.max(0, Math.trunc(raw.variant)) : 0,
+    checkedGear: raw.checkedGear && typeof raw.checkedGear === 'object' ? raw.checkedGear : {},
+    checkedGems: raw.checkedGems && typeof raw.checkedGems === 'object' ? raw.checkedGems : {},
+    ...(raw.checkedQuests && typeof raw.checkedQuests === 'object' ? { checkedQuests: raw.checkedQuests } : {}),
+    notes: typeof raw.notes === 'string' ? raw.notes : ''
+  }
+}
+
+/** Saved Path of Exile 2 build guides plus captured GuideDocs persisted under the user data folder. */
+export class Library {
+  private readonly dir: string
+  private readonly guidesDir: string
+  private readonly store: JsonStore<LibraryEntry[]>
+  private readonly docs = new Map<string, GuideDoc>()
+  /** Guides captured while browsing Maxroll but not (yet) saved to the library. */
+  private readonly seen = new Map<string, GuideDoc>()
+
+  constructor(baseDir?: string) {
+    this.dir = baseDir ?? dataDir()
+    this.guidesDir = join(this.dir, 'guides')
+    mkdirSync(this.guidesDir, { recursive: true })
+    this.store = new JsonStore<LibraryEntry[]>(join(this.dir, 'library.json'), [])
+    this.store.value = Array.isArray(this.store.value)
+      ? this.store.value.filter((e): e is LibraryEntry => Boolean(e && typeof e.key === 'string')).map(normalizeLoadedEntry)
+      : []
+  }
+
+  private fileFor(key: string): string {
+    return join(this.guidesDir, `${key.replace(/[^a-z0-9_-]+/gi, '_')}.json`)
+  }
+
+  list(): LibraryEntry[] {
+    return this.store.value
+  }
+
+  has(key: string): boolean {
+    return this.store.value.some((e) => e.key === key)
+  }
+
+  entry(key: string): LibraryEntry | undefined {
+    return this.store.value.find((e) => e.key === key)
+  }
+
+  doc(key: string): GuideDoc | undefined {
+    const cached = this.docs.get(key) ?? this.seen.get(key)
+    if (cached) return cached
+    const file = this.fileFor(key)
+    if (!existsSync(file)) return undefined
+    const loaded = readJson<GuideDoc | null>(file, null)
+    if (loaded) this.docs.set(key, loaded)
+    return loaded ?? undefined
+  }
+
+  seenDoc(key: string): GuideDoc | undefined {
+    return this.seen.get(key)
+  }
+
+  /** Return all currently known GuideDocs (saved + seen) whose `plannerId` matches. */
+  docsByPlannerId(plannerId: string): GuideDoc[] {
+    const out: GuideDoc[] = []
+    const added = new Set<string>()
+    for (const entry of this.store.value) {
+      const d = this.doc(entry.key)
+      if (d && d.plannerId === plannerId) {
+        out.push(d)
+        added.add(d.key)
+      }
+    }
+    for (const d of this.seen.values()) {
+      if (d.plannerId === plannerId && !added.has(d.key)) {
+        out.push(d)
+      }
+    }
+    return out
+  }
+
+  /** Remember a freshly captured guide. Updates the saved copy if already in the library. */
+  capture(doc: GuideDoc): { added: boolean; updated: boolean } {
+    if (this.has(doc.key)) {
+      const prev = this.doc(doc.key)
+      // Never downgrade a profile-bearing capture with one that lost its planner profile.
+      const merged: GuideDoc =
+        prev && prev.profile && !doc.profile
+          ? { ...doc, profile: prev.profile, plannerId: prev.plannerId, defaultVariant: prev.defaultVariant }
+          : doc
+      this.docs.set(doc.key, merged)
+      writeJson(this.fileFor(doc.key), merged)
+      this.store.update((list) => list.map((e) => (e.key === doc.key ? this.refreshEntry(e, merged) : e)))
+      return { added: false, updated: true }
+    }
+    const prevSeen = this.seen.get(doc.key)
+    const mergedSeen: GuideDoc =
+      prevSeen && prevSeen.profile && !doc.profile
+        ? { ...doc, profile: prevSeen.profile, plannerId: prevSeen.plannerId, defaultVariant: prevSeen.defaultVariant }
+        : doc
+    this.seen.set(doc.key, mergedSeen)
+    return { added: false, updated: false }
+  }
+
+  /** Add a captured or imported guide to the library (or refresh it if already present). */
+  add(doc: GuideDoc): LibraryEntry {
+    this.docs.set(doc.key, doc)
+    this.seen.delete(doc.key)
+    writeJson(this.fileFor(doc.key), doc)
+
+    const existing = this.entry(doc.key)
+    if (existing) {
+      const next = this.refreshEntry(existing, doc)
+      this.store.update((list) => list.map((e) => (e.key === doc.key ? next : e)))
+      return next
+    }
+
+    const base: LibraryEntry = {
+      key: doc.key,
+      title: doc.title,
+      tags: [],
+      url: doc.url,
+      hasBuild: false,
+      variants: [],
+      variant: doc.defaultVariant ?? 0,
+      checkedGear: {},
+      checkedGems: {},
+      checkedQuests: {},
+      notes: '',
+      addedAt: Date.now(),
+      capturedAt: doc.capturedAt
+    }
+    const entry = this.refreshEntry(base, doc)
+    this.store.update((list) => [entry, ...list])
+    return entry
+  }
+
+  remove(key: string): RemovedLibraryItem | undefined {
+    const index = this.store.value.findIndex((e) => e.key === key)
+    if (index < 0) return undefined
+    const entry = this.store.value[index]
+    const doc = this.doc(key)
+    this.store.update((list) => list.filter((e) => e.key !== key))
+    this.docs.delete(key)
+    if (doc) this.seen.set(key, doc)
+    try {
+      unlinkSync(this.fileFor(key))
+    } catch {
+      /* already removed */
+    }
+    return { entry, doc, index }
+  }
+
+  restore(removed: RemovedLibraryItem, index?: number): void {
+    if (this.has(removed.entry.key)) return
+    if (removed.doc) {
+      this.docs.set(removed.entry.key, removed.doc)
+      this.seen.delete(removed.entry.key)
+      writeJson(this.fileFor(removed.entry.key), removed.doc)
+    }
+    const targetIndex = index ?? removed.index ?? 0
+    this.store.update((list) => {
+      const next = [...list]
+      next.splice(Math.max(0, Math.min(targetIndex, next.length)), 0, removed.entry)
+      return next
+    })
+  }
+
+  patch(
+    key: string,
+    patch: Partial<Pick<LibraryEntry, 'customName' | 'variant' | 'skillStep' | 'scrollY' | 'notes'>>
+  ): void {
+    this.store.update((list) =>
+      list.map((e) => {
+        if (e.key !== key) return e
+        const next: LibraryEntry = { ...e, ...patch }
+        if (patch.customName !== undefined && !patch.customName.trim()) delete next.customName
+        if ('customName' in patch && patch.customName === undefined) delete next.customName
+        if ('variant' in patch && (patch.variant === undefined || !Number.isFinite(patch.variant))) {
+          next.variant = e.variant
+        }
+        return next
+      })
+    )
+  }
+
+  setVariant(key: string, variantIndex: number): void {
+    if (!Number.isFinite(variantIndex)) return
+    const idx = Math.max(0, Math.trunc(variantIndex))
+    this.patch(key, { variant: idx })
+  }
+
+  setSkillStep(key: string, stepIndex: number): void {
+    if (!Number.isFinite(stepIndex)) return
+    const idx = Math.max(0, Math.trunc(stepIndex))
+    this.patch(key, { skillStep: idx })
+  }
+
+  toggleGear(key: string, variantIndex: number, slot: GearSlotKey, checked: boolean): void {
+    this.store.update((list) =>
+      list.map((e) => {
+        if (e.key !== key) return e
+        const id = `${variantIndex}:${slot}`
+        const next = { ...e.checkedGear }
+        if (checked) next[id] = true
+        else delete next[id]
+        return { ...e, checkedGear: next }
+      })
+    )
+  }
+
+  toggleGemChecked(key: string, gemKey: string, checked: boolean): void {
+    this.store.update((list) =>
+      list.map((e) => {
+        if (e.key !== key) return e
+        const next = { ...e.checkedGems }
+        if (checked) next[gemKey] = true
+        else delete next[gemKey]
+        return { ...e, checkedGems: next }
+      })
+    )
+  }
+
+  toggleQuest(key: string, questId: string, checked: boolean): void {
+    this.store.update((list) =>
+      list.map((e) => {
+        if (e.key !== key) return e
+        const next = { ...(e.checkedQuests ?? {}) }
+        if (checked) next[questId] = true
+        else delete next[questId]
+        return { ...e, checkedQuests: next }
+      })
+    )
+  }
+
+  reorder(keys: string[]): void {
+    this.store.update((list) => {
+      const byKey = new Map(list.map((e) => [e.key, e]))
+      const ordered = keys.map((k) => byKey.get(k)).filter((e): e is LibraryEntry => Boolean(e))
+      const keySet = new Set(keys)
+      const rest = list.filter((e) => !keySet.has(e.key))
+      return [...ordered, ...rest]
+    })
+  }
+
+  flush(): void {
+    this.store.flush()
+  }
+
+  private refreshEntry(e: LibraryEntry, doc: GuideDoc): LibraryEntry {
+    const variants = visibleVariants(doc)
+    const variant =
+      variants.length === 0
+        ? doc.defaultVariant ?? e.variant ?? 0
+        : variants.some((v) => v.index === e.variant)
+          ? e.variant
+          : doc.defaultVariant !== undefined && variants.some((v) => v.index === doc.defaultVariant)
+            ? doc.defaultVariant
+            : variants[0].index
+
+    const refreshed: LibraryEntry = {
+      ...e,
+      title: doc.title,
+      tags: doc.tags,
+      url: doc.url,
+      hasBuild: Boolean(doc.profile),
+      variants,
+      variant,
+      capturedAt: doc.capturedAt
+    }
+
+    if (doc.className) refreshed.className = doc.className
+    if (doc.ascendancy) refreshed.ascendancy = doc.ascendancy
+    if (doc.heroImage) refreshed.heroImage = doc.heroImage
+    if (doc.updated) refreshed.updated = doc.updated
+    if (doc.patch) refreshed.patch = doc.patch
+
+    return refreshed
+  }
+}

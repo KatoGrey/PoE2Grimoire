@@ -1,0 +1,2396 @@
+import {
+  app,
+  clipboard,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  screen,
+  session,
+  shell,
+  type Rectangle
+} from 'electron'
+import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { dirname } from 'node:path'
+import type {
+  AddResult,
+  HudUpdatePayload,
+  Invokes,
+  InvokeName,
+  Pushes,
+  Toast,
+  UiCommand
+} from '@shared/ipc'
+import { LAYOUT_PRESETS, fitLayout } from '@shared/layout'
+import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
+import { PEEK_VK, peekWindowState } from '@shared/peek'
+import type {
+  BubblePayload,
+  CompanionMode,
+  CompanionState,
+  Ee2Status,
+  GearSlotKey,
+  ParsedEquipment,
+  ParsedSkillGem,
+  ParsedSupportGem,
+  ParsedUncutGem,
+  PassiveTreeViewModel,
+  Poe2BuildSheet,
+  Poe2GameDataKind,
+  VariantDiff
+} from '@shared/poe2-types'
+import {
+  DEFAULT_CHARACTER,
+  DEFAULT_SETTINGS,
+  type AppState,
+  type BuildSubTab,
+  type Character,
+  type CodexMode,
+  type DisplayInfo,
+  type GameStatus,
+  type GuideDoc,
+  type LibraryEntry,
+  type LookupResult,
+  type Pin,
+  type Settings,
+  type Tab,
+  type WebState
+} from '@shared/types'
+import { diffVariants } from './build/diff'
+import { buildPassiveTreeView } from './build/passive-tree'
+import { buildPoe2Sheet, detectDuplicateSupports, selectSkillStepForLevel } from './build/sheet'
+import { ClipboardWatcher, type ClipboardEntryEvent } from './ee2/clipboard-watch'
+import { defaultEe2ConfigPath, findHotkeyConflicts, readEe2Config } from './ee2/config-reader'
+import { GameWatcher, type WatchStatus } from './game-watch'
+import { GAME_DATA_KINDS, GameDataStore } from './gamedata/store'
+import { HotkeyManager } from './hotkeys'
+import { Library, type RemovedLibraryItem } from './library'
+import { PanelCompanionWatcher } from './live/panel-companion'
+import { attachPlannerToGuide } from './maxroll/capture'
+import { Importer } from './maxroll/importer'
+import { dataPath, ensureDir, isShots, isTest } from './paths'
+import { adviseForGem } from './poe2/gem-advisor'
+import { evaluateItemVerdict } from './poe2/item-verdict'
+import { checkWaystoneDanger } from './poe2/waystone-check'
+import { normalizeSettings, patchSettings } from './settings'
+import { JsonStore } from './store'
+import { createTray, type TrayHandle } from './tray'
+import { installBlocker } from './web/blocker'
+import { WebPane } from './web/pane'
+import { createWin32, type Win32 } from './win32'
+import { BubbleWindow } from './windows/bubble'
+import { CodexWindow, gameDisplay, isOwnRendererUrl, targetDisplay } from './windows/codex'
+import { CompanionWindow } from './windows/companion'
+import { HudWindow } from './windows/hud'
+
+type Which = 'guide' | 'browse'
+type KeyboardOwner = 'ui' | 'pane' | 'menu'
+
+const MAXROLL_POE2_HOME = 'https://maxroll.gg/poe2/build-guides'
+const PEEK_POLL_MS = 40
+const BASE_CAMPAIGN_SPIRIT = 100
+const MAX_PINS = 12
+
+const snapRes = (v: number): number => {
+  const r = Math.round(v / 8) * 8
+  return Math.abs(r - v) <= 1 ? r : Math.round(v)
+}
+
+function normalizeCharacter(raw: unknown): Character {
+  const c = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Partial<Character>
+  const spirit = c.spirit && typeof c.spirit === 'object' ? c.spirit : DEFAULT_CHARACTER.spirit
+  const res = c.resistances && typeof c.resistances === 'object' ? c.resistances : DEFAULT_CHARACTER.resistances
+  const attr = c.attributes && typeof c.attributes === 'object' ? c.attributes : DEFAULT_CHARACTER.attributes
+  const equipped = c.equipped && typeof c.equipped === 'object' && !Array.isArray(c.equipped) ? c.equipped : {}
+
+  const out: Character = {
+    name: typeof c.name === 'string' ? c.name.slice(0, 40) : '',
+    className: typeof c.className === 'string' ? c.className.slice(0, 40) : '',
+    level: typeof c.level === 'number' && Number.isFinite(c.level) ? Math.max(1, Math.min(100, Math.round(c.level))) : 1,
+    spirit: {
+      total: typeof spirit.total === 'number' && Number.isFinite(spirit.total) ? Math.max(0, Math.round(spirit.total)) : BASE_CAMPAIGN_SPIRIT,
+      reserved: typeof spirit.reserved === 'number' && Number.isFinite(spirit.reserved) ? Math.max(0, Math.round(spirit.reserved)) : 0
+    },
+    resistances: {
+      fire: typeof res.fire === 'number' && Number.isFinite(res.fire) ? Math.round(res.fire) : 0,
+      cold: typeof res.cold === 'number' && Number.isFinite(res.cold) ? Math.round(res.cold) : 0,
+      lightning: typeof res.lightning === 'number' && Number.isFinite(res.lightning) ? Math.round(res.lightning) : 0,
+      chaos: typeof res.chaos === 'number' && Number.isFinite(res.chaos) ? Math.round(res.chaos) : 0
+    },
+    attributes: {
+      str: typeof attr.str === 'number' && Number.isFinite(attr.str) ? Math.max(0, Math.round(attr.str)) : 0,
+      dex: typeof attr.dex === 'number' && Number.isFinite(attr.dex) ? Math.max(0, Math.round(attr.dex)) : 0,
+      int: typeof attr.int === 'number' && Number.isFinite(attr.int) ? Math.max(0, Math.round(attr.int)) : 0
+    },
+    equipped: { ...equipped }
+  }
+  if (typeof c.ascendancy === 'string' && c.ascendancy.trim()) out.ascendancy = c.ascendancy.trim()
+  if (typeof c.league === 'string' && c.league.trim()) out.league = c.league.trim()
+  if (typeof c.followingKey === 'string' && c.followingKey.trim()) out.followingKey = c.followingKey.trim()
+  if (typeof c.followingVariant === 'number' && Number.isFinite(c.followingVariant)) {
+    out.followingVariant = Math.max(0, Math.trunc(c.followingVariant))
+  }
+  if (typeof c.updatedAt === 'number' && Number.isFinite(c.updatedAt)) out.updatedAt = c.updatedAt
+  return out
+}
+
+/** Recompute Character resistance, attribute, and Spirit totals from equipped items. */
+export function recomputeCharacterFromEquipped(char: Character): Character {
+  let fire = 0
+  let cold = 0
+  let lightning = 0
+  let chaos = 0
+  let str = 0
+  let dex = 0
+  let int = 0
+  let gearSpirit = 0
+
+  for (const item of Object.values(char.equipped)) {
+    if (!item) continue
+    if (item.resistances) {
+      fire += item.resistances.fire ?? 0
+      cold += item.resistances.cold ?? 0
+      lightning += item.resistances.lightning ?? 0
+      chaos += item.resistances.chaos ?? 0
+    }
+    if (item.attributes) {
+      str += item.attributes.str ?? 0
+      dex += item.attributes.dex ?? 0
+      int += item.attributes.int ?? 0
+    }
+    if (typeof item.spirit === 'number' && Number.isFinite(item.spirit)) {
+      gearSpirit += item.spirit
+    }
+  }
+
+  return {
+    ...char,
+    spirit: {
+      total: BASE_CAMPAIGN_SPIRIT + gearSpirit,
+      reserved: char.spirit.reserved
+    },
+    resistances: { fire, cold, lightning, chaos },
+    attributes: { str, dex, int },
+    updatedAt: Date.now()
+  }
+}
+
+function defaultCompanionState(): CompanionState {
+  return {
+    visible: false,
+    mode: 'skills',
+    stepIndex: 0,
+    totalSteps: 0,
+    checkedGems: {},
+    duplicateSupports: {}
+  }
+}
+
+interface UiPersistedState {
+  tab: Tab
+  buildSubTab: BuildSubTab
+  activeKey?: string
+  hudOn: boolean
+}
+
+/** Main-process orchestrator for PoE2Grimoire; `index.ts` only handles lifecycle & single-instance lock. */
+export class PoE2GrimoireApp {
+  private settingsStore = new JsonStore<Settings>(dataPath('settings.json'), DEFAULT_SETTINGS)
+  private pinsStore = new JsonStore<Pin[]>(dataPath('pins.json'), [])
+  private uiStore = new JsonStore<UiPersistedState>(dataPath('ui.json'), {
+    tab: 'library',
+    buildSubTab: 'gear',
+    hudOn: true
+  })
+  private characterStore = new JsonStore<Character>(dataPath('character.json'), DEFAULT_CHARACTER)
+
+  readonly library = new Library()
+  readonly gamedata = new GameDataStore(ensureDir('gamedata'))
+
+  private codex!: CodexWindow
+  private hud!: HudWindow
+  private companion!: CompanionWindow
+  private bubble!: BubbleWindow
+
+  private readonly panes = new Map<Which, WebPane>()
+  private readonly plannerCache = new Map<string, unknown>()
+  private readonly sheetCache = new Map<string, Poe2BuildSheet>()
+  private readonly treeCache = new Map<string, PassiveTreeViewModel>()
+
+  private win32: Win32 | null = null
+  private watcher: GameWatcher | null = null
+  private hotkeys: HotkeyManager | null = null
+  private clipboardWatcher: ClipboardWatcher | null = null
+  private panelWatcher: PanelCompanionWatcher | null = null
+  private ee2FsWatcher: FSWatcher | null = null
+  private ee2WatchTimer: NodeJS.Timeout | null = null
+  private tray: TrayHandle | null = null
+
+  private game: WatchStatus = { running: false, foreground: false, ownForeground: false, ee2Foreground: false }
+  private codexFocused = false
+  private hotkeyErrors: string[] = []
+  private ee2Status: Ee2Status = { detected: false, config: null, conflicts: [] }
+  private gameDataUpdatedAt?: number
+  private gameDataSource?: 'page' | 'import' | 'cache'
+
+  private companionVisible = false
+  private companionMode: CompanionMode = 'skills'
+  private companionStepOverride: { key: string; variant: number; stepIndex: number } | null = null
+
+  private activeBubble: BubblePayload | null = null
+  private lastBubbleGem: { entry: ParsedSkillGem | ParsedSupportGem | ParsedUncutGem; source: BubblePayload['source'] } | null = null
+  private bubbleTimer: NodeJS.Timeout | null = null
+
+  private pendingAdds = new Set<string>()
+  private pendingLoad: { key: string; at: number; timer: NodeJS.Timeout } | null = null
+  private lastRemoved: { removed: RemovedLibraryItem; pins: Pin[] } | null = null
+  private guideSyncedKey: string | undefined
+
+  private hideTimer: NodeJS.Timeout | null = null
+  private hiding = false
+  private hideGen = 0
+  private pendingFocusReturn = false
+
+  private stateQueued = false
+  private afterState: Array<() => void> = []
+  private sessionLocked = false
+  private hovered = false
+  private update: { version: string; url: string; ready?: boolean; progress?: number } | undefined
+
+  private keyboardOwner: KeyboardOwner | null = null
+  private fadeTimer: NodeJS.Timeout | null = null
+  private peekTimer: NodeJS.Timeout | null = null
+  private peekKeyHeld = false
+  private peekActive = false
+  private peekShown = { on: false, held: false }
+  private overlayPoll: NodeJS.Timeout | null = null
+  private overlayHeld = false
+
+  get settings(): Settings {
+    return this.settingsStore.value
+  }
+
+  private get keyboardHeld(): boolean {
+    return this.keyboardOwner !== null
+  }
+
+  async start(): Promise<void> {
+    this.settingsStore.set(normalizeSettings(this.settingsStore.value))
+    this.characterStore.set(normalizeCharacter(this.characterStore.value))
+    if (!this.uiStore.value.buildSubTab) {
+      this.uiStore.update((u) => ({ ...u, buildSubTab: 'gear' }))
+    }
+
+    // Load cached PoE 2 game data before rendering builds.
+    this.gamedata.load()
+    const loadedStatus = this.gamedata.status()
+    if (Object.values(loadedStatus).some(Boolean)) {
+      this.gameDataSource = 'cache'
+      this.gameDataUpdatedAt = Date.now()
+    }
+
+    this.registerIpc()
+
+    this.codex = new CodexWindow(this.settings, {
+      onCloseRequested: () => (this.codex.currentMode === 'overlay' ? this.hideCodex(true) : this.finishHide()),
+      onFocusChange: (f) => {
+        this.codexFocused = f
+        if (!f && this.keyboardHeld) this.releaseKeyboard(false)
+        this.updateHotkeys()
+        this.updateHud()
+        this.updateFade()
+        this.pushState()
+      },
+      onMovedOrResized: (b) => {
+        if (this.codex.currentMode === 'window') {
+          this.settingsStore.update((s) => ({ ...s, windowBounds: b }))
+        }
+      },
+      onClosed: () => undefined
+    })
+    this.codex.win.webContents.on('did-finish-load', () => {
+      this.codex.win.webContents.setZoomFactor(this.settings.uiScale)
+      this.pushState()
+    })
+    this.applyPassive()
+
+    this.hud = new HudWindow(this.settings, (b, byPlayer) => {
+      if (byPlayer) {
+        this.settingsStore.update((s) => ({
+          ...s,
+          hud: { ...s.hud, x: b.x, y: b.y, anchor: 'custom' }
+        }))
+        this.pushState()
+      }
+    })
+    this.hud.win.webContents.on('did-finish-load', () => {
+      this.pushState()
+      this.pushHudUpdate()
+    })
+
+    this.companion = new CompanionWindow(this.settings, (pos) => {
+      this.settingsStore.update((s) => ({
+        ...s,
+        companion: { ...s.companion, x: pos.x, y: pos.y }
+      }))
+      this.pushState()
+    })
+    this.companion.win.webContents.on('did-finish-load', () => {
+      this.pushState()
+      this.pushCompanionUpdate()
+    })
+
+    this.bubble = new BubbleWindow()
+    this.bubble.win.webContents.on('did-finish-load', () => {
+      this.pushState()
+      this.bubble.send('p:bubble:update', this.activeBubble)
+    })
+
+    this.codex.applyMode(this.settings)
+    this.hud.place(this.settings)
+    this.companion.configure(this.settings)
+
+    // Initial Exiled Exchange 2 config sync (league, hotkeys, map rules).
+    this.syncEe2Config()
+
+    if (!isTest() && !isShots()) {
+      this.startWatchers()
+      this.watchEe2ConfigFile()
+      this.tray = createTray({
+        toggle: () => this.toggleCodex(),
+        setMode: (m) => this.setMode(m),
+        toggleCompanion: () => this.toggleCompanion('skills'),
+        settings: () => {
+          this.showCodex(true)
+          this.command({ type: 'settings' })
+        },
+        quit: () => app.quit()
+      })
+      screen.on('display-metrics-changed', () => this.redock())
+      screen.on('display-added', () => this.redock())
+      screen.on('display-removed', () => this.redock())
+    }
+
+    this.applyLoginItem()
+
+    if (!this.settings.setupDone && this.settings.layoutPreset === 'auto' && !isShots()) {
+      this.applyLayout('auto')
+    }
+
+    if (!isShots() && !isTest() && this.library.list().length === 0) {
+      this.showCodex(true)
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Win32 Watchers, Hotkeys, Clipboard & Panel Companion              */
+  /* ---------------------------------------------------------------- */
+
+  private startWatchers(): void {
+    this.hotkeys = new HotkeyManager(globalShortcut, {
+      toggleCodex: () => this.toggleCodex(),
+      toggleHud: () => this.toggleHud(),
+      openSearch: () => {
+        this.showCodex(true)
+        this.takeKeyboard('ui')
+        this.command({ type: 'palette' })
+      },
+      togglePeek: () => this.setPeek(!this.settings.peek)
+    })
+
+    try {
+      this.win32 = createWin32()
+    } catch (err) {
+      console.warn('[app] win32 unavailable:', err)
+      this.updateHotkeys()
+      return
+    }
+
+    this.watcher = new GameWatcher(this.win32, { ownPid: process.pid })
+    this.watcher.on('change', (st: WatchStatus) => this.onGameChange(st))
+    this.watcher.start()
+
+    this.panelWatcher = new PanelCompanionWatcher(
+      {
+        keyDown: (vk) => this.win32?.keyDown(vk) ?? false,
+        isGameForeground: () => this.game.foreground
+      },
+      {
+        enabled: this.settings.companion.enabled,
+        skillsKey: this.settings.companion.skillsKey,
+        passivesKey: this.settings.companion.passivesKey,
+        autoCloseOnEsc: this.settings.companion.autoCloseOnEsc,
+        chatSafe: this.settings.companion.chatSafe
+      }
+    )
+    this.panelWatcher.on('toggle', (mode) => this.toggleCompanion(mode, true))
+    this.panelWatcher.on('close', () => this.closeCompanion())
+    this.panelWatcher.start()
+
+    this.syncClipboardWatcher()
+    this.updateHotkeys()
+  }
+
+  private syncClipboardWatcher(): void {
+    const want =
+      Boolean(this.win32) &&
+      this.settings.ee2.enabled &&
+      this.settings.ee2.watchClipboard &&
+      !isTest() &&
+      !isShots()
+
+    if (!want) {
+      this.clipboardWatcher?.stop()
+      this.clipboardWatcher = null
+      return
+    }
+
+    const priceCheckHotkeys =
+      this.ee2Status.config && this.ee2Status.config.priceCheckHotkeys.length > 0
+        ? this.ee2Status.config.priceCheckHotkeys
+        : ['Ctrl+D', 'Alt+D']
+
+    if (this.clipboardWatcher) {
+      this.clipboardWatcher.setPriceCheckHotkeys(priceCheckHotkeys)
+      return
+    }
+
+    const win32 = this.win32!
+    const cw = new ClipboardWatcher(
+      {
+        sequenceNumber: () => win32.clipboardSequenceNumber(),
+        readText: () => win32.readClipboardText(),
+        keyDown: (vk) => win32.keyDown(vk),
+        cursorPos: () => screen.getCursorScreenPoint(),
+        isTargetActive: () => this.watcher?.isClipboardTargetActive() ?? false
+      },
+      { priceCheckHotkeys }
+    )
+    cw.on('entry', (ev) => this.onClipboardEntry(ev))
+    cw.start()
+    this.clipboardWatcher = cw
+  }
+
+  private onGameChange(st: WatchStatus): void {
+    const prev = this.game
+    this.game = st
+
+    if (st.foreground && !prev.foreground) {
+      this.codex.bumpTop()
+      this.hud.bumpTop()
+      this.companion.bumpTop()
+      this.bubble.bumpTop()
+      if (this.companionVisible) {
+        this.panelWatcher?.updateConfig({ pinned: false })
+      }
+    }
+
+    const movedDisplay =
+      st.gameRect &&
+      (!prev.gameRect ||
+        st.gameRect.x !== prev.gameRect.x ||
+        st.gameRect.y !== prev.gameRect.y ||
+        st.gameRect.width !== prev.gameRect.width)
+    if (movedDisplay) {
+      this.codex.redock(this.settings, st.gameRect)
+      this.hud.place(this.settings, st.gameRect)
+      this.companion.place(this.settings, st.gameRect)
+    }
+
+    if (
+      this.settings.autoHide &&
+      this.codex.currentMode === 'overlay' &&
+      this.codex.isVisible() &&
+      !st.foreground &&
+      !st.ownForeground &&
+      !st.ee2Foreground &&
+      (prev.foreground || prev.ownForeground)
+    ) {
+      this.hideCodex(false)
+    }
+
+    this.updateHotkeys()
+    this.updateHud()
+    this.updateFade()
+    if (prev.running !== st.running) this.applyPassive()
+    this.pushState()
+  }
+
+  private updateHotkeys(): void {
+    if (!this.hotkeys || isTest() || isShots()) {
+      const conflicts = findHotkeyConflicts(
+        this.settings.hotkeys as unknown as Record<string, string>,
+        this.ee2Status.config
+      )
+      this.ee2Status = { ...this.ee2Status, conflicts }
+      return
+    }
+    const active =
+      !this.watcher ||
+      !this.settings.hotkeysOnlyInGame ||
+      this.game.foreground ||
+      this.game.ownForeground ||
+      this.codexFocused
+    const res = this.hotkeys.apply(this.settings.hotkeys, active, this.ee2Status.config)
+    const errChanged = res.errors.join('\n') !== this.hotkeyErrors.join('\n')
+    const conflictChanged = JSON.stringify(res.conflicts) !== JSON.stringify(this.ee2Status.conflicts)
+    this.hotkeyErrors = res.errors
+    this.ee2Status = { ...this.ee2Status, conflicts: res.conflicts }
+    if (errChanged || conflictChanged) this.pushState()
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Exiled Exchange 2 Config Sync & Clipboard Dispatch                */
+  /* ---------------------------------------------------------------- */
+
+  syncEe2Config(): Ee2Status {
+    const cfg = this.settings.ee2.enabled ? readEe2Config(this.settings.ee2.customConfigPath) : null
+    const conflicts = findHotkeyConflicts(
+      this.settings.hotkeys as unknown as Record<string, string>,
+      cfg
+    )
+    this.ee2Status = {
+      ...this.ee2Status,
+      detected: cfg !== null,
+      config: cfg,
+      conflicts
+    }
+
+    if (cfg?.leagueId && !this.characterStore.value.league) {
+      this.characterStore.update((c) => ({ ...c, league: cfg.leagueId }))
+    }
+
+    if (this.clipboardWatcher) {
+      const priceCheckHotkeys =
+        cfg && cfg.priceCheckHotkeys.length > 0 ? cfg.priceCheckHotkeys : ['Ctrl+D', 'Alt+D']
+      this.clipboardWatcher.setPriceCheckHotkeys(priceCheckHotkeys)
+    }
+
+    this.updateHotkeys()
+    this.pushState()
+    return this.ee2Status
+  }
+
+  private watchEe2ConfigFile(): void {
+    this.stopEe2FsWatch()
+    if (!this.settings.ee2.enabled || isTest() || isShots()) return
+    const targetPath =
+      this.settings.ee2.customConfigPath?.trim() || defaultEe2ConfigPath()
+    const watchDir = dirname(targetPath)
+    if (!existsSync(watchDir)) return
+    try {
+      this.ee2FsWatcher = watch(watchDir, (_eventType, filename) => {
+        if (filename && !String(filename).toLowerCase().endsWith('.json')) return
+        if (this.ee2WatchTimer) clearTimeout(this.ee2WatchTimer)
+        this.ee2WatchTimer = setTimeout(() => {
+          this.ee2WatchTimer = null
+          this.syncEe2Config()
+        }, 500)
+      })
+      this.ee2FsWatcher.on('error', () => this.stopEe2FsWatch())
+    } catch {
+      /* directory inaccessible */
+    }
+  }
+
+  private stopEe2FsWatch(): void {
+    if (this.ee2WatchTimer) {
+      clearTimeout(this.ee2WatchTimer)
+      this.ee2WatchTimer = null
+    }
+    if (this.ee2FsWatcher) {
+      try {
+        this.ee2FsWatcher.close()
+      } catch {
+        /* ignore */
+      }
+      this.ee2FsWatcher = null
+    }
+  }
+
+  private onClipboardEntry(ev: ClipboardEntryEvent): void {
+    this.ee2Status = {
+      ...this.ee2Status,
+      lastClipboardAt: ev.at,
+      lastSource: ev.source
+    }
+
+    const ctx = this.currentBuildContext()
+    if (!ctx) return
+
+    const { entry, sheet } = ctx
+    const char = this.characterStore.value
+    const id = `b-${ev.at}-${ev.sequenceNumber}`
+
+    if (
+      ev.entry.kind === 'skill_gem' ||
+      ev.entry.kind === 'support_gem' ||
+      ev.entry.kind === 'uncut_gem'
+    ) {
+      if (!this.settings.ee2.showGemAdvisor) return
+      const advice = adviseForGem(ev.entry, sheet, {
+        characterLevel: char.level,
+        stepIndex: entry.skillStep,
+        variantIndex: sheet.variantIndex,
+        checkedGems: entry.checkedGems,
+        lookup: this.gamedata.lookup()
+      })
+      this.lastBubbleGem = { entry: ev.entry, source: ev.source }
+      const side = this.bubble.showAt(ev.cursor, ev.source)
+      this.presentBubble({
+        id,
+        at: ev.at,
+        source: ev.source,
+        side,
+        kind: 'gem',
+        entry: ev.entry,
+        advice
+      })
+      return
+    }
+
+    if (ev.entry.kind === 'equipment') {
+      if (!this.settings.ee2.showItemVerdicts) return
+      const verdict = evaluateItemVerdict(ev.entry, sheet, {
+        character: char,
+        equipped: char.equipped
+      })
+      this.lastBubbleGem = null
+      const side = this.bubble.showAt(ev.cursor, ev.source)
+      this.presentBubble({
+        id,
+        at: ev.at,
+        source: ev.source,
+        side,
+        kind: 'equipment',
+        verdict
+      })
+      return
+    }
+
+    if (ev.entry.kind === 'waystone') {
+      if (!this.settings.ee2.showWaystoneDanger) return
+      const verdict = checkWaystoneDanger(ev.entry, sheet, this.ee2Status.config?.mapStats)
+      this.lastBubbleGem = null
+      const side = this.bubble.showAt(ev.cursor, ev.source)
+      this.presentBubble({
+        id,
+        at: ev.at,
+        source: ev.source,
+        side,
+        kind: 'waystone',
+        verdict
+      })
+    }
+  }
+
+  private presentBubble(payload: BubblePayload): void {
+    this.activeBubble = payload
+    if (this.bubbleTimer) clearTimeout(this.bubbleTimer)
+    this.bubbleTimer = setTimeout(() => this.dismissBubble(), this.settings.ee2.bubbleDurationMs)
+    this.bubble.send('p:bubble:update', payload)
+    this.pushState()
+  }
+
+  dismissBubble(): void {
+    if (this.bubbleTimer) {
+      clearTimeout(this.bubbleTimer)
+      this.bubbleTimer = null
+    }
+    this.activeBubble = null
+    this.lastBubbleGem = null
+    this.bubble?.hide()
+    this.bubble?.send('p:bubble:update', null)
+    this.pushState()
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Live Skills (G) & Passives (P) Companion                          */
+  /* ---------------------------------------------------------------- */
+
+  private buildCompanionState(): CompanionState {
+    const base = defaultCompanionState()
+    base.visible = this.companionVisible
+    base.mode = this.companionMode
+
+    const ctx = this.currentBuildContext()
+    if (!ctx) return base
+
+    const { entry, doc, sheet } = ctx
+    const char = this.characterStore.value
+    const steps = sheet.skillSteps
+    const totalSteps = steps.length
+
+    let stepIndex = 0
+    if (totalSteps > 0) {
+      if (
+        this.companionStepOverride &&
+        this.companionStepOverride.key === entry.key &&
+        this.companionStepOverride.variant === sheet.variantIndex
+      ) {
+        stepIndex = Math.max(0, Math.min(totalSteps - 1, this.companionStepOverride.stepIndex))
+      } else if (entry.skillStep !== undefined) {
+        stepIndex = Math.max(0, Math.min(totalSteps - 1, entry.skillStep))
+      } else {
+        stepIndex = selectSkillStepForLevel(steps, char.level)
+      }
+    }
+
+    const skillStep = totalSteps > 0 ? steps[stepIndex] : undefined
+    const dupMap = skillStep
+      ? detectDuplicateSupports(skillStep.groups, { ascendancy: sheet.ascendancy })
+      : new Map<string, string[]>()
+
+    const state: CompanionState = {
+      visible: this.companionVisible,
+      mode: this.companionMode,
+      guideKey: entry.key,
+      buildTitle: entry.customName?.trim() || sheet.title,
+      variantName: sheet.variantName,
+      characterLevel: char.level,
+      stepIndex,
+      totalSteps,
+      ...(skillStep ? { skillStep } : {}),
+      checkedGems: { ...entry.checkedGems },
+      duplicateSupports: Object.fromEntries(dupMap.entries())
+    }
+
+    const tree = this.passiveTree(entry.key, sheet.variantIndex)
+    if (tree && tree.allocationOrder.length > 0) {
+      const nodeMap = new Map(tree.nodes.map((n) => [n.id, n]))
+      const orderedPlayable = tree.allocationOrder
+        .map((id, idx) => {
+          const node = nodeMap.get(id)
+          if (!node) return null
+          if (node.kind === 'classStart' || node.kind === 'ascendancyStart') return null
+          return { node, order: node.order ?? idx + 1 }
+        })
+        .filter((x): x is { node: PassiveTreeViewModel['nodes'][number]; order: number } => x !== null)
+
+      const offset =
+        char.level > 1 && char.level - 1 < orderedPlayable.length ? char.level - 1 : 0
+      const slice = orderedPlayable.slice(offset, offset + 10)
+      state.passiveNextSteps = slice.map(({ node, order }) => ({
+        id: node.id,
+        name: node.name,
+        kind: node.kind,
+        stats: node.stats,
+        order,
+        ...(node.attributeChoice ? { attributeChoice: node.attributeChoice } : {}),
+        ...(node.weaponSet ? { weaponSet: node.weaponSet } : {})
+      }))
+
+      for (let i = offset; i < orderedPlayable.length; i++) {
+        const { node } = orderedPlayable[i]
+        if (!state.nextNotable && node.kind === 'notable') {
+          state.nextNotable = {
+            id: node.id,
+            name: node.name,
+            stepsAway: i - offset + 1,
+            stats: node.stats
+          }
+        }
+        if (!state.nextKeystone && node.kind === 'keystone') {
+          state.nextKeystone = {
+            id: node.id,
+            name: node.name,
+            stepsAway: i - offset + 1,
+            stats: node.stats
+          }
+        }
+        if (state.nextNotable && state.nextKeystone) break
+      }
+    }
+
+    void doc
+    return state
+  }
+
+  private pushCompanionUpdate(): void {
+    if (!this.companion || this.companion.win.isDestroyed()) return
+    this.companion.send('p:companion:update', this.buildCompanionState())
+  }
+
+  toggleCompanion(mode?: CompanionMode, fromGameKey = false): void {
+    const targetMode = mode ?? this.companionMode
+    if (this.companionVisible && (!mode || mode === this.companionMode)) {
+      this.closeCompanion()
+      return
+    }
+    this.companionMode = targetMode
+    this.companionVisible = true
+    this.panelWatcher?.updateConfig({ pinned: !fromGameKey && !this.game.foreground })
+    this.panelWatcher?.setOpenMode(targetMode)
+    this.companion.show(this.settings, this.game.gameRect)
+    this.pushCompanionUpdate()
+    this.pushState()
+  }
+
+  closeCompanion(): void {
+    this.companionVisible = false
+    this.panelWatcher?.updateConfig({ pinned: false })
+    this.panelWatcher?.setOpenMode(null)
+    this.companion?.hide()
+    this.pushCompanionUpdate()
+    this.pushState()
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Followed / Active Build Resolution & Caching                      */
+  /* ---------------------------------------------------------------- */
+
+  private openVariant(key: string): number {
+    const entry = this.library.entry(key)
+    const doc = this.library.doc(key) ?? this.library.seenDoc(key)
+    return entry?.variant ?? doc?.defaultVariant ?? 0
+  }
+
+  private resolveFollowing(): { key: string; variant: number } | undefined {
+    const char = this.characterStore.value
+    if (char.followingKey) {
+      const entry = this.library.entry(char.followingKey)
+      if (entry && entry.hasBuild) {
+        const variant =
+          char.followingVariant !== undefined &&
+          (entry.variants.length === 0 || entry.variants.some((v) => v.index === char.followingVariant))
+            ? char.followingVariant
+            : entry.variant
+        return { key: entry.key, variant }
+      }
+    }
+    return undefined
+  }
+
+  private currentBuildContext(): { entry: LibraryEntry; doc: GuideDoc; sheet: Poe2BuildSheet } | null {
+    const followed = this.resolveFollowing()
+    const activeKey = this.uiStore.value.activeKey
+    const candidates: Array<{ key: string; variant: number }> = []
+    if (followed) candidates.push(followed)
+    if (activeKey && activeKey !== followed?.key) {
+      candidates.push({ key: activeKey, variant: this.openVariant(activeKey) })
+    }
+    if (candidates.length === 0) {
+      const first = this.library.list().find((e) => e.hasBuild) ?? this.library.list()[0]
+      if (first) candidates.push({ key: first.key, variant: first.variant })
+    }
+
+    for (const c of candidates) {
+      const entry = this.library.entry(c.key)
+      const doc = this.library.doc(c.key)
+      const sheet = entry && doc ? this.sheet(c.key, c.variant) : null
+      if (entry && doc && sheet) return { entry, doc, sheet }
+    }
+    return null
+  }
+
+  private sheet(key: string, variantIndex?: number): Poe2BuildSheet | null {
+    const doc = this.library.doc(key) ?? this.library.seenDoc(key)
+    if (!doc) return null
+    const v = variantIndex ?? this.openVariant(key)
+    const cacheKey = `${key}|${v}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
+    const hit = this.sheetCache.get(cacheKey)
+    if (hit) return hit
+    try {
+      const built = buildPoe2Sheet(doc, v, this.gamedata.lookup())
+      if (this.sheetCache.size > 32) this.sheetCache.clear()
+      this.sheetCache.set(cacheKey, built)
+      return built
+    } catch (err) {
+      console.warn('[app] buildPoe2Sheet failed:', err)
+      return null
+    }
+  }
+
+  private passiveTree(key: string, variantIndex?: number, stepIndex?: number): PassiveTreeViewModel | null {
+    const doc = this.library.doc(key) ?? this.library.seenDoc(key)
+    if (!doc) return null
+    const v = variantIndex ?? this.openVariant(key)
+    const cacheKey = `${key}|${v}|${stepIndex ?? 'end'}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
+    const hit = this.treeCache.get(cacheKey)
+    if (hit) return hit
+    try {
+      const view = buildPassiveTreeView(doc, v, this.gamedata.get('tree'), stepIndex)
+      if (this.treeCache.size > 24) this.treeCache.clear()
+      this.treeCache.set(cacheKey, view)
+      return view
+    } catch (err) {
+      console.warn('[app] buildPassiveTreeView failed:', err)
+      return null
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Fade While Playing & Peek Mode                                    */
+  /* ---------------------------------------------------------------- */
+
+  private updateFade(): void {
+    if (!this.codex || this.codex.win.isDestroyed()) return
+    if (this.syncPeek()) {
+      if (this.fadeTimer) clearInterval(this.fadeTimer)
+      this.fadeTimer = null
+      this.hovered = false
+      return
+    }
+    const f = this.settings.fadeWhilePlaying
+    const possible =
+      f < 1 &&
+      this.codex.currentMode === 'overlay' &&
+      this.codex.isVisible() &&
+      !this.hiding &&
+      this.game.foreground &&
+      !this.codexFocused
+    if (!possible) {
+      if (this.fadeTimer) clearInterval(this.fadeTimer)
+      this.fadeTimer = null
+      this.hovered = false
+      this.codex.setOpacity(1)
+      return
+    }
+    const tick = (): void => {
+      if (this.codex.win.isDestroyed() || this.peekActive) return
+      const p = screen.getCursorScreenPoint()
+      const b = this.codex.win.getBounds()
+      this.hovered = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height
+      this.codex.setOpacity(this.hovered ? 1 : this.settings.fadeWhilePlaying)
+    }
+    tick()
+    if (!this.fadeTimer) this.fadeTimer = setInterval(tick, 150)
+  }
+
+  private syncPeek(): boolean {
+    if (!this.codex || this.codex.win.isDestroyed()) return false
+    const look = peekWindowState({
+      visible: this.codex.isVisible(),
+      overlay: this.codex.currentMode === 'overlay',
+      peek: this.settings.peek && Boolean(this.win32) && !isShots(),
+      keyHeld: this.peekKeyHeld,
+      keyboardHeld: this.keyboardHeld || (this.codexFocused && !this.codex.isPassive),
+      peekOpacity: this.settings.peekOpacity
+    })
+    if (look.active) {
+      if (!this.peekTimer) this.peekTimer = setInterval(() => this.pollPeek(), PEEK_POLL_MS)
+    } else {
+      this.stopPeekPoll()
+    }
+    this.codex.setClickThrough(look.ignoreMouse)
+    if (look.opacity !== null) this.codex.setOpacity(look.opacity)
+    else if (this.peekActive) this.codex.setOpacity(1)
+    this.peekActive = look.active
+    const held = look.active && !look.ignoreMouse
+    if (look.active !== this.peekShown.on || held !== this.peekShown.held) {
+      this.peekShown = { on: look.active, held }
+      this.pushState()
+    }
+    return look.active
+  }
+
+  private pollPeek(): void {
+    let held = false
+    try {
+      held = Boolean(this.win32?.keyDown(PEEK_VK[this.settings.peekKey]))
+    } catch {
+      held = false
+    }
+    if (held === this.peekKeyHeld) return
+    this.peekKeyHeld = held
+    this.updateFade()
+  }
+
+  private stopPeekPoll(): void {
+    if (this.peekTimer) clearInterval(this.peekTimer)
+    this.peekTimer = null
+    this.peekKeyHeld = false
+  }
+
+  private setPeek(on: boolean): void {
+    this.settingsStore.update((s) => ({ ...s, peek: on }))
+    this.updateFade()
+    this.pushState()
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Passive Focus & Codex Window Visibility                           */
+  /* ---------------------------------------------------------------- */
+
+  private passiveWanted(): boolean {
+    return (
+      this.codex.currentMode === 'overlay' &&
+      this.settings.keepGameFocus &&
+      this.codex.canBePassive &&
+      this.game.running &&
+      !isShots()
+    )
+  }
+
+  private applyPassive(refocusGame = false): void {
+    if (!this.passiveWanted()) this.keyboardOwner = null
+    const wasPassive = this.codex.isPassive
+    this.codex.setPassive(this.passiveWanted() && !this.keyboardHeld)
+    if (refocusGame && !wasPassive && this.codex.isPassive && this.codex.isVisible()) {
+      this.watcher?.focusGame()
+    }
+    this.syncPeek()
+  }
+
+  takeKeyboard(owner: KeyboardOwner = 'ui', wc?: Electron.WebContents): void {
+    if (this.codex.win.isDestroyed() || !this.codex.isVisible()) return
+    if (this.passiveWanted()) {
+      this.keyboardOwner = owner
+      this.codex.setPassive(false)
+    }
+    this.syncPeek()
+    this.codex.win.focus()
+    ;(wc ?? this.codex.win.webContents).focus()
+    this.pushState()
+  }
+
+  releaseKeyboard(returnToGame: boolean, owner?: KeyboardOwner): void {
+    if (!this.keyboardHeld || (owner && owner !== this.keyboardOwner)) return
+    this.keyboardOwner = null
+    const had = this.codexFocused
+    this.applyPassive()
+    if (returnToGame && had && this.game.running && this.codex.isVisible()) {
+      this.watcher?.focusGame()
+    }
+    this.pushState()
+  }
+
+  toggleCodex(): void {
+    if (this.codex.currentMode === 'window') {
+      if (this.codex.isVisible() && this.codexFocused && !this.hiding) {
+        if (this.game.running) this.watcher?.focusGame()
+        else this.codex.win.minimize()
+      } else {
+        this.showCodex(true)
+      }
+      return
+    }
+    if (this.codex.isVisible() && !this.hiding) this.hideCodex(true)
+    else this.showCodex(true)
+  }
+
+  showCodex(focus: boolean): void {
+    if (!this.codex || this.codex.win.isDestroyed()) return
+    const wasHiding = this.hiding
+    if (this.hiding) {
+      this.hiding = false
+      this.hideGen++
+      if (this.hideTimer) clearTimeout(this.hideTimer)
+      this.hideTimer = null
+    }
+    const wasVisible = this.codex.isVisible()
+    if (this.codex.currentMode === 'overlay') this.codex.redock(this.settings, this.game.gameRect)
+    this.codex.setOpacity(1)
+    this.codex.show(focus)
+    this.syncPeek()
+    if (!wasVisible || wasHiding) this.command({ type: 'show' })
+    this.updateHud()
+    this.pushState()
+  }
+
+  hideCodex(returnFocus: boolean): void {
+    if (!this.codex || this.codex.win.isDestroyed() || !this.codex.isVisible() || this.hiding) return
+    this.hiding = true
+    this.pendingFocusReturn = returnFocus
+    const gen = ++this.hideGen
+    this.command({ type: 'hide', gen })
+    this.hideTimer = setTimeout(() => this.finishHide(gen), 320)
+  }
+
+  private finishHide(gen?: number): void {
+    if (gen !== undefined && (gen !== this.hideGen || !this.hiding)) return
+    const returnFocus = gen === undefined ? this.game.running : this.pendingFocusReturn
+    this.hiding = false
+    if (this.hideTimer) {
+      clearTimeout(this.hideTimer)
+      this.hideTimer = null
+    }
+    if (!this.codex || this.codex.win.isDestroyed()) return
+    for (const p of this.panes.values()) p.detach()
+    this.codex.hide()
+    this.keyboardOwner = null
+    this.applyPassive()
+    this.updateFade()
+    if (returnFocus && this.game.running) this.watcher?.focusGame()
+    this.updateHud()
+    this.pushState()
+  }
+
+  private setMode(mode: CodexMode): void {
+    this.settingsStore.update((s) => ({ ...s, mode }))
+    this.codex.applyMode(this.settings, this.game.gameRect)
+    this.applyPassive(true)
+    if (!this.codex.isVisible()) this.showCodex(true)
+    this.updateFade()
+    this.pushState()
+  }
+
+  private redock(): void {
+    this.codex.applyMode(this.settings, this.game.gameRect)
+    this.hud.place(this.settings, this.game.gameRect)
+    this.companion.place(this.settings, this.game.gameRect)
+  }
+
+  applyLayout(preset: Settings['layoutPreset']): Settings {
+    const d = targetDisplay(this.settings, this.game.gameRect)
+    const scale = d.scaleFactor || 1
+    const p = LAYOUT_PRESETS.find((x) => x.id === preset)
+    const px = screen.dipToScreenRect(null, d.bounds)
+    const w = p ? p.width : snapRes(px.width)
+    const h = p ? p.height : snapRes(px.height)
+    const fit = fitLayout(w, h, scale)
+    const next = patchSettings(this.settings, {
+      panelWidth: fit.panelWidth,
+      uiScale: fit.uiScale,
+      hud: { ...this.settings.hud, scale: fit.hudScale },
+      layoutPreset: preset
+    })
+    this.settingsStore.set(next)
+    if (!this.codex.win.webContents.isLoading()) {
+      this.codex.win.webContents.setZoomFactor(next.uiScale)
+    }
+    this.codex.redock(next, this.game.gameRect)
+    this.hud.place(next, this.game.gameRect)
+    this.companion.configure(next, this.game.gameRect)
+    this.pushState()
+    return next
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* HUD Pins Window                                                   */
+  /* ---------------------------------------------------------------- */
+
+  private toggleHud(): void {
+    this.uiStore.update((u) => ({ ...u, hudOn: !u.hudOn }))
+    this.updateHud()
+    this.pushState()
+  }
+
+  private updateHud(): void {
+    if (!this.hud || isShots()) return
+    const s = this.settings
+    const pins = this.pinsStore.value
+    const unlocked = !s.hud.locked
+    const overlayOpen =
+      !this.codex.win.isDestroyed() &&
+      this.codex.currentMode === 'overlay' &&
+      this.codex.isVisible() &&
+      !this.hiding
+    const pinsShown = s.hud.enabled && this.uiStore.value.hudOn && pins.length > 0
+    const want =
+      pinsShown &&
+      (unlocked ||
+        (!overlayOpen && (this.game.foreground || (this.game.running && this.game.ownForeground))))
+    if (want) this.hud.show()
+    else this.hud.hide()
+    this.syncOverlayPoll()
+  }
+
+  private syncOverlayPoll(): void {
+    const hudUp = Boolean(this.hud && this.hud.visible)
+    if (hudUp && this.win32) {
+      if (!this.overlayPoll) this.overlayPoll = setInterval(() => this.pollOverlay(), 50)
+      return
+    }
+    if (this.overlayPoll) clearInterval(this.overlayPoll)
+    this.overlayPoll = null
+    this.setOverlayHeld(false)
+  }
+
+  private pollOverlay(): void {
+    let held = false
+    try {
+      held = Boolean(this.win32?.keyDown(PEEK_VK[this.settings.peekKey]))
+    } catch {
+      held = false
+    }
+    this.setOverlayHeld(held)
+  }
+
+  private setOverlayHeld(held: boolean): void {
+    if (this.hud && !this.hud.win.isDestroyed()) {
+      this.hud.setInteractive(held && this.hud.visible)
+    }
+    if (held === this.overlayHeld) return
+    this.overlayHeld = held
+    this.pushState()
+  }
+
+  private addPin(pin: Pin): void {
+    this.pinsStore.update((pins) => {
+      const next = [...pins.filter((p) => p.id !== pin.id), pin]
+      return next.slice(-MAX_PINS)
+    })
+    this.updateHud()
+    this.pushState()
+  }
+
+  private pushHudUpdate(): void {
+    if (!this.hud || this.hud.win.isDestroyed()) return
+    const ctx = this.currentBuildContext()
+    const payload: HudUpdatePayload = {
+      pins: this.pinsStore.value,
+      hudOn: this.uiStore.value.hudOn,
+      hud: this.settings.hud,
+      accent: this.settings.accent,
+      activeKey: this.uiStore.value.activeKey,
+      sheet: ctx?.sheet ?? null
+    }
+    this.hud.send('p:hud:update', payload)
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Embedded Maxroll PoE 2 Web Panes                                  */
+  /* ---------------------------------------------------------------- */
+
+  private pane(which: Which): WebPane {
+    let p = this.panes.get(which)
+    if (p) return p
+    const ses = session.fromPartition('persist:maxroll-poe2')
+    if (!this.sessionLocked) {
+      ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'))
+      ses.setPermissionCheckHandler((_wc, perm) => perm === 'clipboard-sanitized-write')
+      installBlocker(ses, () => this.settings.blockAds)
+      this.sessionLocked = true
+    }
+    p = new WebPane(which, ses, { compact: which === 'guide', adFree: () => this.settings.blockAds })
+    p.on('state', (st: WebState) => this.push('web', st))
+    p.on('gamedata', (kind: Poe2GameDataKind, json: unknown) => {
+      this.gamedata.ingest(kind, json)
+      this.gameDataUpdatedAt = Date.now()
+      this.gameDataSource = 'page'
+      this.sheetCache.clear()
+      this.treeCache.clear()
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    p.on('planner', (id: string, json: unknown) => {
+      this.plannerCache.set(id, json)
+      const matching = this.library.docsByPlannerId(id)
+      let changed = false
+      for (const existing of matching) {
+        const merged = attachPlannerToGuide(existing, json, Date.now())
+        if (merged !== existing) {
+          this.library.capture(merged)
+          changed = true
+        }
+      }
+      if (changed) {
+        this.sheetCache.clear()
+        this.treeCache.clear()
+        this.pushCompanionUpdate()
+        this.pushState()
+      }
+    })
+    p.on('guide', (doc: GuideDoc) => this.onCapturedGuide(doc, which))
+    p.on('scroll', (y: number) => {
+      const key = p!.state().pageKey
+      if (which === 'guide' && key && this.library.has(key)) {
+        this.library.patch(key, { scrollY: y })
+      }
+    })
+    p.on('pin-text', (text: string) => {
+      this.addPin({
+        id: `t${Date.now()}`,
+        kind: 'text',
+        title: p!.state().title.split('|')[0].trim() || 'Note',
+        body: text.slice(0, 600),
+        guideKey: p!.state().pageKey
+      })
+    })
+    p.on('keyboard', (want: boolean) =>
+      want ? this.takeKeyboard('pane', p!.wc) : this.releaseKeyboard(true, 'pane')
+    )
+    p.on('navigated', () => this.releaseKeyboard(true, 'pane'))
+    p.on('menu', (open: boolean) => {
+      if (open) {
+        if (!this.keyboardHeld) this.takeKeyboard('menu', p!.wc)
+        return
+      }
+      setTimeout(() => this.releaseKeyboard(true, 'menu'), 150)
+    })
+    p.on('shortcut', (name: string) => this.onPaneShortcut(name))
+    p.on('external', (url: string) => {
+      let host = url
+      try {
+        host = new URL(url).hostname
+      } catch {
+        /* keep url */
+      }
+      this.toast({
+        id: 'external',
+        text: `That link leaves Maxroll (${host}).`,
+        action: { label: 'Open in browser', invoke: 'app:openExternal', args: [url] },
+        ttlMs: 6000
+      })
+    })
+    this.panes.set(which, p)
+    if (which === 'browse') p.load(MAXROLL_POE2_HOME)
+    return p
+  }
+
+  private onCapturedGuide(rawDoc: GuideDoc, which: Which): void {
+    let doc = rawDoc
+    if (doc.plannerId && !doc.profile && this.plannerCache.has(doc.plannerId)) {
+      doc = attachPlannerToGuide(doc, this.plannerCache.get(doc.plannerId), Date.now())
+    }
+
+    const wanted = this.pendingAdds.has(doc.key) || (this.pendingLoad?.key === doc.key && which === 'guide')
+    if (wanted) {
+      this.pendingAdds.delete(doc.key)
+      if (this.pendingLoad?.key === doc.key) {
+        clearTimeout(this.pendingLoad.timer)
+        this.pendingLoad = null
+      }
+      this.library.add(doc)
+      this.sheetCache.clear()
+      this.treeCache.clear()
+      this.uiStore.update((u) => ({ ...u, activeKey: doc.key, tab: doc.profile ? 'build' : 'guide' }))
+      this.toast({ id: `add-${doc.key}`, text: `Added ${doc.title} to your Grimoire`, tone: 'good' })
+      this.pushCompanionUpdate()
+      this.pushState()
+      return
+    }
+
+    const res = this.library.capture(doc)
+    if (res.updated) {
+      this.sheetCache.clear()
+      this.treeCache.clear()
+      this.pushCompanionUpdate()
+      this.pushState()
+    }
+  }
+
+  private onPaneShortcut(name: string): void {
+    if (name === 'escape') {
+      if (this.codex.currentMode === 'overlay') this.hideCodex(true)
+      return
+    }
+    this.codex.win.webContents.focus()
+    if (name === 'palette') this.command({ type: 'palette' })
+    else if (name.startsWith('tab:')) this.setTab(name.slice(4) as Tab)
+  }
+
+  private startPendingLoad(key: string): void {
+    if (this.pendingLoad) clearTimeout(this.pendingLoad.timer)
+    const timer = setTimeout(() => {
+      if (this.pendingLoad?.key !== key) return
+      this.pendingLoad = null
+      this.pendingAdds.delete(key)
+      this.toast({
+        id: 'add-fail',
+        text: "Couldn't capture a PoE 2 build from that page. Open it in the Maxroll tab and try again.",
+        tone: 'bad',
+        ttlMs: 6000
+      })
+      this.pushState()
+    }, 25000)
+    this.pendingLoad = { key, at: Date.now(), timer }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Navigation, Library & Global Lookup                               */
+  /* ---------------------------------------------------------------- */
+
+  private setTab(tab: Tab): void {
+    if (this.uiStore.value.tab === tab) return
+    this.uiStore.update((u) => ({ ...u, tab }))
+    if (tab === 'guide') {
+      const key = this.uiStore.value.activeKey
+      const entry = key ? this.library.entry(key) : undefined
+      if (entry && this.guideSyncedKey !== entry.key) {
+        this.guideSyncedKey = entry.key
+        this.pane('guide').load(entry.url, { scrollY: entry.scrollY })
+      }
+    }
+    this.pushState()
+  }
+
+  private openGuide(key: string, tab?: Tab, subTab?: BuildSubTab): void {
+    const entry = this.library.entry(key)
+    if (!entry) return
+    const nextTab: Tab = tab ?? (entry.hasBuild ? 'build' : 'guide')
+    this.uiStore.update((u) => ({
+      ...u,
+      activeKey: key,
+      tab: nextTab,
+      ...(subTab ? { buildSubTab: subTab } : {})
+    }))
+    if (nextTab === 'guide' && this.guideSyncedKey !== key) {
+      this.guideSyncedKey = key
+      this.pane('guide').load(entry.url, { scrollY: entry.scrollY })
+    }
+    this.pushState()
+  }
+
+  private async addUrl(rawUrl: string): Promise<AddResult> {
+    const trimmed = rawUrl.trim()
+    const parsed = parseMaxrollPoe2Url(trimmed)
+    if (!parsed || parsed.kind === 'other') {
+      return {
+        ok: false,
+        error: 'Paste a Maxroll Path of Exile 2 build guide or planner link (maxroll.gg/poe2/...).'
+      }
+    }
+    const key = parsed.kind === 'guide' ? `guide:${parsed.slug}` : `planner:${parsed.id}`
+    if (this.library.has(key)) {
+      this.openGuide(key)
+      return { ok: true, key }
+    }
+
+    const seen = this.library.seenDoc(key)
+    if (seen) {
+      this.library.add(seen)
+      this.openGuide(key, seen.profile ? 'build' : 'guide')
+      this.toast({ id: `add-${key}`, text: `Added ${seen.title} to your Grimoire`, tone: 'good' })
+      return { ok: true, key }
+    }
+
+    if (this.settings.importer) {
+      try {
+        const doc = await new Importer(fetch).importUrl(trimmed)
+        this.library.add(doc)
+        this.sheetCache.clear()
+        this.treeCache.clear()
+        this.openGuide(doc.key, doc.profile ? 'build' : 'guide')
+        this.toast({ id: `add-${doc.key}`, text: `Imported ${doc.title}`, tone: 'good' })
+        return { ok: true, key: doc.key }
+      } catch (err) {
+        return { ok: false, error: (err as Error).message }
+      }
+    }
+
+    this.pendingAdds.add(key)
+    this.startPendingLoad(key)
+    this.guideSyncedKey = key
+    this.uiStore.update((u) => ({ ...u, tab: 'guide', activeKey: key }))
+    this.pane('guide').load(trimmed)
+    this.pushState()
+    return { ok: true, key, pending: true }
+  }
+
+  private async refreshGameData(): Promise<AddResult> {
+    try {
+      const fetched = await new Importer(fetch).fetchGameData()
+      let count = 0
+      for (const kind of GAME_DATA_KINDS) {
+        if (fetched[kind] !== undefined) {
+          this.gamedata.ingest(kind, fetched[kind])
+          count++
+        }
+      }
+      this.gameDataUpdatedAt = Date.now()
+      this.gameDataSource = 'import'
+      this.sheetCache.clear()
+      this.treeCache.clear()
+      this.pushCompanionUpdate()
+      this.pushState()
+      this.toast({
+        id: 'gamedata',
+        text: `Updated PoE 2 game data (${count} files).`,
+        tone: 'good'
+      })
+      return { ok: true, key: fetched.version }
+    } catch (err) {
+      const msg = (err as Error).message || "Couldn't refresh PoE 2 game data."
+      this.toast({ id: 'gamedata', text: msg, tone: 'bad' })
+      return { ok: false, error: msg }
+    }
+  }
+
+  private lookup(query: string): LookupResult[] {
+    const q = query.trim().toLowerCase()
+    const results: LookupResult[] = []
+    const seen = new Set<string>()
+    const add = (r: LookupResult): void => {
+      const k = `${r.kind}:${r.id.toLowerCase()}`
+      if (seen.has(k)) return
+      seen.add(k)
+      results.push(r)
+    }
+
+    // 1. Saved builds
+    for (const entry of this.library.list()) {
+      const name = entry.customName?.trim() || entry.title
+      const hay = `${name} ${entry.className ?? ''} ${entry.ascendancy ?? ''} ${entry.tags.join(' ')}`.toLowerCase()
+      if (!q || hay.includes(q)) {
+        add({
+          kind: 'build',
+          id: entry.key,
+          name,
+          subtitle: [entry.ascendancy ?? entry.className, entry.patch].filter(Boolean).join(' · '),
+          guideKey: entry.key
+        })
+      }
+    }
+
+    // 2. Active / followed build sheet items, gems, runes, anoints, notables, keystones
+    const ctx = this.currentBuildContext()
+    if (ctx && q) {
+      const { entry, sheet } = ctx
+      for (const step of sheet.skillSteps) {
+        for (const group of step.groups) {
+          if (group.active.name.toLowerCase().includes(q)) {
+            add({
+              kind: 'skill',
+              id: group.active.id,
+              name: group.active.name,
+              attribute: group.active.attribute,
+              icon: group.active.icon,
+              subtitle: `${step.name} · ${sheet.title}`,
+              guideKey: entry.key
+            })
+          }
+          for (const sup of group.supports) {
+            if (sup.name.toLowerCase().includes(q)) {
+              add({
+                kind: 'support',
+                id: sup.id,
+                name: sup.name,
+                attribute: sup.attribute,
+                icon: sup.icon,
+                subtitle: `Linked to ${group.active.name}`,
+                guideKey: entry.key
+              })
+            }
+          }
+        }
+      }
+
+      for (const item of sheet.gear) {
+        if (item.name.toLowerCase().includes(q) || (item.baseType ?? '').toLowerCase().includes(q)) {
+          add({
+            kind: item.rarity === 'unique' ? 'unique' : 'item',
+            id: `${item.slot}:${item.name}`,
+            name: item.name,
+            rarity: item.rarity,
+            icon: item.icon,
+            subtitle: `${item.slotLabel}${item.baseType ? ` · ${item.baseType}` : ''}`,
+            guideKey: entry.key
+          })
+        }
+        for (const rune of item.runes) {
+          if (rune.name.toLowerCase().includes(q)) {
+            add({
+              kind: 'rune',
+              id: rune.id,
+              name: rune.name,
+              icon: rune.icon,
+              subtitle: rune.effect ?? `Socketed in ${item.slotLabel}`,
+              guideKey: entry.key
+            })
+          }
+        }
+        if (item.anoint && item.anoint.passiveName.toLowerCase().includes(q)) {
+          add({
+            kind: 'anoint',
+            id: String(item.anoint.passiveId || item.anoint.passiveName),
+            name: item.anoint.passiveName,
+            subtitle: item.anoint.emotions.join(' + ') || 'Amulet Anoint',
+            guideKey: entry.key
+          })
+        }
+      }
+
+      for (const ks of sheet.passivesSummary.keystones) {
+        if (ks.toLowerCase().includes(q)) {
+          add({ kind: 'keystone', id: ks, name: ks, subtitle: `Keystone · ${sheet.title}`, guideKey: entry.key })
+        }
+      }
+      for (const nt of sheet.passivesSummary.notables) {
+        if (nt.toLowerCase().includes(q)) {
+          add({ kind: 'notable', id: nt, name: nt, subtitle: `Notable · ${sheet.title}`, guideKey: entry.key })
+        }
+      }
+    }
+
+    // 3. Cached PoE 2 game data (uniques & passive notables/keystones)
+    if (q && results.length < 16) {
+      const uniques = this.gamedata.get('uniques')
+      if (uniques && typeof uniques === 'object') {
+        const list = Array.isArray(uniques)
+          ? uniques
+          : Object.values(uniques as Record<string, unknown>)
+        for (const raw of list) {
+          if (results.length >= 16) break
+          if (!raw || typeof raw !== 'object') continue
+          const obj = raw as Record<string, unknown>
+          const name = typeof obj.name === 'string' ? obj.name : ''
+          if (!name || !name.toLowerCase().includes(q)) continue
+          add({
+            kind: 'unique',
+            id: typeof obj.id === 'string' ? obj.id : name,
+            name,
+            rarity: 'unique',
+            subtitle: typeof obj.base === 'string' ? obj.base : 'Unique Item'
+          })
+        }
+      }
+    }
+
+    return results.slice(0, 16)
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* State Snapshot, Displays & IPC Plumbing                           */
+  /* ---------------------------------------------------------------- */
+
+  private displays(): DisplayInfo[] {
+    const gameId = this.game.gameRect ? gameDisplay(this.game.gameRect).id : undefined
+    const primary = screen.getPrimaryDisplay().id
+    return screen.getAllDisplays().map((d, i) => {
+      const px = screen.dipToScreenRect(null, d.bounds)
+      return {
+        id: String(d.id),
+        label: d.label || `Display ${i + 1}`,
+        width: snapRes(px.width),
+        height: snapRes(px.height),
+        scale: d.scaleFactor,
+        primary: d.id === primary,
+        hasGame: d.id === gameId
+      }
+    })
+  }
+
+  state(): AppState {
+    const ui = this.uiStore.value
+    const kinds = this.gamedata.status()
+    const ready = Object.values(kinds).some(Boolean)
+    const gameRectDip =
+      this.game.gameRect && this.game.gameRect.width > 0
+        ? screen.screenToDipRect(null, this.game.gameRect)
+        : undefined
+    const gameStatus: GameStatus = {
+      running: this.game.running,
+      foreground: this.game.foreground,
+      ...(gameRectDip ? { rect: gameRectDip } : {})
+    }
+
+    return {
+      settings: this.settings,
+      library: this.library.list(),
+      activeKey: ui.activeKey,
+      tab: ui.tab,
+      buildSubTab: ui.buildSubTab,
+      game: gameStatus,
+      codexVisible: this.codex?.isVisible() ?? false,
+      codexFocused: this.codexFocused,
+      passiveFocus: this.codex?.isPassive ?? false,
+      keyboardHeld: this.keyboardOwner ?? undefined,
+      peek: this.peekShown,
+      pins: this.pinsStore.value,
+      hudOn: ui.hudOn,
+      gameData: {
+        ready,
+        kinds,
+        ...(this.gameDataUpdatedAt ? { updatedAt: this.gameDataUpdatedAt } : {}),
+        ...(this.gameDataSource ? { source: this.gameDataSource } : {})
+      },
+      hotkeyErrors: this.hotkeyErrors,
+      ee2: this.ee2Status,
+      companion: this.buildCompanionState(),
+      ...(this.activeBubble ? { bubble: this.activeBubble } : {}),
+      displays: this.displays(),
+      appVersion: app.getVersion(),
+      ...(this.update ? { update: this.update } : {}),
+      character: this.characterStore.value,
+      following: this.resolveFollowing(),
+      wide: this.codex?.isWide ?? false
+    }
+  }
+
+  pushState(then?: () => void): void {
+    if (then) this.afterState.push(then)
+    if (this.stateQueued) return
+    this.stateQueued = true
+    queueMicrotask(() => {
+      this.stateQueued = false
+      this.settleWide()
+      this.settleFollowing()
+      const snapshot = this.state()
+      this.push('state', snapshot)
+      this.pushHudUpdate()
+      if (this.companionVisible) {
+        this.companion?.send('p:companion:update', snapshot.companion)
+      }
+      for (const fn of this.afterState.splice(0)) fn()
+    })
+  }
+
+  private settleWide(): void {
+    if (!this.codex || this.codex.win.isDestroyed() || !this.codex.isWide) return
+    const shown = isShots() || this.codex.isVisible()
+    if (!shown || this.uiStore.value.tab !== 'build' || this.codex.currentMode !== 'overlay') {
+      this.codex.setWide(false, this.settings, this.game.gameRect)
+    }
+  }
+
+  private setWide(on: boolean): void {
+    if (
+      on &&
+      (this.uiStore.value.tab !== 'build' || (!isShots() && (!this.codex.isVisible() || this.hiding)))
+    ) {
+      return
+    }
+    if (this.codex.setWide(on, this.settings, this.game.gameRect)) this.pushState()
+  }
+
+  private settleFollowing(): void {
+    const c = this.characterStore.value
+    if (c.followingKey) return
+    const key = this.uiStore.value.activeKey
+    const entry = key ? this.library.entry(key) : this.library.list().find((e) => e.hasBuild)
+    if (entry && entry.hasBuild) {
+      this.characterStore.update((cur) => ({
+        ...cur,
+        followingKey: entry.key,
+        followingVariant: entry.variant
+      }))
+    }
+  }
+
+  private push<K extends keyof Pushes>(channel: K, payload: Pushes[K]): void {
+    this.codex?.send('p:' + channel, payload)
+    if (channel === 'state') {
+      this.hud?.send('p:state', payload)
+      this.companion?.send('p:state', payload)
+      this.bubble?.send('p:state', payload)
+    }
+  }
+
+  private command(cmd: UiCommand): void {
+    this.push('command', cmd)
+  }
+
+  toast(t: Toast): void {
+    this.push('toast', t)
+  }
+
+  private isAuthorizedSender(sender: Electron.WebContents, name: InvokeName): boolean {
+    if (this.codex && !this.codex.win.isDestroyed() && sender === this.codex.win.webContents) {
+      return true
+    }
+    if (this.hud && !this.hud.win.isDestroyed() && sender === this.hud.win.webContents) {
+      return (
+        name === 'state:get' ||
+        name === 'hud:lock' ||
+        name === 'hud:toggle' ||
+        name === 'hud:height' ||
+        name === 'pins:set' ||
+        name === 'pins:add' ||
+        name === 'openBuildSection' ||
+        name === 'ui:toggle'
+      )
+    }
+    if (this.companion && !this.companion.win.isDestroyed() && sender === this.companion.win.webContents) {
+      return (
+        name === 'state:get' ||
+        name === 'companion:toggle' ||
+        name === 'companion:close' ||
+        name === 'companion:setStep' ||
+        name === 'companion:setMode' ||
+        name === 'companion:size' ||
+        name === 'toggleGemChecked' ||
+        name === 'openBuildSection' ||
+        name === 'library:skillStep'
+      )
+    }
+    if (this.bubble && !this.bubble.win.isDestroyed() && sender === this.bubble.win.webContents) {
+      return (
+        name === 'state:get' ||
+        name === 'bubble:size' ||
+        name === 'dismissBubble' ||
+        name === 'equipCopiedItem' ||
+        name === 'toggleGemChecked' ||
+        name === 'openBuildSection'
+      )
+    }
+    return false
+  }
+
+  private handle<K extends InvokeName>(
+    name: K,
+    fn: (...args: Parameters<Invokes[K]>) => ReturnType<Invokes[K]> | Promise<ReturnType<Invokes[K]>>
+  ): void {
+    ipcMain.handle('g:' + name, (e, ...args) => {
+      if (!this.isAuthorizedSender(e.sender, name) || !isOwnRendererUrl(e.senderFrame?.url ?? '')) {
+        throw new Error('forbidden')
+      }
+      return fn(...(args as Parameters<Invokes[K]>))
+    })
+  }
+
+  private registerIpc(): void {
+    this.handle('state:get', () => this.state())
+    this.handle('ui:tab', (tab) => this.setTab(tab))
+    this.handle('ui:buildSubTab', (buildSubTab) => {
+      this.uiStore.update((u) => ({ ...u, buildSubTab }))
+      this.pushState()
+    })
+    this.handle('ui:keyboard', (want) =>
+      want ? this.takeKeyboard('ui') : this.releaseKeyboard(true, 'ui')
+    )
+    this.handle('ui:toggle', () => this.toggleCodex())
+    this.handle('ui:hidden', (gen) => this.finishHide(gen))
+    this.handle('ui:mode', (mode) => this.setMode(mode))
+    this.handle('ui:wide', (on) => this.setWide(Boolean(on)))
+    this.handle('ui:bounds', (b) => {
+      if (this.codex.currentMode === 'overlay' && this.codex.isWide) return
+      if (this.codex.currentMode === 'overlay' && b.width) {
+        this.settingsStore.set(
+          patchSettings(this.settings, { panelWidth: Math.round(b.width), layoutPreset: 'custom' })
+        )
+        this.codex.redock(this.settings, this.game.gameRect)
+      } else {
+        this.codex.setBounds(b)
+        if (this.codex.currentMode === 'window') {
+          this.settingsStore.update((st) => ({ ...st, windowBounds: this.codex.win.getBounds() }))
+        }
+      }
+    })
+    this.handle('ui:getBounds', () => this.codex.win.getBounds())
+    this.handle('ui:minimize', () => this.codex.win.minimize())
+    this.handle('ui:hover', (hovered) => {
+      this.hovered = Boolean(hovered)
+    })
+
+    this.handle('settings:patch', (patch) => {
+      const before = this.settings
+      const next = patchSettings(before, patch)
+      this.settingsStore.set(next)
+
+      if (patch.uiScale !== undefined && !this.codex.win.webContents.isLoading()) {
+        this.codex.win.webContents.setZoomFactor(next.uiScale)
+      }
+      const layoutChanged =
+        patch.dock !== undefined ||
+        patch.panelWidth !== undefined ||
+        patch.display !== undefined ||
+        patch.panelGapTop !== undefined ||
+        patch.panelGapBottom !== undefined
+      if (patch.panelWidth !== undefined || patch.uiScale !== undefined) {
+        this.settingsStore.set({ ...this.settings, layoutPreset: 'custom' })
+      }
+      if (patch.mode && patch.mode !== before.mode) {
+        this.codex.applyMode(next, this.game.gameRect)
+      } else if (layoutChanged) {
+        this.codex.redock(next, this.game.gameRect)
+      }
+      if (patch.mode !== undefined || patch.keepGameFocus !== undefined) {
+        this.applyPassive(true)
+      }
+      if (patch.hud || patch.display !== undefined) {
+        this.hud.setLocked(next.hud.locked)
+        this.hud.place(next, this.game.gameRect)
+      }
+      if (patch.companion || patch.display !== undefined) {
+        this.companion.configure(next, this.game.gameRect)
+        this.panelWatcher?.updateConfig({
+          enabled: next.companion.enabled,
+          skillsKey: next.companion.skillsKey,
+          passivesKey: next.companion.passivesKey,
+          autoCloseOnEsc: next.companion.autoCloseOnEsc,
+          chatSafe: next.companion.chatSafe
+        })
+        if (!next.companion.enabled && this.companionVisible) this.closeCompanion()
+      }
+      if (patch.ee2) {
+        if (
+          patch.ee2.enabled !== undefined ||
+          patch.ee2.customConfigPath !== undefined
+        ) {
+          this.syncEe2Config()
+          this.watchEe2ConfigFile()
+        }
+        this.syncClipboardWatcher()
+      }
+      if (
+        patch.fadeWhilePlaying !== undefined ||
+        patch.mode !== undefined ||
+        patch.peek !== undefined ||
+        patch.peekKey !== undefined ||
+        patch.peekOpacity !== undefined
+      ) {
+        this.updateFade()
+      }
+      if (patch.hotkeys || patch.hotkeysOnlyInGame !== undefined) {
+        this.updateHotkeys()
+      }
+      if (patch.startWithWindows !== undefined) {
+        this.applyLoginItem()
+      }
+      this.updateHud()
+      this.pushState()
+      return this.settings
+    })
+
+    this.handle('layout:apply', (preset) => this.applyLayout(preset))
+
+    this.handle('library:addUrl', (url) => this.addUrl(url))
+    this.handle('library:addCurrent', (which) => {
+      const st = this.pane(which).state()
+      if (!st.pageKey) return { ok: false, error: 'Open a Maxroll PoE 2 build guide or planner first.' }
+      if (this.library.has(st.pageKey)) return { ok: true, key: st.pageKey }
+      const doc = this.library.seenDoc(st.pageKey)
+      if (!doc) {
+        this.pendingAdds.add(st.pageKey)
+        return { ok: true, key: st.pageKey, pending: true }
+      }
+      this.library.add(doc)
+      this.uiStore.update((u) => ({ ...u, activeKey: doc.key }))
+      this.toast({ id: `add-${doc.key}`, text: `Added ${doc.title} to your Grimoire`, tone: 'good' })
+      this.pushCompanionUpdate()
+      this.pushState()
+      return { ok: true, key: doc.key }
+    })
+    this.handle('library:open', (key, opts) => this.openGuide(key, opts?.tab, opts?.subTab))
+    this.handle('library:openSection', (key, match) => {
+      this.openGuide(key, 'guide')
+      this.pane('guide').scrollToMatch(match)
+    })
+    this.handle('library:remove', (key) => {
+      const removed = this.library.remove(key)
+      if (!removed) return
+      const droppedPins = this.pinsStore.value.filter(
+        (p) => 'guideKey' in p && p.guideKey === key && p.kind !== 'text'
+      )
+      this.lastRemoved = { removed, pins: droppedPins }
+      if (this.uiStore.value.activeKey === key) {
+        this.uiStore.update((u) => ({ ...u, activeKey: undefined }))
+      }
+      this.pinsStore.update((pins) =>
+        pins.filter((p) => !('guideKey' in p) || p.guideKey !== key || p.kind === 'text')
+      )
+      this.toast({
+        id: 'removed',
+        text: `Removed ${removed.entry.customName ?? removed.entry.title}`,
+        action: { label: 'Undo', invoke: 'library:undoRemove' },
+        ttlMs: 7000
+      })
+      this.updateHud()
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    this.handle('library:undoRemove', () => {
+      if (!this.lastRemoved) return
+      this.library.restore(this.lastRemoved.removed)
+      if (this.lastRemoved.pins.length > 0) {
+        const restorePins = this.lastRemoved.pins
+        this.pinsStore.update((cur) => [...cur, ...restorePins].slice(-MAX_PINS))
+      }
+      this.lastRemoved = null
+      this.updateHud()
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    this.handle('library:rename', (key, name) => {
+      this.library.patch(key, { customName: name })
+      this.pushState()
+    })
+    this.handle('library:reorder', (keys) => {
+      this.library.reorder(keys)
+      this.pushState()
+    })
+    this.handle('library:variant', (key, variantIndex) => {
+      this.library.setVariant(key, variantIndex)
+      this.companionStepOverride = null
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    this.handle('library:skillStep', (key, stepIndex) => {
+      this.library.setSkillStep(key, stepIndex)
+      this.companionStepOverride = null
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    this.handle('library:follow', (key, variantIndex) => {
+      const entry = this.library.entry(key)
+      if (!entry || !entry.hasBuild) return
+      this.characterStore.update((c) => ({
+        ...c,
+        followingKey: key,
+        followingVariant: Math.max(0, Math.trunc(variantIndex))
+      }))
+      this.companionStepOverride = null
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    this.handle('library:toggleGear', (key, variantIndex, slot, checked) => {
+      this.library.toggleGear(key, variantIndex, slot, checked)
+      this.pushState()
+    })
+    this.handle('library:toggleQuest', (key, questId, checked) => {
+      this.library.toggleQuest(key, questId, checked)
+      this.pushState()
+    })
+    this.handle('library:notes', (key, text) => {
+      this.library.patch(key, { notes: text.slice(0, 4000) })
+      this.pushState()
+    })
+    this.handle('library:refresh', async (key) => {
+      const entry = this.library.entry(key)
+      if (!entry) return { ok: false, error: 'That build is no longer in your Grimoire.' }
+      if (this.settings.importer) {
+        try {
+          const doc = await new Importer(fetch).importUrl(entry.url)
+          this.library.add(doc)
+          this.sheetCache.clear()
+          this.treeCache.clear()
+          this.pushCompanionUpdate()
+          this.pushState()
+          return { ok: true, key }
+        } catch (err) {
+          return { ok: false, error: (err as Error).message }
+        }
+      }
+      this.pane('guide').load(entry.url)
+      this.guideSyncedKey = key
+      this.uiStore.update((u) => ({ ...u, tab: 'guide', activeKey: key }))
+      this.pushState()
+      return { ok: true, key, pending: true }
+    })
+    this.handle('library:export', () => this.exportLibrary())
+    this.handle('library:import', () => this.importLibrary())
+
+    this.handle('toggleGemChecked', (key, gemKey, checked) => {
+      this.library.toggleGemChecked(key, gemKey, checked)
+      this.pushCompanionUpdate()
+      // Refresh active gem advisor bubble immediately when checking off gems.
+      if (this.activeBubble?.kind === 'gem' && this.lastBubbleGem) {
+        const ctx = this.currentBuildContext()
+        if (ctx && ctx.entry.key === key) {
+          const advice = adviseForGem(this.lastBubbleGem.entry, ctx.sheet, {
+            characterLevel: this.characterStore.value.level,
+            stepIndex: ctx.entry.skillStep,
+            variantIndex: ctx.sheet.variantIndex,
+            checkedGems: ctx.entry.checkedGems,
+            lookup: this.gamedata.lookup()
+          })
+          this.activeBubble = { ...this.activeBubble, advice }
+          this.bubble.send('p:bubble:update', this.activeBubble)
+        }
+      }
+      this.pushState()
+    })
+
+    this.handle('equipCopiedItem', (slot, item) => {
+      const next = this.characterStore.update((c) => {
+        const equipped: Partial<Record<GearSlotKey, ParsedEquipment>> = { ...c.equipped, [slot]: item }
+        return recomputeCharacterFromEquipped({ ...c, equipped })
+      })
+      if (this.activeBubble?.kind === 'equipment') {
+        const ctx = this.currentBuildContext()
+        if (ctx) {
+          const verdict = evaluateItemVerdict(this.activeBubble.verdict.item, ctx.sheet, {
+            character: next,
+            equipped: next.equipped
+          })
+          this.activeBubble = { ...this.activeBubble, verdict }
+          this.bubble.send('p:bubble:update', this.activeBubble)
+        }
+      }
+      this.toast({ id: `equip-${slot}`, text: `Equipped ${item.name || item.baseType} to ${slot}`, tone: 'good', ttlMs: 4000 })
+      this.pushState()
+      return next
+    })
+
+    this.handle('syncEe2Config', () => this.syncEe2Config())
+    this.handle('dismissBubble', () => this.dismissBubble())
+
+    this.handle('openBuildSection', (key, subTab, variant) => {
+      if (this.library.has(key)) {
+        if (variant !== undefined) this.library.setVariant(key, variant)
+        this.openGuide(key, 'build', subTab)
+      } else {
+        this.uiStore.update((u) => ({ ...u, tab: 'build', buildSubTab: subTab }))
+      }
+      this.showCodex(true)
+      const cmd: UiCommand = {
+        type: 'buildSubTab',
+        subTab,
+        key,
+        ...(variant !== undefined ? { variant } : {})
+      }
+      this.pushState(() => this.command(cmd))
+    })
+
+    this.handle('build:get', (key, variantIndex) => this.sheet(key, variantIndex))
+    this.handle('build:tree', (key, variantIndex, stepIndex) =>
+      this.passiveTree(key, variantIndex, stepIndex)
+    )
+    this.handle('build:diff', (key, fromVariant, toVariant) => {
+      const fromSheet = this.sheet(key, fromVariant)
+      const toSheet = this.sheet(key, toVariant)
+      if (!fromSheet || !toSheet) return null
+      try {
+        return diffVariants(fromSheet, toSheet)
+      } catch (err) {
+        console.warn('[app] diffVariants failed:', err)
+        return null
+      }
+    })
+
+    this.handle('character:patch', (patch) => {
+      const next = this.characterStore.update((cur) => {
+        const merged = normalizeCharacter({
+          ...cur,
+          ...patch,
+          spirit: { ...cur.spirit, ...(patch.spirit ?? {}) },
+          resistances: { ...cur.resistances, ...(patch.resistances ?? {}) },
+          attributes: { ...cur.attributes, ...(patch.attributes ?? {}) },
+          equipped: patch.equipped ? { ...cur.equipped, ...patch.equipped } : cur.equipped,
+          updatedAt: Date.now()
+        })
+        return merged
+      })
+      this.pushCompanionUpdate()
+      this.pushState()
+      return next
+    })
+
+    this.handle('character:unequip', (slot) => {
+      const next = this.characterStore.update((c) => {
+        const equipped = { ...c.equipped }
+        delete equipped[slot]
+        return recomputeCharacterFromEquipped({ ...c, equipped })
+      })
+      this.pushState()
+      return next
+    })
+
+    this.handle('companion:toggle', (mode) => this.toggleCompanion(mode))
+    this.handle('companion:close', () => this.closeCompanion())
+    this.handle('companion:setStep', (stepIndex) => {
+      const ctx = this.currentBuildContext()
+      if (!ctx) return
+      const idx = Math.max(0, Math.trunc(stepIndex))
+      this.companionStepOverride = {
+        key: ctx.entry.key,
+        variant: ctx.sheet.variantIndex,
+        stepIndex: idx
+      }
+      this.library.setSkillStep(ctx.entry.key, idx)
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    this.handle('companion:setMode', (mode) => {
+      this.companionMode = mode
+      if (this.companionVisible) this.panelWatcher?.setOpenMode(mode)
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
+    this.handle('companion:size', (width, height) => this.companion.setContentSize(width, height))
+
+    this.handle('bubble:size', (width, height) => this.bubble.setContentSize(width, height))
+
+    this.handle('pins:set', (pins) => {
+      this.pinsStore.set(Array.isArray(pins) ? pins.slice(-MAX_PINS) : [])
+      this.updateHud()
+      this.pushState()
+    })
+    this.handle('pins:add', (pin) => this.addPin(pin))
+    this.handle('hud:lock', (locked) => {
+      this.settingsStore.update((s) => ({ ...s, hud: { ...s.hud, locked: Boolean(locked) } }))
+      this.hud.setLocked(Boolean(locked))
+      this.updateHud()
+      this.pushState()
+    })
+    this.handle('hud:toggle', () => this.toggleHud())
+    this.handle('hud:height', (h) => this.hud.setContentHeight(h))
+
+    this.handle('web:slot', (which, rect) => {
+      const p = this.pane(which)
+      if (!rect) {
+        p.detach()
+        return
+      }
+      for (const [w, other] of this.panes) {
+        if (w !== which) other.detach()
+      }
+      p.attach(this.codex.win, rect)
+    })
+    this.handle('web:navigate', (which, url) => this.pane(which).load(url))
+    this.handle('web:nav', (which, action) => this.pane(which).nav(action))
+    this.handle('web:section', (which, id) => this.pane(which).scrollTo(id))
+    this.handle('web:state', (which) => this.pane(which).state())
+
+    this.handle('lookup', (q) => this.lookup(q))
+    this.handle('gamedata:refresh', () => this.refreshGameData())
+    this.handle('app:copy', (text) => {
+      void clipboard.writeText(String(text).slice(0, 200000)).catch(() => undefined)
+    })
+    this.handle('app:openExternal', (url) => {
+      if (/^https:\/\//i.test(url)) void shell.openExternal(url)
+    })
+    this.handle('app:checkUpdates', async () => {
+      if (!app.isPackaged) {
+        this.toast({ id: 'update', text: `PoE2Grimoire ${app.getVersion()} (dev build).`, tone: 'info' })
+        return null
+      }
+      try {
+        const { autoUpdater } = await import('electron-updater')
+        const result = await autoUpdater.checkForUpdates()
+        const version = result?.updateInfo?.version
+        if (version && version !== app.getVersion()) {
+          this.update = { version, url: '' }
+          this.pushState()
+          return { version, url: '' }
+        }
+        this.toast({ id: 'update', text: `You're on the latest version (${app.getVersion()}).`, tone: 'good' })
+        return null
+      } catch {
+        this.toast({ id: 'update', text: "Couldn't check for updates right now.", tone: 'bad' })
+        return null
+      }
+    })
+    this.handle('app:installUpdate', () => {
+      if (!app.isPackaged) return
+      void import('electron-updater')
+        .then(({ autoUpdater }) => {
+          if (this.update?.ready) autoUpdater.quitAndInstall()
+          else void autoUpdater.downloadUpdate()
+        })
+        .catch(() => undefined)
+    })
+    this.handle('app:quit', () => app.quit())
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Backup Export / Import & Shutdown                                 */
+  /* ---------------------------------------------------------------- */
+
+  private async exportLibrary(): Promise<AddResult> {
+    const res = await dialog.showSaveDialog(this.codex.win, {
+      title: 'Back up your PoE2Grimoire',
+      defaultPath: `PoE2Grimoire-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'PoE2Grimoire backup', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePath) return { ok: false, error: '' }
+    const library = this.library.list()
+    const docs = library.map((e) => this.library.doc(e.key)).filter((d): d is GuideDoc => Boolean(d))
+    const backup = {
+      app: 'PoE2Grimoire',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      library,
+      docs,
+      pins: this.pinsStore.value,
+      character: this.characterStore.value,
+      settings: this.settings
+    }
+    try {
+      writeFileSync(res.filePath, JSON.stringify(backup, null, 2), 'utf8')
+      this.toast({ id: 'backup', text: `Backed up ${library.length} PoE 2 builds.`, tone: 'good' })
+      return { ok: true, key: res.filePath }
+    } catch (err) {
+      const msg = `Couldn't save backup: ${(err as Error).message}`
+      this.toast({ id: 'backup', text: msg, tone: 'bad' })
+      return { ok: false, error: msg }
+    }
+  }
+
+  private async importLibrary(): Promise<AddResult> {
+    const res = await dialog.showOpenDialog(this.codex.win, {
+      title: 'Restore a PoE2Grimoire backup',
+      properties: ['openFile'],
+      filters: [{ name: 'PoE2Grimoire backup', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return { ok: false, error: '' }
+    try {
+      const data = JSON.parse(readFileSync(res.filePaths[0], 'utf8')) as {
+        app?: unknown
+        library?: unknown
+        docs?: unknown
+      }
+      if (!data || data.app !== 'PoE2Grimoire' || !Array.isArray(data.library) || !Array.isArray(data.docs)) {
+        throw new Error("That file isn't a PoE2Grimoire backup.")
+      }
+      const saved = data.library as Array<Partial<LibraryEntry>>
+      let added = 0
+      for (const rawDoc of (data.docs as unknown[]).slice(0, 500)) {
+        if (!rawDoc || typeof rawDoc !== 'object') continue
+        const doc = rawDoc as GuideDoc
+        if (typeof doc.key !== 'string' || typeof doc.title !== 'string' || typeof doc.url !== 'string') continue
+        if (this.library.has(doc.key)) continue
+        this.library.add(doc)
+        const meta = saved.find((e) => e && e.key === doc.key)
+        if (meta) {
+          this.library.patch(doc.key, {
+            ...(typeof meta.customName === 'string' ? { customName: meta.customName } : {}),
+            ...(typeof meta.notes === 'string' ? { notes: meta.notes.slice(0, 4000) } : {}),
+            ...(typeof meta.variant === 'number' ? { variant: meta.variant } : {}),
+            ...(typeof meta.skillStep === 'number' ? { skillStep: meta.skillStep } : {})
+          })
+          if (meta.checkedGear && typeof meta.checkedGear === 'object') {
+            for (const [ck, val] of Object.entries(meta.checkedGear)) {
+              if (!val) continue
+              const sep = ck.indexOf(':')
+              if (sep > 0) {
+                const v = Number(ck.slice(0, sep))
+                const slot = ck.slice(sep + 1) as GearSlotKey
+                if (Number.isFinite(v)) this.library.toggleGear(doc.key, v, slot, true)
+              }
+            }
+          }
+          if (meta.checkedGems && typeof meta.checkedGems === 'object') {
+            for (const [gk, val] of Object.entries(meta.checkedGems)) {
+              if (val) this.library.toggleGemChecked(doc.key, gk, true)
+            }
+          }
+          if (meta.checkedQuests && typeof meta.checkedQuests === 'object') {
+            for (const [qk, val] of Object.entries(meta.checkedQuests)) {
+              if (val) this.library.toggleQuest(doc.key, qk, true)
+            }
+          }
+        }
+        added++
+      }
+      this.toast({
+        id: 'restore',
+        text: added ? `Restored ${added} PoE 2 builds.` : 'Nothing new in that backup.',
+        tone: added ? 'good' : 'info'
+      })
+      this.pushCompanionUpdate()
+      this.pushState()
+      return { ok: true, key: String(added) }
+    } catch (err) {
+      const msg =
+        err instanceof SyntaxError
+          ? "That file isn't a PoE2Grimoire backup."
+          : (err as Error).message || "Couldn't read that backup."
+      this.toast({ id: 'restore', text: msg, tone: 'bad' })
+      return { ok: false, error: msg }
+    }
+  }
+
+  private applyLoginItem(): void {
+    if (isTest() || isShots() || !app.isPackaged) return
+    app.setLoginItemSettings({ openAtLogin: this.settings.startWithWindows, args: ['--hidden'] })
+  }
+
+  shutdown(): void {
+    this.watcher?.stop()
+    this.clipboardWatcher?.stop()
+    this.panelWatcher?.stop()
+    this.stopEe2FsWatch()
+    if (this.fadeTimer) clearInterval(this.fadeTimer)
+    if (this.bubbleTimer) clearTimeout(this.bubbleTimer)
+    if (this.hideTimer) clearTimeout(this.hideTimer)
+    if (this.pendingLoad) clearTimeout(this.pendingLoad.timer)
+    if (this.overlayPoll) clearInterval(this.overlayPoll)
+    this.stopPeekPoll()
+    this.hotkeys?.dispose()
+
+    this.settingsStore.flush()
+    this.characterStore.flush()
+    this.pinsStore.flush()
+    this.uiStore.flush()
+    this.library.flush()
+
+    this.tray?.destroy()
+    for (const p of this.panes.values()) p.destroy()
+    if (this.codex && !this.codex.win.isDestroyed()) this.codex.unhook()
+    if (this.hud && !this.hud.win.isDestroyed()) this.hud.unhook()
+    if (this.companion && !this.companion.win.isDestroyed()) this.companion.unhook()
+    if (this.bubble && !this.bubble.win.isDestroyed()) this.bubble.unhook()
+  }
+}
