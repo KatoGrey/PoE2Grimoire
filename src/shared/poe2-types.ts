@@ -387,7 +387,7 @@ export interface ShoppingList {
     icon?: string
   }>
   uniques: Array<{
-    slot: GearSlotKey
+    slot: GearSlotKey | 'Jewel'
     name: string
     baseType?: string
     icon?: string
@@ -448,6 +448,7 @@ export interface Poe2BuildSheet {
     keystones: string[]
     notables: string[]
     attributePicks: { str: number; dex: number; int: number }
+    allocatedIds?: number[]
   }
   atlasNodes: Array<{ id: number; name: string; stats?: string[] }>
   questRewards: QuestRewardEntry[]
