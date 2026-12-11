@@ -465,6 +465,66 @@ describe('ClipboardWatcher', () => {
     expect(() => safeWatcher.tick()).not.toThrow()
   })
 
+  it('consumes price-check chord and re-arms EE2 restore guard when Alt+D then Ctrl+D hits the same item within dedupWindowMs', () => {
+    const rig = createRig({ active: true, seq: 1, text: RARE_STAFF_TEXT })
+    let now = 11_000
+    const watcher = new ClipboardWatcher(rig.port, {
+      priceCheckHotkeys: ['Alt+D', 'Ctrl+D'],
+      now: () => now
+    })
+    const events: ClipboardEntryEvent[] = []
+    watcher.on('entry', (e) => events.push(e))
+
+    // Baseline captures prior clipboard Item A (RARE_STAFF_TEXT)
+    watcher.tick()
+    expect(events).toHaveLength(0)
+
+    // 1. Alt+D (peek) on Item B (UNCUT_GEM_TEXT)
+    now = 11_060
+    rig.downKeys.add(VK_MENU)
+    rig.downKeys.add(VK_D)
+    rig.seq = 2
+    rig.text = UNCUT_GEM_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(1)
+    expect(events[0].source).toBe('ee2-ctrl-d')
+    expect(events[0].entry.kind).toBe('uncut_gem')
+
+    // 2. EE2 restores Item A ~80ms later -> suppressed
+    now = 11_140
+    rig.downKeys.clear()
+    rig.seq = 3
+    rig.text = RARE_STAFF_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(1)
+
+    // 3. Ctrl+D (lock) on same Item B within dedupWindowMs (500ms) -> deduped, must consume chord & re-arm restore guard
+    now = 11_300
+    rig.downKeys.add(VK_CONTROL)
+    rig.downKeys.add(VK_D)
+    rig.seq = 4
+    rig.text = UNCUT_GEM_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(1)
+
+    // 4. EE2 restores Item A ~80ms later -> MUST be suppressed (not emitted as ee2-ctrl-d or ctrl-c)
+    now = 11_380
+    rig.downKeys.clear()
+    rig.seq = 5
+    rig.text = RARE_STAFF_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(1)
+
+    // 5. Next Ctrl+C on Item C (WAYSTONE_TEXT) 150ms later must be tagged ctrl-c (prior Ctrl+D was consumed)
+    now = 11_530
+    rig.seq = 6
+    rig.text = WAYSTONE_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(2)
+    expect(events[1].source).toBe('ctrl-c')
+    expect(events[1].entry.kind).toBe('waystone')
+  })
+
   it('deduplicates identical raw PoE 2 text within the short window (e.g. EE2 restoring identical item) but allows re-copy after window', () => {
     const rig = createRig({ active: true, seq: 1, text: '' })
     let now = 10_000

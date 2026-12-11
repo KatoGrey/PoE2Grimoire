@@ -283,6 +283,14 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
       at - this.lastEmittedAt >= 0 &&
       at - this.lastEmittedAt < this.dedupWindowMs
     ) {
+      if (withinEe2Window) {
+        this.lastPriceCheckAt = null
+        if (prevClipboardText !== null && prevClipboardText !== rawText) {
+          this.ee2RestoreText = prevClipboardText
+          this.ee2RestoreSetAt = at
+          this.ee2RestoreExpiresAt = at + this.restoreWindowMs
+        }
+      }
       return
     }
 
