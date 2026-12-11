@@ -38,6 +38,7 @@ const DEFAULT_POLL_MS = 60
 const DEFAULT_PRICE_CHECK_HOTKEYS = ['Ctrl+D', 'Alt+D']
 const DEFAULT_PRICE_CHECK_WINDOW_MS = 600
 const DEFAULT_DEDUP_WINDOW_MS = 500
+const MIN_EE2_RESTORE_WINDOW_MS = 1000
 
 const TOKEN_TO_VK: Record<string, number> = {
   Ctrl: 0x11,
@@ -144,6 +145,7 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
   private readonly now: () => number
   private readonly priceCheckWindowMs: number
   private readonly dedupWindowMs: number
+  private readonly restoreWindowMs: number
 
   private priceCheckChords: number[][] = []
   private timer: ReturnType<typeof setInterval> | null = null
@@ -151,6 +153,10 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
   private lastSeq: number | null = null
   private lastPriceCheckAt: number | null = null
   private priceCheckChordWasDown = false
+  private lastClipboardText: string | null = null
+  private ee2RestoreText: string | null = null
+  private ee2RestoreSetAt: number | null = null
+  private ee2RestoreExpiresAt: number | null = null
   private lastEmittedText: string | null = null
   private lastEmittedAt: number | null = null
 
@@ -161,6 +167,7 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
     this.now = opts?.now ?? (() => Date.now())
     this.priceCheckWindowMs = opts?.priceCheckWindowMs ?? DEFAULT_PRICE_CHECK_WINDOW_MS
     this.dedupWindowMs = opts?.dedupWindowMs ?? DEFAULT_DEDUP_WINDOW_MS
+    this.restoreWindowMs = Math.max(this.dedupWindowMs, MIN_EE2_RESTORE_WINDOW_MS)
     this.setPriceCheckHotkeys(opts?.priceCheckHotkeys ?? DEFAULT_PRICE_CHECK_HOTKEYS)
   }
 
@@ -184,6 +191,7 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
     if (this.port.isTargetActive()) {
       this.wasActive = true
       this.lastSeq = this.port.sequenceNumber()
+      this.snapshotBaselineClipboard()
     }
     this.timer = setInterval(() => this.tick(), this.pollMs)
   }
@@ -198,6 +206,8 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
     this.lastSeq = null
     this.lastPriceCheckAt = null
     this.priceCheckChordWasDown = false
+    this.lastClipboardText = null
+    this.clearRestoreGuard()
   }
 
   /** Single deterministic poll step (invoked by timer or directly in unit tests). */
@@ -206,6 +216,7 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
       this.wasActive = false
       this.lastPriceCheckAt = null
       this.priceCheckChordWasDown = false
+      this.clearRestoreGuard()
       return
     }
 
@@ -222,6 +233,7 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
     if (!this.wasActive || this.lastSeq === null) {
       this.wasActive = true
       this.lastSeq = seq
+      this.snapshotBaselineClipboard()
       return
     }
 
@@ -243,6 +255,28 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
       return
     }
 
+    const withinEe2Window =
+      this.lastPriceCheckAt !== null &&
+      at - this.lastPriceCheckAt >= 0 &&
+      at - this.lastPriceCheckAt <= this.priceCheckWindowMs
+
+    if (
+      !withinEe2Window &&
+      this.ee2RestoreText !== null &&
+      rawText === this.ee2RestoreText &&
+      this.ee2RestoreSetAt !== null &&
+      this.ee2RestoreExpiresAt !== null &&
+      at >= this.ee2RestoreSetAt &&
+      at <= this.ee2RestoreExpiresAt
+    ) {
+      this.lastClipboardText = rawText
+      this.clearRestoreGuard()
+      return
+    }
+
+    const prevClipboardText = this.lastClipboardText
+    this.lastClipboardText = rawText
+
     if (
       this.lastEmittedText === rawText &&
       this.lastEmittedAt !== null &&
@@ -254,17 +288,22 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
 
     const entry = parsePoe2Clipboard(rawText)
     if (!entry) {
+      this.clearRestoreGuard()
       return
     }
-
-    const withinEe2Window =
-      this.lastPriceCheckAt !== null &&
-      at - this.lastPriceCheckAt >= 0 &&
-      at - this.lastPriceCheckAt <= this.priceCheckWindowMs
 
     const source: ClipboardSource = withinEe2Window ? 'ee2-ctrl-d' : 'ctrl-c'
     if (withinEe2Window) {
       this.lastPriceCheckAt = null
+      if (prevClipboardText !== null && prevClipboardText !== rawText) {
+        this.ee2RestoreText = prevClipboardText
+        this.ee2RestoreSetAt = at
+        this.ee2RestoreExpiresAt = at + this.restoreWindowMs
+      } else {
+        this.clearRestoreGuard()
+      }
+    } else {
+      this.clearRestoreGuard()
     }
 
     this.lastEmittedText = rawText
@@ -278,6 +317,23 @@ export class ClipboardWatcher extends EventEmitter<ClipboardWatcherEventMap> {
       sequenceNumber: seq
     }
     this.emit('entry', event)
+  }
+
+  private clearRestoreGuard(): void {
+    this.ee2RestoreText = null
+    this.ee2RestoreSetAt = null
+    this.ee2RestoreExpiresAt = null
+  }
+
+  private snapshotBaselineClipboard(): void {
+    try {
+      const baseline = this.port.readText()
+      this.lastClipboardText =
+        typeof baseline === 'string' && baseline.trim().length > 0 ? baseline : null
+    } catch {
+      this.lastClipboardText = null
+    }
+    this.clearRestoreGuard()
   }
 
   private isPriceCheckChordDown(): boolean {

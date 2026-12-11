@@ -158,13 +158,13 @@ describe('ClipboardWatcher', () => {
 
     watcher.tick()
     expect(events).toHaveLength(0)
-    expect(rig.readTextCalls).toBe(0)
+    expect(rig.readTextCalls).toBe(1)
 
-    // Unchanged sequence number must stay silent and not read clipboard
+    // Unchanged sequence number must stay silent and not read clipboard again
     now = 1060
     watcher.tick()
     expect(events).toHaveLength(0)
-    expect(rig.readTextCalls).toBe(0)
+    expect(rig.readTextCalls).toBe(1)
   })
 
   it('emits parsed PoE 2 entries tagged as ctrl-c on sequence change without EE2 chord', () => {
@@ -354,6 +354,115 @@ describe('ClipboardWatcher', () => {
     expect(events).toHaveLength(1)
     expect(events[0].entry.kind).toBe('equipment')
     expect(events[0].source).toBe('ee2-ctrl-d')
+  })
+
+  it('suppresses EE2 restoreClipboard restoring a different prior PoE 2 item across repeated Ctrl+D checks, while allowing manual Ctrl+C after window', () => {
+    const rig = createRig({ active: true, seq: 1, text: '' })
+    let now = 10_000
+    const watcher = new ClipboardWatcher(rig.port, {
+      priceCheckHotkeys: ['Ctrl+D'],
+      now: () => now
+    })
+    const events: ClipboardEntryEvent[] = []
+    watcher.on('entry', (e) => events.push(e))
+
+    watcher.tick() // baseline seq=1
+
+    // 1. Manual Ctrl+C Item A (RARE_STAFF_TEXT)
+    now = 10_100
+    rig.seq = 2
+    rig.text = RARE_STAFF_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(1)
+    expect(events[0].source).toBe('ctrl-c')
+    expect(events[0].entry.kind).toBe('equipment')
+
+    // 2. Ctrl+D Item B (UNCUT_GEM_TEXT)
+    now = 11_000
+    rig.downKeys.add(VK_CONTROL)
+    rig.downKeys.add(VK_D)
+    rig.seq = 3
+    rig.text = UNCUT_GEM_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(2)
+    expect(events[1].source).toBe('ee2-ctrl-d')
+    expect(events[1].entry.kind).toBe('uncut_gem')
+
+    // 3. EE2 restoreClipboard=true restores Item A ~80ms later -> must NOT emit!
+    now = 11_080
+    rig.downKeys.clear()
+    rig.seq = 4
+    rig.text = RARE_STAFF_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(2)
+
+    // 4. Ctrl+D Item C (WAYSTONE_TEXT) -> prior clipboard is still Item A!
+    now = 12_000
+    rig.downKeys.add(VK_CONTROL)
+    rig.downKeys.add(VK_D)
+    rig.seq = 5
+    rig.text = WAYSTONE_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(3)
+    expect(events[2].source).toBe('ee2-ctrl-d')
+    expect(events[2].entry.kind).toBe('waystone')
+
+    // 5. EE2 restores Item A ~80ms later -> must NOT emit!
+    now = 12_080
+    rig.downKeys.clear()
+    rig.seq = 6
+    rig.text = RARE_STAFF_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(3)
+
+    // 6. Manual Ctrl+C Item A after restore window expires -> DOES emit!
+    now = 13_500
+    rig.seq = 7
+    rig.text = RARE_STAFF_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(4)
+    expect(events[3].source).toBe('ctrl-c')
+    expect(events[3].entry.kind).toBe('equipment')
+  })
+
+  it('suppresses EE2 restoreClipboard when prior PoE 2 Item A was already on the clipboard before watcher became active', () => {
+    const rig = createRig({ active: true, seq: 10, text: RARE_STAFF_TEXT })
+    let now = 20_000
+    const watcher = new ClipboardWatcher(rig.port, {
+      priceCheckHotkeys: ['Ctrl+D'],
+      now: () => now
+    })
+    const events: ClipboardEntryEvent[] = []
+    watcher.on('entry', (e) => events.push(e))
+
+    // Initial baseline snapshot captures pre-existing Item A without emitting
+    watcher.tick()
+    expect(events).toHaveLength(0)
+
+    // Ctrl+D on Item B (WAYSTONE_TEXT)
+    now = 20_100
+    rig.downKeys.add(VK_CONTROL)
+    rig.downKeys.add(VK_D)
+    rig.seq = 11
+    rig.text = WAYSTONE_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(1)
+    expect(events[0].source).toBe('ee2-ctrl-d')
+    expect(events[0].entry.kind).toBe('waystone')
+
+    // EE2 restores pre-existing Item A ~80ms later -> must NOT emit!
+    now = 20_180
+    rig.downKeys.clear()
+    rig.seq = 12
+    rig.text = RARE_STAFF_TEXT
+    watcher.tick()
+    expect(events).toHaveLength(1)
+
+    // Also verify baseline snapshot does not throw when readText is transiently locked
+    const lockedRig = createRig({ active: true, seq: 1, text: RARE_STAFF_TEXT })
+    lockedRig.readTextError = new Error('OpenClipboard busy')
+    const safeWatcher = new ClipboardWatcher(lockedRig.port, { now: () => 1000 })
+    expect(() => safeWatcher.tick()).not.toThrow()
   })
 
   it('deduplicates identical raw PoE 2 text within the short window (e.g. EE2 restoring identical item) but allows re-copy after window', () => {
