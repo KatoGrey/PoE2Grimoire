@@ -1,0 +1,183 @@
+// Typed IPC invoke and push channel contracts between Electron main, preload, and renderers.
+
+import type {
+  BubblePayload,
+  CompanionMode,
+  CompanionState,
+  Ee2Status,
+  GearSlotKey,
+  ParsedEquipment,
+  PassiveTreeViewModel,
+  Poe2BuildSheet,
+  VariantDiff
+} from './poe2-types'
+import type {
+  AppState,
+  BuildSubTab,
+  Character,
+  CodexMode,
+  LookupResult,
+  Pin,
+  Poe2Accent,
+  Settings,
+  Tab,
+  WebState
+} from './types'
+
+export type AddResult = { ok: true; key: string; pending?: boolean } | { ok: false; error: string }
+
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** A toast action button invoking a typed main-process handler. */
+export interface ToastAction {
+  label: string
+  invoke: keyof Invokes
+  args?: unknown[]
+}
+
+export interface Toast {
+  id: string
+  text: string
+  tone?: 'info' | 'good' | 'bad'
+  action?: ToastAction
+  actions?: ToastAction[]
+  ttlMs?: number
+}
+
+/** Main -> renderer one-shot commands. */
+export type UiCommand =
+  | { type: 'show' }
+  | { type: 'hide'; gen: number }
+  | { type: 'palette' }
+  | { type: 'tab'; tab: Tab }
+  | { type: 'buildSubTab'; subTab: BuildSubTab; key?: string; variant?: number }
+  | { type: 'settings' }
+
+/** Renderer -> main request/response IPC handlers. */
+export interface Invokes {
+  'state:get': () => AppState
+  'ui:tab': (tab: Tab) => void
+  'ui:buildSubTab': (subTab: BuildSubTab) => void
+  /** true: the player is typing in the panel (takes keyboard); false: done typing. */
+  'ui:keyboard': (want: boolean) => void
+  'ui:toggle': () => void
+  /** Renderer finished exit transition: hide window and return focus to Path of Exile 2. */
+  'ui:hidden': (gen?: number) => void
+  'ui:mode': (mode: CodexMode) => void
+  /** Window-mode or resize-handle bounds changes in DIPs. */
+  'ui:bounds': (b: Partial<Rect>) => void
+  'ui:minimize': () => void
+  /** Interactive Passive Tree view: widen docked overlay temporarily (true) or restore (false). */
+  'ui:wide': (on: boolean) => void
+  'ui:getBounds': () => Rect
+  'ui:hover': (hovered: boolean) => void
+
+  'settings:patch': (patch: Partial<Settings>) => Settings
+  'layout:apply': (preset: Settings['layoutPreset']) => Settings
+
+  'library:addUrl': (url: string) => AddResult
+  'library:addCurrent': (which: 'guide' | 'browse') => AddResult
+  'library:open': (key: string, opts?: { tab?: Tab; subTab?: BuildSubTab }) => void
+  'library:openSection': (key: string, match: string) => void
+  'library:remove': (key: string) => void
+  'library:undoRemove': () => void
+  'library:rename': (key: string, name: string) => void
+  'library:reorder': (keys: string[]) => void
+  'library:variant': (key: string, variantIndex: number) => void
+  'library:skillStep': (key: string, stepIndex: number) => void
+  'library:follow': (key: string, variantIndex: number) => void
+  'library:toggleGear': (key: string, variantIndex: number, slot: GearSlotKey, checked: boolean) => void
+  'library:toggleQuest': (key: string, questId: string, checked: boolean) => void
+  'library:notes': (key: string, text: string) => void
+  'library:refresh': (key: string) => AddResult
+  'library:export': () => AddResult
+  'library:import': () => AddResult
+
+  /** Toggle checked state for a build gem from SkillsView or the live Skills Companion. */
+  toggleGemChecked: (key: string, gemKey: string, checked: boolean) => void
+  /** Equip a copied item directly from the Ctrl+D Sidecar Bubble or Plan view into My Gear. */
+  equipCopiedItem: (slot: GearSlotKey, item: ParsedEquipment) => Character
+  /** Re-read Exiled Exchange 2 config.json and recompute hotkey conflicts. */
+  syncEe2Config: () => Ee2Status
+  /** Dismiss the active Ctrl+D / Ctrl+C sidecar bubble. */
+  dismissBubble: () => void
+  /** Open the main overlay panel on a specific Build sub-tab (e.g. Gear, Skills, Tree, Plan). */
+  openBuildSection: (key: string, subTab: BuildSubTab, variant?: number) => void
+
+  'build:get': (key: string, variantIndex?: number) => Poe2BuildSheet | null
+  'build:tree': (key: string, variantIndex?: number, stepIndex?: number) => PassiveTreeViewModel | null
+  'build:diff': (key: string, fromVariant: number, toVariant: number) => VariantDiff | null
+
+  'character:patch': (patch: Partial<Character>) => Character
+  'character:unequip': (slot: GearSlotKey) => Character
+
+  'companion:toggle': (mode?: CompanionMode) => void
+  'companion:close': () => void
+  'companion:setStep': (stepIndex: number) => void
+  'companion:setMode': (mode: CompanionMode) => void
+  'companion:size': (width: number, height: number) => void
+
+  'bubble:size': (width: number, height: number) => void
+
+  'pins:set': (pins: Pin[]) => void
+  'pins:add': (pin: Pin) => void
+  'hud:lock': (locked: boolean) => void
+  'hud:toggle': () => void
+  /** Report HUD content height in CSS px; returns available vertical room on screen in CSS px. */
+  'hud:height': (h: number) => number
+
+  'web:slot': (which: 'guide' | 'browse', rect: Rect | null) => void
+  'web:navigate': (which: 'guide' | 'browse', url: string) => void
+  'web:nav': (which: 'guide' | 'browse', action: 'back' | 'forward' | 'reload' | 'stop') => void
+  'web:section': (which: 'guide' | 'browse', id: string) => void
+  'web:state': (which: 'guide' | 'browse') => WebState
+
+  lookup: (q: string) => LookupResult[]
+  'gamedata:refresh': () => AddResult
+  'app:copy': (text: string) => void
+  'app:openExternal': (url: string) => void
+  'app:checkUpdates': () => { version: string; url: string } | null
+  'app:installUpdate': () => void
+  'app:quit': () => void
+}
+
+export type InvokeName = keyof Invokes
+
+export interface HudUpdatePayload {
+  pins: Pin[]
+  hudOn: boolean
+  hud: Settings['hud']
+  accent: Poe2Accent
+  activeKey?: string
+  sheet?: Poe2BuildSheet | null
+}
+
+/** Push channels main -> renderers. */
+export interface Pushes {
+  state: AppState
+  web: WebState
+  toast: Toast
+  command: UiCommand
+  /** Available HUD vertical room in CSS px. */
+  hudRoom: number
+  'hud:update': HudUpdatePayload
+  'companion:update': CompanionState
+  'bubble:update': BubblePayload | null
+}
+
+export type RendererPage = 'codex' | 'hud' | 'companion' | 'bubble'
+
+export interface Poe2Bridge {
+  invoke<K extends InvokeName>(
+    name: K,
+    ...args: Parameters<Invokes[K]>
+  ): Promise<ReturnType<Invokes[K]>>
+  on<K extends keyof Pushes>(channel: K, cb: (payload: Pushes[K]) => void): () => void
+  /** Which renderer bundle owns this window. */
+  readonly page: RendererPage
+}

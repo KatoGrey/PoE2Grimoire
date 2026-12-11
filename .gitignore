@@ -3,3 +3,8 @@ out/
 dist/
 .superpowers/
 *.log
+.DS_Store
+Thumbs.db
+research/
+shots/
+.shots-profile/
