@@ -459,6 +459,29 @@ describe('GameDataLookup — full bundle resolution', () => {
     expect(splitLookup.modLabel('explicit.stat_cold_dmg', 40)).toBe('40% increased Cold Damage')
     expect(splitLookup.modLabel('cold_damage_pct', 40)).toBe('40% increased Cold Damage')
   })
+
+  it('exposes isClassStart and isAscendancyStart on ResolvedPassiveNode', () => {
+    const startLookup = createGameDataLookup({
+      tree: {
+        passive_skills: {
+          '1': { id: 1, name: 'Sorceress Start', classStartIndex: 0, stats: [] },
+          '2': { id: 2, name: 'Warrior Start', isClassStart: true, stats: [] },
+          '61000': {
+            id: 61000,
+            name: 'Stormweaver Start',
+            isAscendancyStart: true,
+            ascendancyName: 'Stormweaver',
+            stats: []
+          }
+        }
+      }
+    })
+
+    expect(startLookup.passiveNode(1)?.isClassStart).toBe(true)
+    expect(startLookup.passiveNode(2)?.isClassStart).toBe(true)
+    expect(startLookup.passiveNode(61000)?.isAscendancyStart).toBe(true)
+    expect(startLookup.passiveNode(61000)?.isAscendancy).toBe(true)
+  })
 })
 
 describe('GameDataStore — disk cache round-trip', () => {

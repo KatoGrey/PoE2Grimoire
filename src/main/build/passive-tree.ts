@@ -57,6 +57,16 @@ function numberList(v: unknown): number[] {
   return out
 }
 
+function connectionIds(v: unknown): number[] {
+  if (!Array.isArray(v)) return []
+  const out: number[] = []
+  for (const item of v) {
+    const n = isObj(item) ? finiteNum(item.id ?? item.node ?? item.target) : finiteNum(item)
+    if (n !== undefined) out.push(n)
+  }
+  return out
+}
+
 function parseAttributeChoice(raw: unknown): Exclude<Poe2Attribute, 'none'> | undefined {
   if (raw === 0 || raw === '0') return 'str'
   if (raw === 1 || raw === '1') return 'dex'
@@ -421,14 +431,18 @@ function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
     if (numId !== undefined) skillsByKey.set(String(numId), entry)
   }
 
-  // Index groups
+  // Index groups (and reverse-map group.nodes for nodes that omit an explicit `group` field)
   const groups = new Map<number, { x: number; y: number }>()
+  const nodeToGroup = new Map<number, number>()
   for (const [k, g] of iterObjOrArray(passiveTree.groups)) {
     const gid = finiteNum(g.id) ?? finiteNum(k)
     const gx = finiteNum(g.x)
     const gy = finiteNum(g.y)
     if (gid !== undefined && gx !== undefined && gy !== undefined) {
       groups.set(gid, { x: gx, y: gy })
+      for (const memberId of numberList(g.nodes)) {
+        if (!nodeToGroup.has(memberId)) nodeToGroup.set(memberId, gid)
+      }
     }
   }
 
@@ -442,7 +456,7 @@ function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
     const skillData = skillRef !== undefined ? skillsByKey.get(String(skillRef)) : skillsByKey.get(String(id))
     const merged: Obj = skillData ? { ...skillData, ...nodeObj } : nodeObj
 
-    const groupId = finiteNum(merged.group)
+    const groupId = finiteNum(merged.group) ?? nodeToGroup.get(id)
     const orbit = finiteNum(merged.orbit)
     const orbitIndex = finiteNum(merged.orbitIndex ?? merged.orbit_index ?? merged.oidx) ?? 0
     const group = groupId !== undefined ? groups.get(groupId) : undefined
@@ -480,10 +494,10 @@ function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
 
     const flags = resolveNodeKind(merged)
     const connections = [
-      ...numberList(merged.out),
-      ...numberList(merged.in),
-      ...numberList(merged.connections),
-      ...numberList(merged.neighbors)
+      ...connectionIds(merged.out),
+      ...connectionIds(merged.in),
+      ...connectionIds(merged.connections),
+      ...connectionIds(merged.neighbors)
     ]
 
     const parsed: ParsedTreeNode = {

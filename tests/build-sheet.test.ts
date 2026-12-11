@@ -5,6 +5,7 @@ import {
   detectDuplicateSupports,
   selectSkillStepForLevel
 } from '../src/main/build/sheet'
+import { buildPassiveTreeView } from '../src/main/build/passive-tree'
 import { diffVariants } from '../src/main/build/diff'
 import { GEAR_SLOT_KEYS, type GemRef, type Poe2GameDataKind, type SkillGroup, type SkillStep } from '@shared/poe2-types'
 import type { GuideDoc } from '@shared/types'
@@ -860,6 +861,10 @@ describe('buildPoe2Sheet', () => {
     expect(step2.groups[0].supports[0].name).toBe('Arcane Tempo II')
     expect(step2.groups[0].supports[0].tier).toBe(2)
 
+    // Duplicate-support warning uses humanized gem name even when GameDataLookup is empty (Review Focus #4 + #5)
+    expect(sheet.warnings.some((w) => w.includes('"Arcane Tempo II"'))).toBe(true)
+    expect(sheet.warnings.some((w) => /Arcanetempotwo/i.test(w))).toBe(false)
+
     // Missing profile doc does not throw
     const guideWithoutProfile: GuideDoc = { ...doc, profile: undefined }
     const fallbackSheet = buildPoe2Sheet(guideWithoutProfile, 0, emptyLookup)
@@ -916,6 +921,66 @@ describe('buildPoe2Sheet', () => {
     expect(amulet.anoint).toBeUndefined()
     expect(amulet.explicits).toContain('+155 to Maximum Mana')
     expect(sheet.notes.endgame).toBe('Push T15 Waystones with Archmage.')
+  })
+
+  it('matches buildPassiveTreeView totalPoints and ascendancyPoints when class/ascendancy start nodes appear in history', () => {
+    const bundle = makeGameDataBundle()
+    const tree = {
+      passive_skills: {
+        '1': { id: 1, name: 'Sorceress Start', classStartIndex: 0, stats: [] },
+        '10': { id: 10, name: 'Intelligence', stats: ['+5 to Intelligence'] },
+        '12': { id: 12, name: 'Strength', stats: ['+5 to Strength'] },
+        '20': { id: 20, name: 'Lightning Branch I', stats: ['15% increased Lightning Damage'] },
+        '30': { id: 30, name: 'Cold Branch II', stats: ['15% increased Cold Damage'] },
+        '42105': { id: 42105, name: 'Pure Power', notable: true, stats: ['2% increased Lightning Damage per 10 Intelligence'] },
+        '61000': {
+          id: 61000,
+          name: 'Stormweaver Start',
+          isAscendancyStart: true,
+          ascendancyName: 'Stormweaver',
+          stats: []
+        },
+        '61001': {
+          id: 61001,
+          name: 'Strike Twice',
+          notable: true,
+          isAscendancy: true,
+          ascendancyName: 'Stormweaver',
+          stats: ['Targets can be affected by two of your Shocks at the same time']
+        }
+      },
+      passive_tree: {
+        groups: { '1': { x: 0, y: 0 } },
+        nodes: {
+          '1': { skill: 1, group: 1, orbit: 0, orbitIndex: 0 },
+          '10': { skill: 10, group: 1, orbit: 1, orbitIndex: 0 },
+          '12': { skill: 12, group: 1, orbit: 1, orbitIndex: 1 },
+          '20': { skill: 20, group: 1, orbit: 1, orbitIndex: 2 },
+          '30': { skill: 30, group: 1, orbit: 1, orbitIndex: 3 },
+          '42105': { skill: 42105, group: 1, orbit: 1, orbitIndex: 4 },
+          '61000': { skill: 61000, group: 1, orbit: 2, orbitIndex: 0 },
+          '61001': { skill: 61001, group: 1, orbit: 2, orbitIndex: 1 }
+        }
+      }
+    }
+    bundle.tree = tree
+
+    const doc = makeRichGuideDoc()
+    // Include both classStart (1) and ascendancyStart (61000) in history[]
+    doc.profile!.data.profiles[1].passives!.variants![0].history = [
+      { name: 'Act 1', add: [1, 10, 42105], set1: [20], set2: [30] },
+      { name: 'Ascendancy', add: [61000, 61001, 12] }
+    ]
+
+    const lookup = createGameDataLookup(bundle)
+    const sheet = buildPoe2Sheet(doc, 1, lookup)
+    const treeView = buildPassiveTreeView(doc, 1, tree)
+
+    // Class start (1) and Ascendancy start (61000) must NOT count toward totalPoints or ascendancyPoints
+    expect(sheet.passivesSummary.totalPoints).toBe(4)
+    expect(sheet.passivesSummary.ascendancyPoints).toBe(1)
+    expect(sheet.passivesSummary.totalPoints).toBe(treeView.totalPoints)
+    expect(sheet.passivesSummary.ascendancyPoints).toBe(treeView.ascendancyPoints)
   })
 })
 

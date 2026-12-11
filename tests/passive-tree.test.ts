@@ -308,4 +308,74 @@ describe('buildPassiveTreeView', () => {
     expect(Number.isFinite(partialView.nodes[0].y)).toBe(true)
     expect(partialView.edges).toEqual([])
   })
+
+  it('extracts edges from PoE 2 object-form connections ([{ id, orbit }]) and falls back to group.nodes when node omits group', () => {
+    const doc = makePassiveDoc()
+    const poe2Tree = {
+      passive_tree: {
+        constants: {
+          orbitRadii: [0, 100, 200],
+          skillsPerOrbit: [1, 12, 24]
+        },
+        groups: {
+          '1': { x: 0, y: 0, nodes: [10, 12] },
+          '2': { x: 400, y: 0, nodes: ['20'] }
+        },
+        nodes: {
+          // Omit explicit `group` on node 10 and 12 to verify group.nodes fallback
+          '10': {
+            id: 10,
+            name: 'Start Travel',
+            orbit: 1,
+            orbitIndex: 0,
+            connections: [{ id: 12, orbit: 1 }, { id: 20, orbit: 0 }]
+          },
+          '12': {
+            id: 12,
+            name: 'Pure Power',
+            isNotable: true,
+            orbit: 1,
+            orbitIndex: 11,
+            connections: [{ id: 10, orbit: 1 }]
+          },
+          '20': {
+            id: 20,
+            name: 'Lightning Branch I',
+            orbit: 0,
+            orbitIndex: 0,
+            connections: [{ node: 10, orbit: 0 }]
+          }
+        }
+      }
+    }
+
+    const view = buildPassiveTreeView(doc, 0, poe2Tree)
+    const byId = new Map(view.nodes.map((n) => [n.id, n]))
+
+    // Coordinates computed via group.nodes fallback (group 1 at 0,0; group 2 at 400,0)
+    expect(byId.get(10)!.x).toBeCloseTo(0, 4)
+    expect(byId.get(10)!.y).toBeCloseTo(-100, 4)
+    expect(byId.get(12)!.x).toBeCloseTo(-50, 4)
+    expect(byId.get(12)!.y).toBeCloseTo(-86.60254, 4)
+    expect(byId.get(20)!.x).toBeCloseTo(400, 4)
+    expect(byId.get(20)!.y).toBeCloseTo(0, 4)
+
+    // Deduplicated edges extracted from object-form `connections`
+    expect(view.edges).toHaveLength(2)
+    const curvedEdge = view.edges.find(
+      (e) => (e.from === 10 && e.to === 12) || (e.from === 12 && e.to === 10)
+    )!
+    expect(curvedEdge).toBeDefined()
+    expect(curvedEdge.taken).toBe(true)
+    expect(curvedEdge.curved).toBe(true)
+    expect(curvedEdge.radius).toBe(100)
+
+    const crossGroupEdge = view.edges.find(
+      (e) => (e.from === 10 && e.to === 20) || (e.from === 20 && e.to === 10)
+    )!
+    expect(crossGroupEdge).toBeDefined()
+    expect(crossGroupEdge.taken).toBe(true)
+    expect(crossGroupEdge.weaponSet).toBe(1)
+    expect(crossGroupEdge.curved).toBeUndefined()
+  })
 })

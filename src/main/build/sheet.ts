@@ -1717,13 +1717,26 @@ export function buildPoe2Sheet(
     : new Map<string, string[]>()
   const duplicateSupports: Record<string, string[]> = Object.fromEntries(dupMap.entries())
 
+  const supportNamesById = new Map<string, string>()
+  if (activeStep) {
+    for (const group of activeStep.groups) {
+      if (group.enabled === false) continue
+      for (const support of group.supports) {
+        const canonicalId = support.id.trim().toLowerCase()
+        if (canonicalId && !supportNamesById.has(canonicalId) && support.name.trim()) {
+          supportNamesById.set(canonicalId, support.name.trim())
+        }
+      }
+    }
+  }
+
   for (const [supportId, skills] of dupMap.entries()) {
-    const resolvedSupport = lookup.gemById(supportId)
+    const supportName = supportNamesById.get(supportId) ?? lookup.gemById(supportId).name
     const ruleHint = isGemlingLegionnaire(ascendancy)
       ? 'Gemling Legionnaire allows at most 2 copies'
       : 'PoE 2 allows only 1 copy per support gem except Gemling Legionnaire'
     warnings.push(
-      `Duplicate support "${resolvedSupport.name}" used on ${skills.join(', ')} (${ruleHint}).`
+      `Duplicate support "${supportName}" used on ${skills.join(', ')} (${ruleHint}).`
     )
   }
 
@@ -1745,7 +1758,9 @@ export function buildPoe2Sheet(
         name: node.name,
         isKeystone: node.isKeystone,
         isNotable: node.isNotable,
+        isClassStart: node.isClassStart,
         isAscendancy: node.isAscendancy,
+        isAscendancyStart: node.isAscendancyStart,
         ascendancyName: node.ascendancyName
       }
     }

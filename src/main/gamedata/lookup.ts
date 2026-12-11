@@ -83,7 +83,9 @@ export interface ResolvedPassiveNode {
   stats: string[]
   isNotable?: boolean
   isKeystone?: boolean
+  isClassStart?: boolean
   isAscendancy?: boolean
+  isAscendancyStart?: boolean
   ascendancyName?: string
   icon?: string
 }
@@ -877,13 +879,23 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     }
     const isNotable = entry.isNotable === true || entry.notable === true || prev?.isNotable === true
     const isKeystone = entry.isKeystone === true || entry.keystone === true || prev?.isKeystone === true
+    const isClassStart =
+      entry.isClassStart === true ||
+      entry.classStart === true ||
+      entry.classStartIndex !== undefined ||
+      prev?.isClassStart === true
+    const isAscendancyStart =
+      entry.isAscendancyStart === true || entry.ascendancyStart === true || prev?.isAscendancyStart === true
     const ascendancyName = nonEmpty(entry.ascendancyName ?? entry.ascendancy) ?? prev?.ascendancyName
-    const isAscendancy = entry.isAscendancy === true || Boolean(ascendancyName) || prev?.isAscendancy === true
+    const isAscendancy =
+      entry.isAscendancy === true || isAscendancyStart || Boolean(ascendancyName) || prev?.isAscendancy === true
     const icon = resolveIcon(entry.icon) ?? prev?.icon
 
     if (isNotable) node.isNotable = true
     if (isKeystone) node.isKeystone = true
+    if (isClassStart) node.isClassStart = true
     if (isAscendancy) node.isAscendancy = true
+    if (isAscendancyStart) node.isAscendancyStart = true
     if (ascendancyName) node.ascendancyName = ascendancyName
     if (icon) node.icon = icon
 
