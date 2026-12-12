@@ -282,39 +282,7 @@
 .eco-empty .btn {
   white-space: normal;
 }
-@container (min-width: 770px) {
-  .eco-inner {
-    display: grid;
-    grid-template-columns: minmax(290px, 0.8fr) minmax(0, 1fr);
-    grid-template-rows: auto auto auto auto 1fr auto;
-    min-height: 394px;
-    column-gap: 20px;
-  }
-  .eco-inner > * {
-    grid-column: 1 / -1;
-  }
-  .eco-inner .eco-selectors {
-    grid-area: 2 / 1;
-    margin: 10px 0;
-  }
-  .eco-inner .eco-toolbar {
-    grid-area: 2 / 2;
-    align-self: end;
-    margin-bottom: 10px;
-  }
-  .eco-inner > .eco-empty {
-    grid-row: 3 / -1;
-  }
-  .eco-inner .eco-head {
-    grid-row: 4;
-  }
-  .eco-inner .eco-scroll {
-    grid-row: 5;
-  }
-  .eco-inner .eco-foot {
-    grid-row: 6;
-  }
-}
+
 @container (max-width: 620px) {
   .eco-inner {
     min-height: 464px;

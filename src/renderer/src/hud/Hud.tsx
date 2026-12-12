@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
 import { useRates } from '@r/lib/quotes'
+import { useGoals } from '@r/lib/goals'
+import { describeGoal, goalFor, threshold } from '@shared/price-goals'
 import { watchQuotes } from '@shared/workspace'
 import { categories } from '@shared/economy'
 import type { HudUpdatePayload } from '@shared/ipc'
@@ -133,7 +135,7 @@ export function Hud() {
           </div>
         )}
 
-        {pins.map((pin) => pin.kind==='market'?<MarketPin key={pin.id} pin={pin} unpin={unlocked?()=>removePin(pin.id):undefined}/> : pin.kind === 'journey' ? <JourneyPin key={pin.id} build={appState?.following?.key} journey={appState?.journey} unpin={unlocked?()=>removePin(pin.id):undefined}/> : (
+        {pins.map((pin) => pin.kind==='market'?<MarketPin key={pin.id+pin.league} pin={pin} unpin={unlocked?()=>removePin(pin.id):undefined}/> : pin.kind === 'journey' ? <JourneyPin key={pin.id} build={appState?.following?.key} journey={appState?.journey} unpin={unlocked?()=>removePin(pin.id):undefined}/> : (
           <HudPinCard
             key={pin.id}
             pin={pin}
@@ -153,16 +155,27 @@ export function Hud() {
 
 function MarketPin({pin,unpin}:{pin:Extract<Pin,{kind:'market'}>; unpin?:()=>void}){
   const {data,error}=useRates(pin.league,true,pin.category)
+  const {goals}=useGoals(pin.league)
   const rows=watchQuotes(pin,data)
   return <section className="hud-card">
     <header className="hud-card-head"><span className="hud-card-title">★ {categories[pin.category]}</span>
     <span className="hud-card-right">{data?.status==='stale'?'Stale':'poe.ninja'}
     {unpin&&<button className="hud-unpin-btn" onClick={unpin}>×</button>}</span></header>
     <div className="hud-card-body">
-      {rows.map(r=><div key={r.id} style={{display:'flex',gap:7,alignItems:'center',marginBottom:4}}>
-        {r.icon&&<Art name={r.name} icon={r.icon} gear size={24}/>}<span>{[r.name,r.variant,r.corrupted?'Corrupted':''].filter(Boolean).join(' · ')}</span>
-        <b style={{marginLeft:'auto',color:'#a3dbc4'}}>{Number(r.price.toPrecision(4))} {data?.unit}</b>
-      </div>)}
+      {rows.map(r=>{
+        const goal=goalFor(goals,pin.category,r.id)
+        const hit=goal&&threshold(data,r,goal,pin.league)==='hit'
+        return <div key={r.id} style={{display:'flex',gap:7,alignItems:'center',marginBottom:4}}>
+          {r.icon&&<Art name={r.name} icon={r.icon} gear size={24}/>}
+          <span>{[r.name,r.variant,r.corrupted?'Corrupted':''].filter(Boolean).join(' · ')}
+            {goal&&<div style={{color:hit?'#a3dbc4':'var(--ink-dim)'}}>{hit?'✓ Hit · ':''}{describeGoal(goal)}</div>}
+          </span>
+          <b style={{marginLeft:'auto',textAlign:'right',color:hit?'#a3dbc4':'var(--bronze-sheen)'}}>
+            {Number(r.price.toPrecision(4))} {data?.unit}
+            {r.change!=null&&<small style={{display:'block',color:r.change<0?'#de9d91':'#a3dbc4'}}>{r.change>0?'+':''}{Number(r.change.toPrecision(3))}%</small>}
+          </b>
+        </div>
+      })}
       {!rows.length&&<div>{data||error?'No estimates available':'Checking prices…'}</div>}
       <div className="hud-muted">{pin.league} · Hourly estimates</div>
     </div>

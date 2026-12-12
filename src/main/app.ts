@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { Inlays } from './live/inlays'
 import { Market, type Category } from './live/market'
 import { ExchangeHistory, listedPrice } from './live/exchange-history'
-import { copiedStack, priceTarget } from '@shared/price'
+import { copiedStack } from '@shared/price'
 import { plannerLink } from '@shared/progression'
 import {passiveRoute} from '@shared/passive-route'
 import {listPlans,readPlan} from './build/planner-shelf'
@@ -823,13 +823,9 @@ export class PoE2GrimoireApp {
     }
     update({stack:copiedStack(item),asking:listedPrice(item.raw)})
     void market.inspect(league,item).then(update).catch(()=>update({status:'unavailable',reason:'Market request failed.'}))
-    if(priceTarget(item)&& (item.kind==='currency'||item.kind==='support_gem'||item.kind==='uncut_gem')){
-      const lookup=this.gamedata.lookup()
-      const meta=item.kind==='uncut_gem'
-        ? 'Metadata/Items/Gems/'+({skill:'Skill',support:'Support',spirit:'Reservation'}[item.uncutKind])+'GemUncut'+item.level
-        : item.kind==='support_gem'?lookup.gemByName(item.name)?.id:lookup.itemBase(item.name).id
-      if(meta)void this.exchange.history(league,meta).then(exchange=>{if(exchange)update({exchange})}).catch(()=>{})
-    }
+    void this.exchange.forItem(league,item,this.gamedata.lookup()).then(exchange=>{
+      if(exchange)update({exchange})
+    }).catch(()=>{})
   }
 
   private onClipboardEntry(ev: ClipboardEntryEvent): void {
@@ -852,6 +848,16 @@ export class PoE2GrimoireApp {
     }
     const adviser=item.kind==='equipment'?this.settings.ee2.showItemVerdicts:
       item.kind==='waystone'?this.settings.ee2.showWaystoneDanger:this.settings.ee2.showGemAdvisor
+    if (item.kind === 'equipment' && adviser) {
+      const char = this.characterStore.value
+      const verdict = evaluateItemVerdict(item, ctx?.sheet, { character: char, equipped: char.equipped })
+      this.lastBubbleGem = null
+      present({
+        id, at: ev.at, source: ev.source, side: show(), kind: 'equipment',
+        icon: this.gamedata.lookup().itemBase(item.baseType)?.icon, verdict
+      })
+      return
+    }
     if (!ctx || item.kind==='currency'||!adviser) {
       if(!price)return
       const icon=this.gamedata.lookup().itemBase('baseType' in item?item.baseType:item.name).icon
@@ -888,26 +894,6 @@ export class PoE2GrimoireApp {
         icon: this.gamedata.lookup().gemByName(ev.entry.name)?.icon,
         entry: ev.entry,
         advice
-      })
-      return
-    }
-
-    if (ev.entry.kind === 'equipment') {
-      if (!this.settings.ee2.showItemVerdicts) return
-      const verdict = evaluateItemVerdict(ev.entry, sheet, {
-        character: char,
-        equipped: char.equipped
-      })
-      this.lastBubbleGem = null
-      const side = show()
-      present({
-        id,
-        at: ev.at,
-        source: ev.source,
-        side,
-        kind: 'equipment',
-        icon: this.gamedata.lookup().itemBase(ev.entry.baseType)?.icon,
-        verdict
       })
       return
     }
@@ -1996,8 +1982,7 @@ export class PoE2GrimoireApp {
   private refreshActiveEquipmentBubble(char: Character): void {
     if (this.activeBubble?.kind !== 'equipment') return
     const ctx = this.currentBuildContext()
-    if (!ctx) return
-    const verdict = evaluateItemVerdict(this.activeBubble.verdict.item, ctx.sheet, {
+    const verdict = evaluateItemVerdict(this.activeBubble.verdict.item, ctx?.sheet, {
       character: char,
       equipped: char.equipped
     })
@@ -2059,6 +2044,7 @@ export class PoE2GrimoireApp {
       return (
         name === 'state:get' ||
         name === 'bubble:size' ||
+        name === 'economy:explore' ||
         name === 'checks:open' ||
         name === 'checks:hold' ||
         name === 'dismissBubble' ||
@@ -2086,6 +2072,7 @@ export class PoE2GrimoireApp {
     this.handle('state:get', () => this.state())
     this.handle('ui:tab', (tab) => this.setTab(tab))
     this.handle('ui:fullscreen', (on)=>this.setFullscreen(Boolean(on)))
+    this.handle('economy:exchange', request=>this.exchange.compare(request,this.gamedata.lookup()))
     this.handle('economy:explore', async request=>{
       const result=await (this.inlays?.market ?? this.offlineMarket).explore(request)
       const lookup=this.gamedata.lookup()

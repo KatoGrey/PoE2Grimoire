@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { GearComparison } from './GearComparison'
+import { verdictForSlot } from '@shared/gear-comparison'
+import { useRates } from '@r/lib/quotes'
 import { Art } from '@r/components/Art'
 import { PricePanel } from '@r/components/PricePanel'
 import { ComparisonSummary, RecentOffers } from '@r/components/Comparables'
@@ -6,6 +9,7 @@ import {
   GEAR_SLOT_LABELS,
   type BubblePayload,
   type GemAdvice,
+  type GearSlotKey,
   type ItemVerdict,
   type ParsedSkillGem,
   type ParsedSupportGem,
@@ -109,7 +113,8 @@ function findGroupMatch(
 export function Bubble() {
   const appState = useAppState()
   const [payload, setPayload] = useState<BubblePayload | null>(null)
-  const [equippedBubbleId, setEquippedBubbleId] = useState<string | null>(null)
+  const {data: rates} = useRates(payload?.price?.league ?? '', !!payload?.price?.league &&
+    !!appState?.settings.inlay.prices && payload.source !== 'hover' && payload.copied?.kind === 'equipment')
   const hasDirectUpdateRef = useRef(false)
   const frameRef = useRef<HTMLDivElement | null>(null)
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -140,7 +145,6 @@ export function Bubble() {
 
   // Reset equip button confirmation when a new bubble arrives
   useEffect(() => {
-    setEquippedBubbleId(null)
     lastSizeRef.current = { w: 0, h: 0 }
   }, [payload?.id])
 
@@ -263,19 +267,14 @@ export function Bubble() {
       </div>}
       {payload.price && (payload.source==='hover'?<PriceLine price={payload.price}/>:<>
         <PricePanel price={payload.price} compact open={()=>void poe2.invoke('checks:open',payload.id)}/>
-        <RecentOffers check={payload} history={appState?.recentChecks??[]}/>
+        <RecentOffers check={payload} history={appState?.recentChecks??[]} snapshot={rates}/>
         <ComparisonSummary check={payload} league={payload.price.league}/>
       </>)}
       {payload.kind === 'equipment' && (
         <EquipmentBubbleBody
           icon={payload.icon}
           verdict={payload.verdict}
-          equippedDone={equippedBubbleId === payload.id}
-          onEquip={() => {
-            if (!payload.verdict.slot) return
-            void poe2.invoke('equipCopiedItem', payload.verdict.slot, payload.verdict.item)
-            setEquippedBubbleId(payload.id)
-          }}
+
           onViewSlot={
             guideKey
               ? () => void poe2.invoke('openBuildSection', guideKey, 'gear', buildMeta.variantIndex)
@@ -322,19 +321,30 @@ function PriceLine({price}: {price: NonNullable<BubblePayload['price']>}) {
 interface EquipmentBubbleProps {
   icon?:string
   verdict: ItemVerdict
-  equippedDone: boolean
-  onEquip: () => void
   onViewSlot?: () => void
 }
 
-function EquipmentBubbleBody({
-  icon,
-  verdict,
-  equippedDone,
-  onEquip,
-  onViewSlot
-}: EquipmentBubbleProps) {
+function EquipmentBubbleBody({ icon, verdict: original, onViewSlot }: EquipmentBubbleProps) {
+  const [slot, setSlot] = useState<GearSlotKey>()
+  const [equipped, setEquipped] = useState<GearSlotKey>()
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const verdict = verdictForSlot(original,slot)
   const { item } = verdict
+  const equippedDone = !!equipped && equipped === verdict.slot
+  const scored = verdict.comparison?.scored ?? true
+  const tone = scored ? verdict.verdict : 'sidegrade'
+  const onEquip = async () => {
+    if (!verdict.slot || pending) return
+    setPending(true)
+    setFailed(false)
+    try {
+      await poe2.invoke('equipCopiedItem', verdict.slot, item)
+      setEquipped(verdict.slot)
+      setSlot(verdict.slot)
+    } catch { setFailed(true) }
+    finally { setPending(false) }
+  }
   const slotLabel = verdict.slotLabel || (verdict.slot ? GEAR_SLOT_LABELS[verdict.slot] : '')
   const deltaChips = useMemo(() => collectDeltaChips(verdict.deltas), [verdict.deltas])
   const showBase =
@@ -345,11 +355,11 @@ function EquipmentBubbleBody({
   return (
     <div className="bubble-body">
       {/* Top Verdict Banner */}
-      <div className={`bubble-verdict-banner verdict-${verdict.verdict}`}>
-        <span className={`bubble-verdict-pill verdict-${verdict.verdict}`}>
-          {VERDICT_LABEL[verdict.verdict]}
+      <div className={`bubble-verdict-banner verdict-${tone}`}>
+        <span className={`bubble-verdict-pill verdict-${tone}`}>
+          {scored ? VERDICT_LABEL[tone] : 'COMPARE'}
         </span>
-        <span className="bubble-score num">Build fit {Math.round(verdict.score)}/100</span>
+        {scored && <span className="bubble-score num">Build fit {Math.round(verdict.score)}/100</span>}
         {slotLabel && <span className="bubble-slot-tag">{slotLabel}</span>}
         {verdict.isTargetUnique && <span className="bubble-unique-tag">★ Target Unique</span>}
       </div>
@@ -369,6 +379,7 @@ function EquipmentBubbleBody({
         </div>
       </div>
 
+      {verdict.comparison ? <GearComparison verdict={original} slot={slot} onSlotChange={setSlot} /> : <>
       {/* Priority Stats Strip */}
       {(verdict.matchedRequired.length > 0 ||
         verdict.missingRequired.length > 0 ||
@@ -407,6 +418,7 @@ function EquipmentBubbleBody({
         </div>
       )}
 
+      </>}
       {/* Warnings */}
       {verdict.warnings.length > 0 && (
         <div className="bubble-warnings">
@@ -426,6 +438,7 @@ function EquipmentBubbleBody({
         </div>
       )}
 
+      {failed && <div role="alert" className="bubble-warning-row">Couldn't save gear. Try again.</div>}
       {/* Quick Actions */}
       {(verdict.slot || onViewSlot) && (
         <div className="bubble-actions">
@@ -433,6 +446,7 @@ function EquipmentBubbleBody({
             <button
               type="button"
               className={`btn btn-sm ${equippedDone ? 'btn-equipped' : 'btn-primary'}`}
+              disabled={pending || equippedDone}
               onClick={onEquip}
             >
               {equippedDone ? 'Equipped to My Gear ✓' : 'Equip to My Gear'}

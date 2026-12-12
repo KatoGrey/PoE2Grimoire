@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import type { AppState } from '@shared/types'
 import {
   categories,
   exchangeCategories,
   stashCategories,
-  convertPrice,
+  type EconomyCategory,
   filterEconomy,
   isCategory,
   readMarketPreferences,
@@ -15,14 +15,19 @@ import {
 } from '@shared/economy'
 import { poe2 } from '@r/lib/bridge'
 import { Art } from '@r/components/Art'
+import { MarketDetail, detail } from '@r/components/MarketDetail'
+import { Exchange, type ExchangeSeed } from '@r/components/Exchange'
+import { Watchlist } from '@r/components/Watchlist'
+import { useGoals } from '@r/lib/goals'
+import { goalFor, goalKey, threshold, type Goals, type Goal } from '@shared/price-goals'
+import { pendingMarket, consumeMarket, marketEvent, type MarketIntent } from '@r/lib/market-intent'
 import '../styles/economy.css'
+import '../styles/bourse.css'
 
 const numbers = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 5 })
 const volume = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 })
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const label = (unit: string) => unit.slice(0, 1).toUpperCase() + unit.slice(1)
-const detail = (row: EconomyRow) =>
-  [row.base, row.variant, row.corrupted && 'Corrupted'].filter(Boolean).join(' · ')
 const preferenceKey = (league: string) => 'grimoire.market.v1.' + league
 
 function saved(league: string) {
@@ -79,57 +84,23 @@ function Sparkline({ row }: { row: EconomyRow }) {
   )
 }
 
-function Converter({ data, row }: { data: EconomyResponse; row: EconomyRow }) {
-  const [quantity, setQuantity] = useState('1')
-  const [currency, setCurrency] = useState(data.unit)
-  const rates = Object.entries(data.rates)
-  const chosen = rates.find(([key]) => key === currency) ?? [data.unit, 1]
-  const value = convertPrice(row.price, Number(quantity), chosen[1])
-  return (
-    <section className="eco-convert" aria-label="Stack converter">
-      <div className="eco-selection">
-        <strong>{row.name}</strong>
-        <small>
-          {detail(row) || 'Per item'} · {numbers.format(row.price)} {data.unit}
-        </small>
-      </div>
-      <div className="eco-math">
-        <input
-          aria-label="Quantity"
-          title="Quantity"
-          type="number"
-          min="0"
-          step="any"
-          value={quantity}
-          onChange={(e) => setQuantity(e.target.value)}
-        />
-        <span aria-hidden>≈</span>
-        <output className="selectable" aria-label="Estimated total">
-          {value === undefined ? '—' : numbers.format(value)}
-        </output>
-        <select aria-label="Convert to" value={chosen[0]} onChange={(e) => setCurrency(e.target.value)}>
-          {rates.map(([key]) => (
-            <option key={key} value={key}>
-              {label(key)}
-            </option>
-          ))}
-        </select>
-      </div>
-    </section>
-  )
-}
-
 interface QuotesProps {
   data: EconomyResponse
   watch: string[]
   toggle: (id: string) => void
+  goals?: Goals
+  update?: (id: string, goal?: Goal) => void
+  exchange?: (seed: ExchangeSeed) => void
+  start?: string
+  query?: string
 }
-export function MarketQuotes({ data, watch, toggle }: QuotesProps) {
-  const [search, setSearch] = useState('')
+export function MarketQuotes({ data, watch, toggle, goals = {}, update, exchange, start, query }: QuotesProps) {
+  const [search, setSearch] = useState(query ?? '')
+  const scroller = useRef<HTMLDivElement>(null)
   const [onlyWatched, setOnlyWatched] = useState(false)
   const [sort, setSort] = useState<EconomySort>('activity')
   const [ascending, setAscending] = useState(false)
-  const [selection, setSelection] = useState<string>()
+  const [selection, setSelection] = useState<string>(start ?? '')
   const stash = Object.hasOwn(stashCategories, data.type)
   const activity = stash ? 'Listings' : 'Volume'
   const results = useMemo(
@@ -140,23 +111,50 @@ export function MarketQuotes({ data, watch, toggle }: QuotesProps) {
     results.find((row) => row.id === selection) ??
     (selection ? undefined : results.find((row) => row.id === 'divine')) ??
     results[0]
+  useEffect(() => {
+    if (selection && selected?.id === selection)
+      scroller.current?.querySelector('[data-active=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [selection, selected?.id])
   const pick = (column: EconomySort) => {
     setAscending(sort === column ? !ascending : column === 'name')
     setSort(column)
   }
   const heading = (column: EconomySort, title: string) => (
-    <button type="button" onClick={() => pick(column)} className={'eco-' + column} aria-pressed={sort === column}>
+    <button
+      type="button"
+      onClick={() => pick(column)}
+      className={'eco-' + column}
+      aria-pressed={sort === column}
+    >
       {title}
       {sort === column && (ascending ? ' ↑' : ' ↓')}
     </button>
   )
   return (
-    <>
+    <div className="mk-board" data-chosen={!!selected}>
       <div className="eco-toolbar">
         <input
           type="search"
           aria-label="Filter items"
-          placeholder={'Search ' + data.rows.length + ' items…'}
+          placeholder={'Find in ' + data.rows.length + ' · ↑ ↓ select'}
+          onKeyDown={(e) => {
+            if (!selected || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              e.preventDefault()
+              setSelection(
+                results[
+                  Math.min(
+                    results.length - 1,
+                    Math.max(0, results.indexOf(selected) + (e.key === 'ArrowUp' ? -1 : 1))
+                  )
+                ].id
+              )
+            } else if (e.key === 'Enter') {
+              e.preventDefault()
+              if (!e.repeat) toggle(selected.id)
+            }
+          }}
+          title="Up and down to select · Enter to star"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -166,10 +164,18 @@ export function MarketQuotes({ data, watch, toggle }: QuotesProps) {
           onClick={() => setOnlyWatched(!onlyWatched)}
           title="Only show watched items in this category"
         >
-          ★ Watchlist · {watch.length}
+          ★ Only · {watch.length}
         </button>
       </div>
-      {selected && <Converter data={data} row={selected} />}
+      {selected && (
+        <MarketDetail
+          data={data}
+          row={selected}
+          goal={goalFor(goals, data.type, selected.id)}
+          exchange={stash ? undefined : exchange}
+          save={update ? (goal) => update(selected.id, goal) : undefined}
+        />
+      )}
       <div className="eco-grid eco-head">
         <span aria-hidden />
         {heading('name', 'Item')}
@@ -177,9 +183,11 @@ export function MarketQuotes({ data, watch, toggle }: QuotesProps) {
         {heading('activity', activity)}
         {heading('change', 'Trend')}
       </div>
-      <div className="eco-scroll" key={[sort, ascending, search, onlyWatched].join('|')}>
+      <div className="eco-scroll" ref={scroller} key={[sort, ascending, search, onlyWatched].join('|')}>
         {results.map((row) => {
           const watching = watch.includes(row.id)
+          const goal = goalFor(goals, data.type, row.id)
+          const hit = goal && threshold(data, row, goal, data.league) === 'hit'
           const trend = row.change
           const change = trend === undefined ? '—' : (trend > 0 ? '+' : '') + numbers.format(trend) + '%'
           const count = row.listings ?? row.volume
@@ -189,11 +197,13 @@ export function MarketQuotes({ data, watch, toggle }: QuotesProps) {
             <div key={row.id} className="eco-grid eco-row" data-active={selected?.id === row.id}>
               <button
                 className="eco-star"
+                data-hit={!!hit}
+                title={hit ? 'Target reached' : watching ? 'Remove from watchlist' : 'Star this item'}
                 aria-pressed={watching}
                 aria-label={(watching ? 'Remove ' : 'Watch ') + row.name}
                 onClick={() => toggle(row.id)}
               >
-                {watching ? '★' : '☆'}
+                {hit ? '✓' : watching ? '★' : '☆'}
               </button>
               <button
                 className="eco-pick"
@@ -243,7 +253,7 @@ export function MarketQuotes({ data, watch, toggle }: QuotesProps) {
           ? 'Listing estimates vary by roll.'
           : 'Volume in ' + data.unit + '. Trends follow the most traded pair.'}
       </footer>
-    </>
+    </div>
   )
 }
 
@@ -277,6 +287,11 @@ interface LeagueProps {
 }
 function MarketLeague({ state, league, override, auto, choices, onLeagues, onLeague }: LeagueProps) {
   const [prefs, setPrefs] = useState<MarketPreferences>(() => saved(league))
+  const [mode, setMode] = useState<MarketIntent['mode']>('prices')
+  const [focus, setFocus] = useState<{ id?: string; query?: string; stamp: number }>()
+  const [seed, setSeed] = useState<ExchangeSeed>()
+  const { goals, save, temporary } = useGoals(league)
+  const count = Object.values(prefs.watch).reduce((n, list) => n + list.length, 0)
   const [reply, setReply] = useState<EconomyResponse>()
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(true)
@@ -286,7 +301,7 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
   const watched = prefs.watch[type] ?? []
   const pinned = state.pins.find((p) => p.kind === 'market')
   const here = pinned?.kind === 'market' && pinned.category === type && pinned.league === league
-  const setPin = async (watch: string[]) => {
+  const setPin = async (watch: string[], category = type) => {
     if (!watch.length) {
       await poe2.invoke(
         'pins:set',
@@ -298,7 +313,7 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
       kind: 'market',
       id: 'live-market',
       league,
-      category: type,
+      category,
       watch: watch.slice(0, 6)
     })
     if (!state.hudOn) await poe2.invoke('hud:toggle')
@@ -313,11 +328,38 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
       /* Keep the in-memory watchlist if storage is unavailable. */
     }
   }
-  function toggle(id: string) {
-    const ids = watched.includes(id) ? watched.filter((item) => item !== id) : [...watched, id]
-    if (here) void setPin(ids)
-    change({ type, watch: { ...prefs.watch, [type]: ids } })
+  function toggle(id: string, category = type) {
+    const before = prefs.watch[category] ?? []
+    const remove = before.includes(id)
+    const ids = remove ? before.filter((i) => i !== id) : [...before, id]
+    if (pinned?.kind === 'market' && pinned.category === category && pinned.league === league)
+      void setPin(ids, category)
+    change({ ...prefs, watch: { ...prefs.watch, [category]: ids } })
+    if (remove) save({ ...goals, [goalKey(category, id)]: undefined })
   }
+  function update(id: string, goal?: Goal) {
+    if (goal && !watched.includes(id)) toggle(id)
+    save({ ...goals, [goalKey(type, id)]: goal })
+  }
+  const exchange = (value: ExchangeSeed) => {
+    setSeed(value)
+    setMode('exchange')
+    setFocus({ stamp: Date.now() })
+  }
+  useEffect(() => {
+    function apply(intent: MarketIntent) {
+      consumeMarket()
+      setMode(intent.mode)
+      if (intent.mode === 'prices' && intent.type) setPrefs((current) => ({ ...current, type: intent.type! }))
+      if (intent.mode === 'exchange') setSeed(intent.seed)
+      setFocus({ query: intent.mode === 'prices' ? intent.query : undefined, stamp: Date.now() })
+    }
+    const start = pendingMarket()
+    if (start) apply(start)
+    const handle = (e: Event) => apply((e as CustomEvent<MarketIntent>).detail)
+    window.addEventListener(marketEvent, handle)
+    return () => window.removeEventListener(marketEvent, handle)
+  }, [])
   useEffect(() => {
     let current = true
     setBusy(true)
@@ -373,14 +415,14 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
   }
   return (
     <section className="eco" aria-label="Market">
-      <div className="eco-inner">
+      <div className="eco-inner" data-view={mode}>
         <header className="eco-title">
           <Scales />
           <div>
             <h2>Market</h2>
-            <small>poe.ninja · Hourly estimates</small>
+            <small>{mode === 'exchange' ? 'GGG · poe.ninja' : 'poe.ninja · Hourly estimates'}</small>
           </div>
-          {(watched.length > 0 || pinned) && (
+          {mode === 'prices' && (watched.length > 0 || pinned) && (
             <button
               type="button"
               className="btn eco-pin"
@@ -390,56 +432,108 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
               {here || !watched.length ? 'Unpin HUD' : pinned ? 'Replace HUD' : 'Pin to HUD'}
             </button>
           )}
-          <div className="eco-status" role="status" data-stale={stale || unavailable}>
-            {status}
-            {data?.fetched && !busy && (
-              <small title={new Date(data.fetched).toLocaleString()}>{time(data.fetched)}</small>
+          {mode === 'prices' && (
+            <>
+              <div className="eco-status" role="status" data-stale={stale || unavailable}>
+                {status}
+                {data?.fetched && !busy && (
+                  <small title={new Date(data.fetched).toLocaleString()}>{time(data.fetched)}</small>
+                )}
+              </div>
+              <button
+                className="btn"
+                disabled={busy || now < nextCheck}
+                aria-label="Refresh market"
+                title={now < nextCheck ? 'Refresh available at ' + time(nextCheck) : 'Refresh market'}
+                onClick={() => setRefresh((n) => n + 1)}
+              >
+                ↻
+              </button>
+            </>
+          )}
+        </header>
+        {temporary && <small role="alert">Targets are temporary. Local storage is unavailable.</small>}
+        <div className="mk-tools">
+          <nav aria-label="Market views">
+            <button aria-pressed={mode === 'prices'} onClick={() => setMode('prices')}>
+              Prices
+            </button>
+            <button aria-pressed={mode === 'exchange'} onClick={() => setMode('exchange')}>
+              Exchange
+            </button>
+            <button aria-pressed={mode === 'watch'} onClick={() => setMode('watch')}>
+              ★ Watchlist{count ? ' · ' + count : ''}
+            </button>
+          </nav>
+          <div className="eco-selectors">
+            <label>
+              Shared price league
+              <select
+                value={override}
+                onChange={(e) => onLeague(e.target.value)}
+                title="Shared with Stash and hover prices"
+              >
+                <option value="">Auto · {auto}</option>
+                {choices.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
+            {mode === 'prices' && (
+              <label>
+                Category
+                <select
+                  value={type}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    if (isCategory(next)) {
+                      setFocus(undefined)
+                      change({ ...prefs, type: next })
+                    }
+                  }}
+                >
+                  <optgroup label="Currency exchange">
+                    {Object.entries(exchangeCategories).map(option)}
+                  </optgroup>
+                  <optgroup label="Listed items">{Object.entries(stashCategories).map(option)}</optgroup>
+                </select>
+              </label>
             )}
           </div>
-          <button
-            className="btn"
-            disabled={busy || now < nextCheck}
-            aria-label="Refresh market"
-            title={now < nextCheck ? 'Refresh available at ' + time(nextCheck) : 'Refresh market'}
-            onClick={() => setRefresh((n) => n + 1)}
-          >
-            ↻
-          </button>
-        </header>
-        <div className="eco-selectors">
-          <label>
-            Shared price league
-            <select
-              value={override}
-              onChange={(e) => onLeague(e.target.value)}
-              title="Shared with Stash and hover prices"
-            >
-              <option value="">Auto · {auto}</option>
-              {choices.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Category
-            <select
-              value={type}
-              onChange={(e) => {
-                const next = e.target.value
-                if (isCategory(next)) change({ ...prefs, type: next })
-              }}
-            >
-              <optgroup label="Currency exchange">{Object.entries(exchangeCategories).map(option)}</optgroup>
-              <optgroup label="Listed items">{Object.entries(stashCategories).map(option)}</optgroup>
-            </select>
-          </label>
         </div>
-        {data?.rows.length ? (
-          <MarketQuotes key={type} data={data} watch={watched} toggle={toggle} />
+        {mode === 'exchange' ? (
+          <Exchange key={focus?.stamp} seed={seed} league={league} other={data} />
+        ) : mode === 'watch' ? (
+          <Watchlist
+            league={league}
+            goals={goals}
+            watch={prefs.watch}
+            remove={(key, id) => toggle(id, key)}
+            browse={() => setMode('prices')}
+            open={(key, id) => {
+              setFocus({ id, stamp: Date.now() })
+              change({ ...prefs, type: key })
+              setMode('prices')
+            }}
+          />
+        ) : data?.rows.length ? (
+          <MarketQuotes
+            key={type + String(focus?.stamp)}
+            start={focus?.id}
+            query={focus?.query}
+            data={data}
+            watch={watched}
+            toggle={toggle}
+            exchange={exchange}
+            goals={goals}
+            update={update}
+          />
         ) : (
           <div className="eco-empty" role="status">
             <Scales />
-            <h3>{busy ? 'Checking prices…' : unavailable ? 'Market unavailable' : 'No quotes in this league'}</h3>
+            <h3>
+              {busy ? 'Checking prices…' : unavailable ? 'Market unavailable' : 'No quotes in this league'}
+            </h3>
             {!busy &&
               (unavailable ? (
                 <span>

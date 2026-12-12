@@ -62,6 +62,7 @@ export type UiCommand =
 /** Renderer -> main request/response IPC handlers. */
 export interface Invokes {
   'ui:fullscreen': (on:boolean)=>void
+  'economy:exchange': (request:import('./economy').ExchangeRequest)=>import('./economy').ExchangeResponse
   'economy:explore': (request:import('./economy').EconomyRequest)=>import('./economy').EconomyResponse
   'trade:open': (url:string)=>void
   'checks:clear': ()=>void
