@@ -8,6 +8,8 @@ import {
   integerPairs,
   listedRatio,
   readCount,
+  observed,
+  suggestReceipt,
   recent,
   unitName
 } from '@shared/deal-math'
@@ -17,11 +19,12 @@ import { Art } from './Art'
 
 export type ExchangeSeed = { from: string; to?: string; quantity?: number }
 const fmt = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 5 }).format
+const exact = new Intl.NumberFormat('en-US').format
 const pct = (n: number) => (n > 0 ? '+' : '') + Number(n.toFixed(2)) + '%'
 const hour = (n: number) => new Date(n).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const tone = (n: number) => (Math.abs(n) < 0.005 ? '' : n > 0 ? 'eco-gain' : 'eco-loss')
 
-function useExchange(league: string, from: string, to: string) {
+export function useExchange(league: string, from: string, to: string) {
   const [reply, setReply] = useState<ExchangeResponse>()
   useEffect(() => {
     let active = true
@@ -155,6 +158,7 @@ export function Exchange({
     extra.unit === data?.unit &&
     index.size &&
     focus?.length === 1 &&
+    observed(focus[0]) &&
     !focus[0].variant &&
     !focus[0].corrupted &&
     !index.has(first)
@@ -171,8 +175,8 @@ export function Exchange({
   const base = compareExchange(giveOne, { name: to, quantity: 1 }, index)
   const byTrades = !!direct && (source === 'trades' || !base?.index)
   const price = byTrades ? direct!.average : base?.index
-  const suggested = price ? Math.round(price * giveOne.quantity) : 0
-  const getting = auto && !mixed ? [line(to, readCount(String(suggested)) ? String(suggested) : '')] : get
+  const suggested = price ? suggestReceipt(price, giveOne.quantity) : undefined
+  const getting = auto && !mixed ? [line(to, suggested ? String(suggested) : '')] : get
   const getOne = batch(getting[0])
   const units = [...index.keys()]
   const unit = index.has(display) ? display : unitName(data?.unit ?? 'exalted')
@@ -228,7 +232,7 @@ export function Exchange({
           names={names}
           art={art}
           change={updateGet}
-          automatic={!mixed && auto && !!price}
+          automatic={!mixed && auto && !!suggested}
         />
       </div>
       <div className="ex-result" aria-live="polite">
@@ -237,7 +241,11 @@ export function Exchange({
             'Choose two different currencies.'
           ) : invalid ? (
             auto && !suggested && price && giveOne.quantity ? (
-              'Give more to receive one whole item.'
+              picks.length ? (
+                'Rounding changes the rate by over 2%. Choose a whole lot below.'
+              ) : (
+                'No whole lot within 2%. Change quantity or enter a counteroffer.'
+              )
             ) : (
               'Enter whole quantities on both sides.'
             )
@@ -299,7 +307,7 @@ export function Exchange({
               onClick={() => choose(p.give, p.get)}
               title={pct(p.percent) + ' from ' + (byTrades ? 'GGG average' : 'index')}
             >
-              {fmt(p.give)} → {fmt(p.get)}
+              {exact(p.give)} → {exact(p.get)}
             </button>
           ))}
           {!picks.length && <small>No whole lots within 2% at this quantity.</small>}
@@ -326,7 +334,7 @@ export function Exchange({
                   per {from} · {fmt(direct.low)} – {fmt(direct.high)}
                 </div>
                 <p>
-                  {fmt(direct.volume)} {from} traded for {fmt(response.reciprocal!.volume)} {to}.
+                  {exact(direct.volume)} × {from} traded for {exact(response.reciprocal!.volume)} × {to}.
                 </p>
                 <small>
                   {new Date(response.hour).toLocaleDateString()} · {hour(response.hour)} –{' '}
@@ -367,7 +375,7 @@ export function Exchange({
                 </strong>
                 <div>per {from}</div>
                 <p>
-                  {fmt(giveOne.quantity)} {from} ≈ {fmt(base.total!)} {to}
+                  {exact(giveOne.quantity)} × {from} ≈ {fmt(base.total!)} {to}
                 </p>
                 <small>Hourly estimate · {hour(data!.fetched!)} local</small>
                 <button

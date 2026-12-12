@@ -1,6 +1,8 @@
 import { officialTrade } from './workspace'
+import { verdictForSlot } from './gear-comparison'
 import type {
   BubblePayload,
+  ItemVerdict,
   ParsedEquipment,
   Poe2GearItem,
   Poe2JewelItem,
@@ -53,6 +55,10 @@ function itemMods(item: ParsedEquipment) {
   ]
 }
 
+function gearBadge(verdict: ItemVerdict) {
+  return verdictForSlot(verdict).comparison?.scored === false ? 'Compare' : verdict.verdict
+}
+
 // A rare's generated name usually won't find comparable items. Keep it for display only.
 export function checkDetails(check: BubblePayload): CheckDetails {
   switch (check.kind) {
@@ -62,7 +68,7 @@ export function checkDetails(check: BubblePayload): CheckDetails {
       return {
         name: item.name || item.baseType,
         term: item.rarity === 'unique' && item.name ? item.name : item.baseType || item.itemClass,
-        badge: v.verdict,
+        badge: gearBadge(v),
         headline: v.headline,
         advice: [
           [
@@ -162,7 +168,7 @@ export function filterChecks(checks: BubblePayload[], query: string, filter: Che
       filter !== 'all' &&
       filter !== check.kind &&
       !(filter === 'equipment' && check.copied?.kind === 'equipment') &&
-      (check.kind !== 'equipment' || check.verdict.verdict !== filter)
+      (check.kind !== 'equipment' || gearBadge(check.verdict) !== filter)
     )
       return false
     if (!terms[0]) return true
@@ -251,9 +257,14 @@ export function loadTargets(data: string | null): TradeTarget[] {
   }
 }
 
+// A comma touching a number on both sides or starting a price may be a decimal separator.
+export function ambiguousPriceComma(input: string) {
+  return /(?:^|[\d\s;,]),\d/.test(input)
+}
+
 // All asking prices must be per item in the same currency. Use a median to limit outliers.
 export function listingSummary(input: string, quantity: string) {
-  if (/\d,\d{3}(?:\D|$)/.test(input)) return null
+  if (ambiguousPriceComma(input)) return null
   const qty = Number(quantity)
   if (!/^\d+$/.test(quantity) || !Number.isSafeInteger(qty) || qty < 1) return null
   const tokens = input.trim().split(/[,\s]+/)

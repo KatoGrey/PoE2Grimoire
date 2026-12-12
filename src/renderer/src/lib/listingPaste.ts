@@ -1,4 +1,4 @@
-import { parseAsk, specialEdition, type PricedExample } from '@shared/comparables'
+import { declaredVariant, parseAsk, specialEdition, type PricedExample } from '@shared/comparables'
 // The game clipboard parser has no Node, Electron or network dependencies.
 import { parsePoe2Clipboard } from '../../../main/poe2/clipboard-parser'
 
@@ -38,7 +38,14 @@ export function parseListingBlocks(text: string, league: string, at = Date.now()
       fail('Use a positive price with a currency.')
       continue
     }
-    const body = lines.filter((l) => !notes.includes(l) && !tagged.includes(l)).join('\n')
+    const variant = declaredVariant(block)
+    if (variant === null) {
+      fail('Include a single, non-empty variant label.')
+      continue
+    }
+    const body = lines
+      .filter((l) => !notes.includes(l) && !tagged.includes(l) && !/^Variant:/i.test(l))
+      .join('\n')
     if (lines.filter((l) => /^Rarity:/i.test(l)).length !== 1) {
       fail('Paste one complete item description.')
       continue
@@ -52,7 +59,14 @@ export function parseListingBlocks(text: string, league: string, at = Date.now()
       fail('Expected an English equipment description.')
       continue
     }
-    listings.push({ id: 'paste-' + at + '-' + index, at, league, item: { ...item, raw: '' }, asking })
+    listings.push({
+      id: 'paste-' + at + '-' + index,
+      at,
+      league,
+      variant,
+      item: { ...item, raw: '' },
+      asking
+    })
   }
   return { listings, errors }
 }

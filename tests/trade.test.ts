@@ -78,6 +78,22 @@ const orb: BubblePayload = {
 }
 
 describe('Trade journal', () => {
+  it('shows unscored gear as Compare without removing real sidegrades or legacy gear from filters', () => {
+    if (gear.kind !== 'equipment') throw new Error('fixture')
+    const legacy = { ...gear, verdict: { ...gear.verdict, verdict: 'sidegrade' as const } }
+    const unscored = {
+      ...legacy,
+      verdict: {
+        ...legacy.verdict,
+        headline: 'Compare Ring 1 with My Gear',
+        comparison: { scored: false, rows: [], priorities: [] }
+      }
+    }
+    expect(checkDetails(unscored).badge).toBe('Compare')
+    expect(filterChecks([legacy, unscored], '', 'sidegrade')).toEqual([legacy])
+    expect(filterChecks([unscored], '', 'equipment')).toEqual([unscored])
+    expect(filterChecks([unscored], 'sidegrade', 'all')).toEqual([])
+  })
   it('finds all search words across base, mods and verdict without exposing raw clipboard text', () => {
     expect(filterChecks([orb, gear], ' RUBY   cold UPGRADE ', 'all')).toEqual([gear])
     expect(filterChecks([orb, gear], 'cold', 'inlay')).toEqual([])
@@ -262,6 +278,7 @@ it('counts only positive displayable amounts in the journal price filter', () =>
   expect(filterChecks([ask(0, 1), ask(10, 0), ask(-1, 1), empty, valid], '', 'quoted')).toEqual([valid])
   expect(quoteRange({ ...orb.price!, low: Number.MAX_VALUE, high: undefined })).toBeNull()
   expect(listingSummary('1,500', '1')).toBeNull()
+  expect(listingSummary('1,5', '1')).toBeNull()
 })
 
 it('makes copied equipment searchable as gear even with verdicts disabled', () => {

@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { GearComparison } from '@r/hud/GearComparison'
 import { evaluateItemVerdict, matchesPriorityStat } from '../src/main/poe2/item-verdict'
-import { verdictForSlot } from '@shared/gear-comparison'
+import { canEquip, verdictForSlot } from '@shared/gear-comparison'
 import { parsePoe2Clipboard } from '../src/main/poe2/clipboard-parser'
 import {
   GEAR_SLOT_LABELS,
@@ -122,6 +122,146 @@ function makeCharacter(overrides?: Partial<Character>): Character {
 }
 
 describe('Item Verdict Engine (evaluateItemVerdict)', () => {
+  it('selects a known upgrade over a poor empty-slot fit, in either candidate order', () => {
+    const life = makePriority('life', '+# to maximum Life', true, 1)
+    const fire = makePriority('fire', '+#% to Fire Resistance', true, 1)
+    const build = (other: PriorityStat) => makeSheet([
+      makeBuildGear('Ring', { priority: { required: [life], optional: [] } }),
+      makeBuildGear('Ring2', { priority: { required: [other], optional: [] } })
+    ])
+    const equipped = { Ring: makeEquipment({ explicits: ['+80 to maximum Life'] }) }
+    for (const slotCandidates of [['Ring', 'Ring2'], ['Ring2', 'Ring']] as GearSlotKey[][]) {
+      const candidate = makeEquipment({ slotCandidates, explicits: ['+120 to maximum Life'] })
+      const result = evaluateItemVerdict(candidate, build(fire), { equipped })
+      expect(result).toMatchObject({ slot: 'Ring', verdict: 'upgrade', score: 90 })
+      expect(verdictForSlot(result, 'Ring2')).toMatchObject({ slot: 'Ring2', verdict: 'sell', score: 0 })
+      expect(evaluateItemVerdict(candidate, build(life), { equipped }).slot).toBe('Ring')
+    }
+  })
+
+  it('compares exact ten percent improvements without a floating point boundary error', () => {
+    const required = [makePriority('life', '+# to maximum Life', true, 1)]
+    const sheet = makeSheet([makeBuildGear('Ring', { priority: { required, optional: [] } })])
+    const ring = (life: number) => makeEquipment({ slotCandidates: ['Ring'], explicits: ['+' + life + ' to maximum Life'] })
+    const equipped = { Ring: ring(100) }
+    expect(evaluateItemVerdict(ring(109), sheet, { equipped }).verdict).toBe('sidegrade')
+    expect(evaluateItemVerdict(ring(110), sheet, { equipped }).verdict).toBe('upgrade')
+  })
+
+  it('matches only the requested spell or attack scope and distinguishes added from increased crit', () => {
+    const required = [
+      makePriority('fire', 'Adds # to # Fire Damage to Spells', true, 1, 15),
+      makePriority('crit', '#% increased Critical Hit Chance for Spells', true, 2, 22),
+      makePriority('flat', '+#% to Critical Hit Chance', true, 3, 1.5)
+    ]
+    const sheet = makeSheet([makeBuildGear('Ring', { priority: { required, optional: [] } })])
+    const wrong = ['Adds 8 to 22 Fire Damage to Attacks', '22% increased Critical Hit Chance for Attacks',
+      '28% increased Critical Hit Chance']
+    const right = ['Adds 8 to 22 Fire Damage to Spells', '22% increased Critical Hit Chance for Spells',
+      '+1.5% to Critical Hit Chance']
+    const result = (explicits: string[]) => evaluateItemVerdict(makeEquipment({ explicits }), sheet)
+    expect(result(wrong).matchedRequired).toEqual([])
+    expect(result([...wrong, ...right]).comparison.priorities.map(p => p.after)).toEqual([15, 22, 1.5])
+    for (const [index, stat] of required.entries()) {
+      expect(matchesPriorityStat(stat, makeEquipment(), wrong)).toBe(false)
+      expect(matchesPriorityStat(stat, makeEquipment(), [right[index]])).toBe(true)
+    }
+    const increased = makePriority('inc', '#% increased Critical Hit Chance', true, 1)
+    expect(matchesPriorityStat(increased, makeEquipment(), ['+1.5% to Critical Hit Chance'])).toBe(false)
+    expect(matchesPriorityStat(increased, makeEquipment(), ['22% increased Critical Hit Chance for Attacks'])).toBe(false)
+  })
+
+  it('measures requested conditions separately from totals and unrelated conditional lines', () => {
+    const required = [
+      makePriority('movement', '#% increased Movement Speed while on Full Life', true, 1, 35),
+      makePriority('fire', '+#% to Fire Resistance while stationary', true, 2, 30),
+      makePriority('mana', '+# to maximum Mana per Power Charge', true, 3, 10)
+    ]
+    const sheet = makeSheet([makeBuildGear('Boots', { priority: { required, optional: [] } })])
+    const other = ['40% increased Movement Speed', '45% increased Movement Speed while on Low Life',
+      '+40% to Fire Resistance', '+70 to maximum Mana', '+15 to maximum Mana per Frenzy Charge']
+    const target = ['35% increased Movement Speed while on Full Life', '+30% to Fire Resistance while stationary',
+      '+10 to maximum Mana per Power Charge']
+    const item = (explicits: string[]) => makeEquipment({ slotCandidates: ['Boots'], explicits })
+    const verdict = evaluateItemVerdict(item([...other, ...target]), sheet, { equipped: { Boots: item(other) } })
+    expect(verdict.comparison.priorities.map(p => [p.wasMet, p.after, p.met])).toEqual([
+      [false, 35, true], [false, 30, true], [false, 10, true]
+    ])
+    expect(matchesPriorityStat(required[0], item(other), target)).toBe(true)
+    expect(matchesPriorityStat(required[0], item(target), other)).toBe(false)
+    expect(matchesPriorityStat(required[0], item([]), ['34% increased Movement Speed while on Full Life'])).toBe(false)
+    expect(matchesPriorityStat({ ...required[0], label: '35% increased Movement Speed while on Full Life' },
+      item([]), ['42% increased Movement Speed while on Full Life'])).toBe(true)
+    expect(matchesPriorityStat({ ...required[1], min: undefined }, item([]),
+      ['-30% to Fire Resistance while stationary'])).toBe(false)
+  })
+
+  it('uses displayed weapon and armour totals for the guide’s trade filters', () => {
+    const required = [
+      makePriority('filters.weapon_filters.crit', 'Critical Hit Chance: 8', true, 1, 8),
+      makePriority('filters.weapon_filters.aps', 'Attacks per Second: 1.5', true, 2, 1.5)
+    ]
+    const weapon = makeEquipment({
+      itemClass: 'Bows', slotCandidates: ['Weapon'], explicits: ['55% increased Critical Hit Chance'],
+      weaponDps: { physical: 130, elemental: 0, chaos: 0, total: 130, aps: 1.65, critChance: 7 }
+    })
+    const result = evaluateItemVerdict(weapon, makeSheet([makeBuildGear('Weapon', {
+      priority: { required, optional: [] }
+    })]))
+    expect(result.comparison.priorities.map(p => [p.after, p.met])).toEqual([[7, false], [1.65, true]])
+    const shield = makeEquipment({ slotCandidates: ['Offhand'], itemClass: 'Shields',
+      defences: { block: 30, armour: 400, evasion: 180, energyShield: 120 } })
+    const armour = [
+      makePriority('filters.armour_filters.ev', 'Evasion Rating', true, 1, 180),
+      makePriority('filters.armour_filters.ar', 'Armour', true, 2, 400),
+      makePriority('filters.armour_filters.es', 'Energy Shield', true, 3, 120),
+      makePriority('filters.armour_filters.block', 'Block Chance', true, 4, 30)
+    ]
+    const defence = evaluateItemVerdict(shield, makeSheet([makeBuildGear('Offhand', {
+      priority: { required: armour, optional: [] }
+    })]))
+    expect(defence.comparison.priorities.map(p => p.after)).toEqual([180, 400, 120, 30])
+  })
+
+  it('does not use weapon DPS as a tiebreaker for added physical spell damage', () => {
+    const required = [makePriority('add', 'Adds # to # Physical Damage to Spells', true, 1)]
+    const sheet = makeSheet([makeBuildGear('Weapon', { priority: { required, optional: [] } })])
+    const weapon = (dps: number) => makeEquipment({
+      itemClass: 'Wands', slotCandidates: ['Weapon'], explicits: ['Adds 2 to 8 Physical Damage to Spells'],
+      weaponDps: { physical: dps, elemental: 0, chaos: 0, total: dps, aps: 1.1 }
+    })
+    expect(evaluateItemVerdict(weapon(100), sheet, { equipped: { Weapon: weapon(60) } }).verdict).toBe('sidegrade')
+  })
+
+  it('keeps example-only overlap descriptive even at a low or high match count', () => {
+    const explicits = ['+25 to maximum Life', '+25 to maximum Mana', '+25 to Strength']
+    const sheet = makeSheet([makeBuildGear('Ring', { explicits })])
+    for (const count of [1, 3]) {
+      const verdict = evaluateItemVerdict(makeEquipment({ explicits: explicits.slice(0, count) }), sheet)
+      expect(verdict).toMatchObject({ slot: 'Ring', verdict: 'sidegrade', comparison: { basis: 'example', scored: false } })
+      expect(verdict.headline).not.toMatch(/sell|upgrade|\/100/i)
+      const html = renderToStaticMarkup(createElement(GearComparison, { verdict, onSlotChange: () => {} }))
+      expect(html).toContain(count + '/3')
+    }
+  })
+
+  it('checks equip eligibility for the requested alternative without falling back to another slot', () => {
+    const slots: GearSlotKey[] = ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']
+    const sceptre = makeEquipment({ itemClass: 'Sceptres', slotCandidates: slots })
+    const verdict = evaluateItemVerdict(sceptre, undefined, { equipped: { Weapon: sceptre } })
+    expect(verdictForSlot(verdict, 'Offhand').canEquip).toBe(false)
+    expect(canEquip(verdict, 'Offhand')).toBe(false)
+    expect(canEquip(verdict, 'Weapon')).toBe(true)
+    expect(canEquip(verdict, 'Offhand2')).toBe(true)
+    expect(canEquip(verdict, 'Ring')).toBe(false)
+    const wand = evaluateItemVerdict(makeEquipment({ slotCandidates: slots, itemClass: 'Wands' }))
+    expect(canEquip(wand, 'Offhand')).toBe(false)
+    const unidentified = evaluateItemVerdict(makeEquipment({ unidentified: true }))
+    expect(canEquip(unidentified, 'Ring2')).toBe(false)
+    expect(canEquip(evaluateItemVerdict(makeEquipment({ requirements: { level: 95 } }), undefined,
+      { character: makeCharacter() }), 'Ring')).toBe(false)
+  })
+
   it('shares the same measured matcher with hypothetical modifier lists', () => {
     const stat = makePriority('fire', '+#% to Fire Resistance', true, 1, 30)
     const item = makeEquipment({ explicits: ['+20% to Fire Resistance'], resistances: { fire: 20 } })
@@ -392,8 +532,14 @@ describe('Item Verdict Engine (evaluateItemVerdict)', () => {
     const candidate = makeEquipment({ itemClass: 'Bows', slotCandidates: ['Weapon'] })
     const conflict = evaluateItemVerdict(candidate, undefined, { equipped: { Offhand: makeEquipment({ itemClass: 'Shields', name: 'Oak Guard' }) } })
     expect(conflict.warnings.join(' ')).toMatch(/Oak Guard/)
+    expect(canEquip(conflict, 'Weapon')).toBe(false)
     const ok = evaluateItemVerdict(candidate, undefined, { equipped: { Offhand: makeEquipment({ itemClass: 'Quivers' }) } })
     expect(ok.warnings).toEqual([])
+    expect(canEquip(ok, 'Weapon')).toBe(true)
+    const twoHanded = evaluateItemVerdict(makeEquipment({ itemClass: 'Two Hand Maces', slotCandidates: ['Weapon'] }),
+      undefined, { equipped: { Offhand: makeEquipment({ itemClass: 'Shields' }) } })
+    expect(canEquip(twoHanded, 'Weapon')).toBe(true)
+    expect(twoHanded.warnings.join(' ')).toMatch(/giant.s blood/i)
   })
 
   it('detects a target Unique match and assigns upgrade with isTargetUnique: true', () => {

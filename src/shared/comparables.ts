@@ -1,6 +1,6 @@
 import { marketLifetime } from './economy'
 import type { BubblePayload, PriceInfo } from './poe2-types'
-import { checkDetails, officialSearch, statSearch, validAsk } from './trade'
+import { ambiguousPriceComma, checkDetails, officialSearch, statSearch, validAsk } from './trade'
 
 export interface ComparisonFilter {
   source: string
@@ -100,6 +100,8 @@ function comparisonPlanFor(
   }
   function mods(source: string, lines: string[]) {
     for (const text of lines) {
+      // A declared variant is item identity even if the clipboard parser kept it as an affix.
+      if (/^Variant:/i.test(text.trim())) continue
       // Do not treat two damage rolls, conditional thresholds or embedded numbers as a single value.
       const numbers = text.match(/[+-]?\d+(?:\.\d+)?/g)
       const roll = numbers?.length === 1 && text.startsWith(numbers[0]) ? Number(numbers[0]) : undefined
@@ -123,7 +125,12 @@ function comparisonPlanFor(
       })
     }
   }
-  if (item.kind === 'equipment' && specialEdition(item.raw)) traits.push('Foil or relic')
+  if (item.kind === 'equipment') {
+    if (specialEdition(item.raw)) traits.push('Foil or relic')
+    const variant = declaredVariant(item.raw)
+    if (variant === null) traits.push('Ambiguous variant')
+    else if (variant) traits.push('Variant · ' + variant)
+  }
   if ('corrupted' in item) traits.push(item.corrupted ? 'Corrupted' : 'Uncorrupted')
   if (item.kind === 'equipment' || item.kind === 'waystone') {
     plan.term = item.rarity === 'unique' && item.name ? item.name : item.baseType || plan.term
@@ -232,6 +239,8 @@ export type PricedExample = {
   at: number
   league: string
   item: import('./poe2-types').ParsedEquipment
+  /** Explicit metadata retained after discarding the pasted block. */
+  variant?: string
   asking: NonNullable<PriceInfo['asking']>
 }
 export type RollMatch = {
@@ -290,6 +299,14 @@ function compareRolls(selected: ComparisonFilter[], actual: ComparisonFilter[]):
   })
 }
 
+/** Undefined means no declaration. A malformed or repeated declaration cannot be priced. */
+export function declaredVariant(raw: string): string | null | undefined {
+  const declarations = [...raw.matchAll(/^[ \t]*Variant:[ \t]*([^\r\n]*)$/gim)]
+  if (!declarations.length) return
+  const label = declarations[0][1].trim().replace(/\s+/g, ' ')
+  return declarations.length === 1 && label && label.length <= 100 ? label : null
+}
+
 export function specialEdition(raw: string) {
   return /^(?:Rarity:\s*(?:Relic|Unique \(Foil\))|Foil Unique)\s*$/im.test(raw)
 }
@@ -316,6 +333,8 @@ export function compareEquipment(
   if (item?.kind !== 'equipment' || !['unique', 'rare', 'magic'].includes(item.rarity))
     return blocked('Choose a rare, magic or unique item.')
   if (specialEdition(item.raw)) return blocked('Foil and relic items require a separate search.')
+  const variant = declaredVariant(item.raw)
+  if (variant === null) return blocked('Check the item’s variant before comparing.')
   if (!item.baseType || item.unidentified || item.mirrored || check.source === 'hover')
     return blocked('A comparable needs identified, unmirrored gear with a known base.')
   if (!league || (check.price?.league && league !== check.price.league))
@@ -346,6 +365,7 @@ export function compareEquipment(
         league: row.price?.league,
         asking: row.price?.asking,
         item: candidate,
+        variant: declaredVariant(candidate.raw),
         pasted: false
       }
     ]
@@ -353,6 +373,7 @@ export function compareEquipment(
   const observations = [...copied, ...pasted.map((r) => ({ ...r, pasted: true }))].sort((a, b) => b.at - a.at)
   for (const record of observations) {
     const { id, at, asking: ask, item: other } = record
+    const otherVariant = record.pasted ? record.variant ?? declaredVariant(other.raw) : record.variant
     const askText = copiedAsk(ask)
     const row: Observation = {
       id,
@@ -378,6 +399,8 @@ export function compareEquipment(
     else if (clean(other.itemClass) !== clean(item.itemClass)) row.reason = 'Different class'
     else if (clean(other.baseType) !== clean(item.baseType)) row.reason = 'Different base'
     else if (other.corrupted !== item.corrupted) row.reason = 'Different corruption'
+    else if (otherVariant === null) row.reason = 'Invalid variant'
+    else if (clean(otherVariant ?? '') !== clean(variant ?? '')) row.reason = 'Different or missing variant'
     else if (item.rarity === 'unique' && clean(item.name) !== clean(other.name))
       row.reason = 'Different unique'
     else {
@@ -437,12 +460,12 @@ export function askAnalysis(input: string, unit: string, rates: Record<string, n
   const errors: string[] = []
   let missingRates = 0
   const usedRates: Record<string, number> = Object.create(null)
-  if (/\d,\d{3}(?:\D|$)/.test(input)) {
+  if (ambiguousPriceComma(input)) {
     return {
       prices,
       missingRates,
       usedRates,
-      errors: ['Omit thousands separators. Separate asks with a space or a new line.'],
+      errors: ['Use a decimal point and omit thousands separators. Put each ask on a new line.'],
       summary: null
     }
   }
@@ -516,12 +539,15 @@ export interface ComparisonRecord {
 export function comparisonKey(check: BubblePayload, league: string) {
   const item = copiedItem(check)
   const plan = comparisonPlan(check, 0)
+  const variant = item?.kind === 'equipment' ? declaredVariant(item.raw) : undefined
   const identity = JSON.stringify([
     league,
     item?.kind,
     item?.name,
     plan.term,
-    plan.traits,
+    // Keep existing keys for items without a variant. Ambiguous records are local to this check.
+    variant === undefined ? plan.traits : plan.traits.map(clean),
+    ...(variant === null ? [check.id] : []),
     item && 'baseType' in item ? item.baseType : undefined,
     plan.filters.map((f) => [f.source, f.text])
   ])
@@ -551,6 +577,8 @@ export function readComparison(raw: string | null, league: string): ComparisonRe
       return null
     const saved = { note, url: officialSearch(url)?.url ?? '', asks, unit, at }
     if (!summary) return !asks.trim() && summary === null ? { ...saved, summary: null } : null
+    // Older versions split decimal commas into two prices. Preserve notes for correction.
+    if (ambiguousPriceComma(asks)) return { ...saved, summary: null }
     // Validate historical conversions only against the rate table available at save time.
     // Keep legacy notes and source amounts if the old exchange rate is unavailable.
     const usable =

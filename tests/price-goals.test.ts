@@ -30,5 +30,7 @@ it('only indicates a hit on fresh same-unit snapshots in the intended league', (
   expect(threshold(data, row, goal, 'Standard', 1001)).toBe('unknown')
   expect(threshold(data, row, goal, 'Test', 3601000)).toBe('unknown')
   expect(threshold({ ...data, unit: 'chaos' }, row, goal, 'Test', 1001)).toBe('unknown')
+  expect(threshold(data, { ...row, volume: 0 }, goal, 'Test', 1001)).toBe('unknown')
+  expect(threshold(data, { ...row, listings: 0 }, goal, 'Test', 1001)).toBe('unknown')
   expect(threshold(data, { ...row, price: 0 }, goal, 'Test', 1001)).toBe('unknown')
 })

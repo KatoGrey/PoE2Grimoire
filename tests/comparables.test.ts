@@ -163,6 +163,15 @@ describe('Search filters for a copied item', () => {
 
 const rates = { exalted: 1, divine: 0.025, chaos: 0.5 }
 describe('Player asking prices', () => {
+  it('rejects comma decimals without turning one price into multiple observations', () => {
+    for (const input of ['1,5 div', '1,5', '3 ex\n0,05 div', '1,500 ex', ',5 div']) {
+      const result = askAnalysis(input, 'exalted', rates)
+      expect(result.summary).toBeNull()
+      expect(result.errors[0]).toContain('decimal')
+    }
+    expect(askAnalysis('1.5 div, 2 ex', 'exalted', rates).prices).toEqual([2, 60])
+    expect(askAnalysis('1, 5', 'exalted', rates).prices).toEqual([1, 5])
+  })
   it('converts each lot before computing per-listing median and quartiles', () => {
     const result = askAnalysis(
       '~price 1/4 divine\n12 ex / 3, 2 Chaos Orbs for 2; 0.5 div\n~b/o 5 exalted',
@@ -195,6 +204,15 @@ describe('Player asking prices', () => {
 })
 
 describe('Local appraisal records', () => {
+  it('preserves notes and editable text when an old comma-separated amount needs review', () => {
+    const saved = {
+      note: 'Recheck', url: '', at: 12, unit: 'exalted', asks: '5,7',
+      summary: { low: 5, median: 6, high: 7, q1: 5.5, q3: 6.5, count: 2, unit: 'exalted' }
+    }
+    expect(readComparison(JSON.stringify(saved), 'Standard')).toMatchObject({
+      note: 'Recheck', asks: '5,7', summary: null
+    })
+  })
   it('keys by league and rolls across later checks, without writing private item text', () => {
     const key = comparisonKey(checked(boots), 'Standard')
     expect(comparisonKey(marketOnly, 'Standard')).toBe(key)
@@ -238,7 +256,7 @@ it('shows a saved player comparison only for matching rolls and league', async (
     url: '',
     at: 12,
     unit: 'exalted',
-    asks: '5,7',
+    asks: '5, 7',
     summary: { low: 5, median: 6, high: 7, q1: 5.5, q3: 6.5, count: 2, unit: 'exalted' }
   }
   const key = comparisonKey(checked(boots), 'Standard')

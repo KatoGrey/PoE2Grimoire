@@ -102,8 +102,11 @@ function sumRangeDamageAverages(lines: string[], pattern: RegExp): { matched: bo
   return { matched, total }
 }
 
-function matchTemplatePriority(label: string, allMods: string[]): { matched: boolean; total?: number } {
-  const trimmed = label.trim()
+function matchTemplatePriority(label: string, allMods: string[], exact = false): { matched: boolean; total?: number } {
+  // Build labels may contain the guide's minimum instead of a placeholder.
+  const trimmed = normalizeName(label)
+    .replace(/^[+-]?\d+(?:\.\d+)?/, '#')
+    .replace(/^adds \d+(?:\.\d+)? to \d+(?:\.\d+)?/, 'adds # to #')
   if (!trimmed) return { matched: false }
   if (!/[#{]/.test(trimmed)) return { matched: false }
 
@@ -114,12 +117,13 @@ function matchTemplatePriority(label: string, allMods: string[]): { matched: boo
   escaped = escaped.replace(/\\\{0\\\}/g, '([+-]?\\d+(?:\\.\\d+)?)')
 
   try {
-    const re = new RegExp(escaped, 'i')
+    const re = new RegExp(exact ? '^' + escaped + '$' : escaped, 'i')
+    if (/^adds # to # /.test(trimmed)) return sumRangeDamageAverages(allMods.map(normalizeName), re)
     let matched = false
     let total = 0
     let sawNum = false
     for (const mod of allMods) {
-      const m = re.exec(mod)
+      const m = re.exec(normalizeName(mod))
       if (!m) continue
       matched = true
       if (m[1] !== undefined) {
@@ -182,6 +186,10 @@ interface PriorityValue {
   value?: number
 }
 
+// A scoped roll has to match the complete condition or skill type. Aggregates
+// intentionally represent only unconditional bonuses, not the scoped value.
+const scopedStat = /\b(?:while|when|per(?! second\b)|if|during|against|recently|on kill|on hit|(?:to|with|for) (?:attacks?|spells?))\b/i
+
 /** The supplied list may model a replacement rune. Don't reuse stale parsed totals. */
 export function matchesPriorityStat(priority: PriorityStat, item: ParsedEquipment, allMods: string[]): boolean {
   return measurePriority(priority, item, measureGear(item, allMods)).met
@@ -195,10 +203,6 @@ function measurePriority(
   const combined = `${priority.label} ${priority.id} ${priority.statKey ?? ''}`.toLowerCase()
   const labelLower = priority.label.toLowerCase()
   const { attr } = values
-  const conditional = /\b(?:while|when|per|if|during|against|recently|on kill|on hit)\b/i
-  const allMods = conditional.test(labelLower)
-    ? values.mods
-    : values.mods.filter(mod => !conditional.test(mod) || /per second$/i.test(mod))
   const measured = (matched: boolean, value?: number): PriorityValue => ({
     met: matched && (priority.min === undefined || (value !== undefined && value >= priority.min)),
     value: matched ? value : undefined
@@ -207,6 +211,25 @@ function measurePriority(
     met: value !== undefined && value > 0 && value >= (priority.min ?? 0),
     value
   })
+  // Maxroll's trade filter IDs describe the final property shown on the item.
+  // A local increase to critical chance, for example, is not the weapon's crit.
+  switch (priority.statKey ?? priority.id) {
+    case 'filters.weapon_filters.crit': return positive(item.weaponDps?.critChance)
+    case 'filters.weapon_filters.aps': return positive(item.weaponDps?.aps)
+    case 'filters.weapon_filters.dps': return positive(item.weaponDps?.total)
+    case 'filters.weapon_filters.pdps': return positive(item.weaponDps?.physical)
+    case 'filters.weapon_filters.edps': return positive(item.weaponDps?.elemental)
+    case 'filters.armour_filters.ev': return positive(item.defences?.evasion)
+    case 'filters.armour_filters.ar': return positive(item.defences?.armour)
+    case 'filters.armour_filters.es': return positive(item.defences?.energyShield)
+    case 'filters.armour_filters.block': return positive(item.defences?.block)
+  }
+  if (scopedStat.test(labelLower)) {
+    const exact = matchTemplatePriority(priority.label, values.mods, true)
+    if (/^\+/.test(labelLower)) return positive(exact.total)
+    return measured(exact.matched, exact.total)
+  }
+  const allMods = values.mods.filter(mod => !scopedStat.test(mod))
 
   // A tag like "Strength" or "Spirit" inside a skill label is not an attribute bonus.
   if (/level\s+of\s+(?:all\s+)?.*skills?|skill_gem_level/i.test(combined)) {
@@ -329,11 +352,11 @@ function measurePriority(
     return measured(r.matched, r.total)
   }
   if (/\bcritical\s+(?:hit|strike)\s+chance\b|critical_strike_chance/i.test(combined)) {
-    const r = sumRegexValues(
-      allMods,
-      /([+-]?\d+(?:\.\d+)?)%\s+(?:increased\s+)?Critical\s+(?:Hit|Strike)\s+Chance/i
-    )
-    return measured(r.matched, r.total)
+    const flat = /%\s+to\s+critical\b/i.test(labelLower)
+    const r = sumRegexValues(allMods, flat
+      ? /^([+-]?\d+(?:\.\d+)?)%\s+to\s+Critical\s+(?:Hit|Strike)\s+Chance$/i
+      : /^(\d+(?:\.\d+)?)%\s+increased\s+Critical\s+(?:Hit|Strike)\s+Chance$/i)
+    return positive(r.matched ? r.total : undefined)
   }
   if (/\bcritical\s+(?:damage\s+bonus|strike\s+multiplier)\b/i.test(combined)) {
     const r = sumRegexValues(
@@ -368,6 +391,7 @@ function measurePriority(
 
 interface SlotScoreBreakdown {
   values: Map<PriorityStat, PriorityValue>
+  example?: GearComparisonData['example']
   score: number
   isTargetUnique: boolean
   targetName?: string
@@ -447,6 +471,7 @@ function scoreItemForSlot(
   const baseBonus = baseTypeMatches ? 5 : 0
 
   let rawScore = 0
+  let example: GearComparisonData['example']
   if (required.length > 0 && optional.length > 0) {
     const reqWeights = computeRankWeights(required)
     const reqTotal = reqWeights.reduce((a, b) => a + b, 0)
@@ -479,27 +504,17 @@ function scoreItemForSlot(
       0
     )
     rawScore = (optHit / optTotal) * 90 + (baseTypeMatches ? 10 : 0)
-  } else {
-    // Fallback heuristic when build slot has no priority stat entries configured.
-    let heuristic = baseTypeMatches ? 20 : 0
-    if (buildSlot && buildSlot.explicits.length > 0) {
-      let overlap = 0
-      for (const targetLine of buildSlot.explicits) {
-        const fakeStat: PriorityStat = {
-          id: targetLine,
-          label: targetLine,
-          required: false,
-          rank: 1
-        }
-        if (measurePriority(fakeStat, item, measures).met) overlap++
-      }
-      heuristic += (overlap / buildSlot.explicits.length) * 65
-    }
-    rawScore = heuristic
+  } else if (buildSlot?.explicits.length && buildSlot.rarity !== 'unique') {
+    // An example does not tell us which of its mods the guide considers essential.
+    const matched = buildSlot.explicits.filter(label =>
+      measurePriority({ id: label, label, required: false, rank: 1 }, item, measures).met
+    )
+    example = { matched: matched.length, total: buildSlot.explicits.length }
   }
 
   return {
     values,
+    example,
     score: Math.round(Math.max(0, Math.min(100, rawScore))),
     isTargetUnique: false,
     targetName,
@@ -649,7 +664,12 @@ function weaponSet(slot: string): 1 | 2 | undefined {
   return undefined
 }
 
-function handConflict(item: ParsedEquipment, slot: GearSlotKey | undefined, equipped: Equipped) {
+interface HandConflict {
+  warning: string
+  blocked: boolean
+}
+
+function handConflict(item: ParsedEquipment, slot: GearSlotKey | undefined, equipped: Equipped): HandConflict | undefined {
   const set = slot && weaponSet(slot)
   if (!set) return
   const mainSlot = set === 1 ? 'Weapon' : 'Weapon2'
@@ -658,21 +678,25 @@ function handConflict(item: ParsedEquipment, slot: GearSlotKey | undefined, equi
   const off = slot === offSlot ? item : equipped[offSlot]
   if (!main || !off) return
   if (/^sceptres?$/i.test(main.itemClass) && /^sceptres?$/i.test(off.itemClass))
-    return 'Cannot equip two sceptres in the same weapon set.'
+    return { blocked: true, warning: 'Cannot equip two sceptres in the same weapon set.' }
   const claw = /^claws?$/i
   if (claw.test(main.itemClass) !== claw.test(off.itemClass))
-    return 'A claw can only be paired with another claw.'
+    return { blocked: true, warning: 'A claw can only be paired with another claw.' }
   if (/^(?:wands?|spears?|flails?)$/i.test(main.itemClass) &&
       off.slotCandidates.includes('Weapon') && !/^sceptres?$/i.test(off.itemClass))
-    return main.itemClass + ' cannot be dual wielded.'
+    return { blocked: true, warning: main.itemClass + ' cannot be dual wielded.' }
   const bow = /^bows?$/i.test(main.itemClass)
   const quiver = /^quivers?$/i.test(off.itemClass)
   const twoHanded = /^(?:two[- ]hand|staff|staves|quartersta|warsta|crossbow|talisman)/i.test(main.itemClass)
   if (!twoHanded && bow === quiver) return
   const other = slot === mainSlot ? off : main
-  return 'Check ' + (other.name || other.baseType) +
-    (bow || quiver ? ' — a quiver pairs with a bow.' : ' — two-handed weapons normally use both hands.') +
-    ' Only the selected slot is compared.'
+  const name = other.name || other.baseType
+  if (bow || quiver) return { blocked: true, warning: 'Cannot pair with ' + name + '. A quiver pairs with a bow.' }
+  // The player's active passives are unknown. A guide alone cannot confirm this exception.
+  if (/^two[- ]hand(?:ed)? (?:maces?|axes?|swords?)$/i.test(main.itemClass)) {
+    return { blocked: false, warning: 'Pairing with ' + name + ' requires Giant’s Blood. Check attribute requirements.' }
+  }
+  return { blocked: true, warning: 'Cannot pair with ' + name + '. This weapon uses both hands.' }
 }
 
 function gearTotals(equipped: Equipped, set: 1 | 2) {
@@ -697,7 +721,8 @@ function evaluateWarningsAndEquip(
   equipped: Equipped,
   character: Character | undefined,
   current: GearMeasures,
-  old?: GearMeasures
+  old: GearMeasures | undefined,
+  conflict: HandConflict | undefined
 ): { warnings: string[]; canEquip: boolean } {
   const warnings: string[] = []
   let canEquip = true
@@ -707,8 +732,10 @@ function evaluateWarningsAndEquip(
   }
   if (item.corrupted) warnings.push('Corrupted — crafting options are limited.')
   if (item.mirrored) warnings.push('Mirrored — cannot be modified.')
-  const conflict = handConflict(item, slot, equipped)
-  if (conflict) warnings.push(conflict)
+  if (conflict) {
+    warnings.push(conflict.warning)
+    if (conflict.blocked) canEquip = false
+  }
   if (!character || item.unidentified) return { warnings, canEquip }
 
   const { level } = item.requirements
@@ -909,7 +936,7 @@ function improvedRolls(priorities: GearPriority[]): boolean {
     if (stat.wasMet && !stat.met) return false
     if (stat.before === undefined || stat.after === undefined || !stat.met || !stat.wasMet) continue
     if (stat.after < stat.before) return false
-    if (stat.before > 0 && stat.after >= stat.before * 1.1 && !/\breduced|less\b/i.test(stat.label)) improved = true
+    if (stat.before > 0 && stat.after * 10 >= stat.before * 11 && !/\b(?:reduced|less)\b/i.test(stat.label)) improved = true
   }
   return improved
 }
@@ -931,11 +958,15 @@ function weakerSavedRolls(a: GearPriority[], b: GearPriority[]) {
 function chooseBest(results: GearVerdict[], equipped: Equipped): GearVerdict {
   const order = (value: GearVerdict) => [
     Number(!handConflict(value.item, value.slot, equipped)),
+    Number(value.canEquip),
+    Number(value.verdict === 'upgrade'),
     Number(Boolean(value.isTargetUnique)),
     Number(value.comparison.scored),
-    Number(value.canEquip),
-    value.comparison.scored ? value.score - (value.comparison.equippedScore ?? -15) : 0,
-    Number(value.verdict === 'upgrade'),
+    Number(value.verdict !== 'sell'),
+    // Only compare deltas between measured baselines. An unknown slot has no score.
+    Number(value.comparison.equippedScore !== undefined),
+    value.comparison.equippedScore === undefined ? 0 : value.score - value.comparison.equippedScore,
+    Number(value.comparison.basis === 'example'),
     Number(Boolean(value.comparison.equippedName)),
     value.score
   ]
@@ -979,7 +1010,7 @@ function attackFit(
   old?: ParsedEquipment['weaponDps']
 ) {
   if (!weapon || !old) return
-  const goals = priorities.map(p => p.label)
+  const goals = priorities.map(p => p.label).filter(label => !/\b(?:spells?|minions?)\b/i.test(label))
   if (!goals.some(label => /\b(?:[pe]?dps|attack speed|physical damage|attack damage|damage with attacks)\b/i.test(label))) return
   const goal = goals.find(label => /\b[pe]?dps\b/i.test(label)) ??
     goals.find(label => /\b(?:physical|elemental|chaos) damage\b/i.test(label)) ?? ''
@@ -1019,7 +1050,8 @@ function evaluateSlot(
     : buildSlot?.explicits.length ? 'example' : undefined
   const comparison: GearComparisonData = {
     basis,
-    scored: Boolean(basis) && !item.unidentified,
+    example: breakdown.example,
+    scored: (basis === 'priorities' || basis === 'unique') && !item.unidentified,
     rows: gearChanges(item, current, equipped, old),
     priorities: [...required, ...optional].map(p => comparePriority(p, breakdown, equippedBreakdown))
   }
@@ -1027,14 +1059,15 @@ function evaluateSlot(
   if (comparison.scored && equippedBreakdown) comparison.equippedScore = equippedBreakdown.score
   const deltas = computeDeltas(item, equipped, current, old)
   const craftingHint = buildCraftingHint(item, breakdown.missingRequired, unmatchedOptional)
-  const { warnings, canEquip } = evaluateWarningsAndEquip(item, slot, allEquipped, character, current, old)
+  const conflict = handConflict(item, slot, allEquipped)
+  const { warnings, canEquip } = evaluateWarningsAndEquip(item, slot, allEquipped, character, current, old, conflict)
   const attack = attackFit(comparison.priorities, item.weaponDps, equipped?.weaponDps)
   if (attack && attack.pct < 0 && (deltas?.dpsDeltaPct ?? 0) >= 0) {
     warnings.push('The build prioritizes ' + attack.key + ' DPS, down ' + Math.abs(attack.pct) + '%.')
   }
   const lostRequired = comparison.priorities.some(p => p.required && p.wasMet && !p.met)
   let verdict: VerdictKind = 'sidegrade'
-  if (comparison.scored && !equipped?.unidentified && !handConflict(item, slot, allEquipped)) {
+  if (comparison.scored && !equipped?.unidentified && !conflict) {
     verdict = assignVerdict({
       item,
       breakdown,

@@ -1,4 +1,4 @@
-import { recent } from './deal-math'
+import { observed, recent } from './deal-math'
 import { isCategory, type EconomyCategory, type EconomyResponse, type EconomyRow } from './economy'
 export type Goal = { unit: string; price: number; side: 'below' | 'above' }
 export type Goals = Partial<Record<string, Goal>>
@@ -33,7 +33,6 @@ export function threshold(
   league: string,
   now = Date.now()
 ) {
-  if (!recent(data, league, now) || goal.unit !== data.unit || !Number.isFinite(row.price) || row.price <= 0)
-    return 'unknown'
+  if (!recent(data, league, now) || goal.unit !== data.unit || !observed(row)) return 'unknown'
   return (goal.side === 'below' ? row.price <= goal.price : row.price >= goal.price) ? 'hit' : 'watch'
 }

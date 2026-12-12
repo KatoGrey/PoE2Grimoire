@@ -849,7 +849,7 @@ export function Trade({ state }: { state: AppState }) {
           <Upgrades state={state} actions={actions} />
           <div className="tr-tools">
             <Saved actions={actions} targets={targets} persist={persist} />
-            <Compare league={actions.league} pricesEnabled={state.settings.inlay.prices} />
+            <Compare key={actions.league} league={actions.league} pricesEnabled={state.settings.inlay.prices} />
           </div>
         </div>
         <div className="tr-help">

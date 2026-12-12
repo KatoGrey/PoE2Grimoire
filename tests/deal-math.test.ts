@@ -3,6 +3,7 @@ import type { EconomyResponse } from '../src/shared/economy'
 import {
   dealBreakdown,
   integerPairs,
+  suggestReceipt,
   indexFor,
   displayUnits,
   compareExchange,
@@ -40,6 +41,19 @@ describe('trade desk', () => {
     expect(rate({ ...board, rows: [...board.rows, { ...board.rows[0], price: 18 }] }).has('Divine Orb')).toBe(
       false
     )
+  })
+  it('prefers the published conversion for mixed payments, without reviving inactive markets', () => {
+    const test = (volume: number) =>
+      indexFor({ ...board, rows: [{ ...board.rows[0], price: 41, volume }] }, 'A', stamp).get('Divine Orb')
+    expect(test(0)).toBeUndefined()
+    expect(test(10)).toBe(40)
+  })
+  it('finds exact reciprocal lots beyond the small scan and suppresses bad rounding', () => {
+    expect(integerPairs(1 / 2000, 2500)).toContainEqual({ give: 2000, get: 1, percent: 0 })
+    expect(integerPairs(1 / 2000, 8500)).toContainEqual({ give: 8000, get: 4, percent: 0 })
+    expect(suggestReceipt(1 / 2000, 2500)).toBeUndefined()
+    expect(suggestReceipt(1 / 2000, 2000)).toBe(1)
+    expect(suggestReceipt(45.21, 1)).toBe(45)
   })
   it('keeps offer sides distinct and labels overpayment in the right direction', () => {
     const rates = indexFor(board, 'A', stamp)

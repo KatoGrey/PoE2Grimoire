@@ -107,7 +107,11 @@ function ComparisonBody({ verdict }: { verdict: ReturnType<typeof verdictForSlot
           {lost.length > 1 && <> + {lost.length - 1} more</>}
         </div>
       )}
-      {basis === 'example' && <div className="gc-note">Fit estimates overlap with the example item’s mods and base.</div>}
+      {data.example && (
+        <div className="gc-note">
+          Matches {data.example.matched}/{data.example.total} mod types on the example item. The guide gives no stat priorities.
+        </div>
+      )}
       {basis === 'unique' && !verdict.isTargetUnique && verdict.targetName && (
         <div className="gc-note">Build target · {verdict.targetName}</div>
       )}

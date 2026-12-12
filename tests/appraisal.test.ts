@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { BubblePayload, ParsedEquipment, PriceInfo } from '@shared/poe2-types'
 import type { EconomyResponse } from '@shared/economy'
 import { appraiseListings, rateTable } from '@shared/appraisal'
-import { askAnalysis, comparisonPlan, readComparison } from '@shared/comparables'
+import { askAnalysis, comparisonKey, comparisonPlan, readComparison } from '@shared/comparables'
 import { parseListingBlocks } from '@r/lib/listingPaste'
 
 const now = Date.now()
@@ -243,6 +243,50 @@ const listing = (name: string, note: string) =>
     note
   ].join('\n')
 describe('Manual listing paste', () => {
+  it('requires matching explicit variants from copied and pasted listings and isolates saved comparisons', () => {
+    const cold = check('Cold Target', undefined, { raw: 'Variant: Cold' })
+    const fire = check('Cold Target', undefined, { raw: 'Variant: Fire' })
+    const history = [
+      check('Copied fire', ask(99), { raw: 'Variant: Fire' }),
+      check('Copied cold', ask(10), { raw: 'Variant: Cold' }),
+      check('Unmarked', ask(999))
+    ]
+    const blocks = [
+      listing('Pasted fire', 'Variant: Fire\nNote: ~price 90 ex'),
+      listing('Pasted cold', 'Variant: COLD\nNote: ~price 12 ex'),
+      listing('Pasted unmarked', 'Note: ~price 30 ex')
+    ]
+    const { listings, errors } = parseListingBlocks(blocks.join('\n\n'), league, now)
+    expect(errors).toEqual([])
+    expect(listings.every((l) => l.item.raw === '')).toBe(true)
+    expect(JSON.stringify(listings)).not.toContain('Variant:')
+    const result = appraiseListings(cold, history, { now, pasted: listings })
+    expect(result.matches.map((r) => r.name).sort()).toEqual(['Copied cold', 'Pasted cold'])
+    expect(result.summary).toBeNull()
+    expect(result.excluded).toHaveLength(4)
+    expect(result.excluded.every((r) => r.reason?.includes('variant'))).toBe(true)
+    expect(compare(history, { pasted: listings }).matches.map((r) => r.name).sort()).toEqual([
+      'Pasted unmarked',
+      'Unmarked'
+    ])
+    expect(comparisonKey(cold, league)).not.toBe(comparisonKey(fire, league))
+    const same = check('Cold Target', undefined, {
+      raw: 'Rarity: Rare\r\nVariant: COLD\r\n',
+      explicits: [...boots.explicits, 'Variant: COLD']
+    })
+    expect(comparisonKey(cold, league)).toBe(comparisonKey(same, league))
+    expect(comparisonPlan(cold).traits).toContain('Variant · Cold')
+  })
+  it('rejects ambiguous or blank variant declarations instead of trusting a fallback', () => {
+    for (const raw of ['Variant:', 'Variant: Cold\nVariant: Fire']) {
+      const invalid = check('Conflict', ask(60), { raw })
+      expect(appraiseListings(invalid, [target], { now }).blocked).toContain('variant')
+      expect(compare([invalid]).matches).toHaveLength(0)
+      expect(comparisonKey(invalid, league)).not.toBe(comparisonKey({ ...invalid, id: 'other' }, league))
+      const block = listing('Pasted', raw + '\nNote: ~price 3 ex')
+      expect(parseListingBlocks(block, league, now).listings).toHaveLength(0)
+    }
+  })
   it('parses multiple explicit price notes and strips raw text before keeping local samples', () => {
     const input = [
       listing('Fate Trail', 'Note: ~price 12 exalted'),
@@ -287,6 +331,16 @@ describe('Manual listing paste', () => {
     expect(full).toContain('Movement Speed')
     expect(full).not.toContain('sensitive payload')
   })
+})
+
+it('uses the exchange index for rates and excludes inactive or contradictory currency rows', () => {
+  const row = { name: 'Divine Orb', id: 'divine', price: 41, samples: [], volume: 8, listings: 5 }
+  const rates = (rows: EconomyResponse['rows']) => rateTable({ ...snapshot, rows }, league, now)
+  expect(rates([row]).divine).toBe(0.025)
+  expect(rates([{ ...row, volume: 0 }]).divine).toBeUndefined()
+  expect(rates([{ ...row, listings: 0 }]).divine).toBeUndefined()
+  expect(rates([row, { ...row, price: 39 }]).divine).toBeUndefined()
+  expect(rates([{ ...row, id: 'regal', name: 'Regal Orb', volume: 0 }]).regal).toBeUndefined()
 })
 
 it('includes single reliable same-league currency rows when an exchange rate is missing', () => {

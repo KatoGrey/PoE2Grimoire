@@ -42,16 +42,14 @@ export function rateTable(
   const table: Record<string, number> = Object.create(null)
   const current = currentSnapshot(snapshot, league, now)
   if (!current) return table
-  for (const [unit, rate] of Object.entries(current.rates)) {
-    if (/^[a-z-]{1,40}$/i.test(unit) && Number.isFinite(rate) && rate > 0) table[currencyKey(unit)] = rate
-  }
+  // The exchange index resolves published core rates and rejects contradictory or inactive rows.
+  // Reading the raw rate table again would re-enable conversions that the index excluded.
   const index = indexFor(current, league, now)
   for (const [unit, name] of Object.entries(cores)) {
     const price = index.get(name)
-    if (!Object.hasOwn(table, unit) && price && Number.isFinite(1 / price) && price > 0)
-      table[unit] = 1 / price
+    if (price && price > 0 && Number.isFinite(1 / price)) table[unit] = 1 / price
   }
-  table[currencyKey(current.unit)] = 1
+  if (!Object.hasOwn(cores, current.unit)) table[currencyKey(current.unit)] = 1
   return table
 }
 
@@ -81,7 +79,10 @@ export function appraiseListings(target: BubblePayload, history: BubblePayload[]
   const valid = candidates.filter((r) => !r.reason)
   const common = modeUnit(valid)
   const covered = valid.filter((r) => rates[r.unit]).length
-  const auto = current && covered >= valid.filter((r) => r.unit === common).length ? current.unit : common
+  const auto =
+    current && rates[currencyKey(current.unit)] && covered >= valid.filter((r) => r.unit === common).length
+      ? current.unit
+      : common
   const unit = currencyKey(options.unit || auto || 'exalted')
   for (const row of valid) {
     const converted = row.unit === unit ? row.amount : (row.amount / rates[row.unit]) * rates[unit]

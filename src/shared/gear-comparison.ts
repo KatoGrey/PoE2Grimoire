@@ -21,6 +21,7 @@ export interface GearPriority {
 export interface GearComparisonData {
   scored: boolean
   basis?: 'priorities' | 'unique' | 'example'
+  example?: { matched: number; total: number }
   equippedName?: string
   equippedScore?: number
   rows: GearChange[]
@@ -38,4 +39,11 @@ export function verdictForSlot(verdict: ItemVerdict, slot?: GearSlotKey): ItemVe
   const current: ItemVerdict & Partial<GearVerdict> = verdict
   const other = slot && current.alternatives?.find(option => option.slot === slot)
   return other ? { ...other, item: verdict.item } : current
+}
+
+/** Display can fall back to the default comparison. Saving must check the exact slot. */
+export function canEquip(verdict: ItemVerdict, slot: GearSlotKey): boolean {
+  if (verdict.item.unidentified || !verdict.item.slotCandidates.includes(slot)) return false
+  const selected = verdictForSlot(verdict, slot)
+  return selected.slot === slot && selected.canEquip === true
 }
