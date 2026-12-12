@@ -1,6 +1,24 @@
 # Requires a local npm run dist build. Packages only the public player files.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+# Windows PowerShell launched from a hosted pwsh runner can lack Get-FileHash.
+# Use the same streaming SHA-256 implementation for disk files and ZIP entries.
+function Get-StreamDigest {
+  param([Parameter(Mandatory)][System.IO.Stream]$InputStream)
+  $algorithm = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    return [BitConverter]::ToString($algorithm.ComputeHash($InputStream)).Replace('-', '').ToLowerInvariant()
+  } finally { $algorithm.Dispose() }
+}
+
+function Get-AssetDigest {
+  param([Parameter(Mandatory)][string]$Path)
+  $stream = [System.IO.File]::OpenRead($Path)
+  try { return Get-StreamDigest -InputStream $stream }
+  finally { $stream.Dispose() }
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+([.-][a-zA-Z0-9.-]+)?$') { throw 'Invalid package version.' }
@@ -20,7 +38,7 @@ foreach ($required in @('app.asar', 'live\TooltipReader.exe', 'live\noactivate64
     throw "Missing packaged file $required"
   }
 }
-$installerHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+$installerHash = Get-AssetDigest -Path $source
 "$installerHash  $installer" | Set-Content -LiteralPath (Join-Path $dist $checksum) -Encoding ASCII
 $files = [ordered]@{
   $installer = $source
@@ -42,8 +60,8 @@ try {
   foreach ($item in $files.GetEnumerator()) {
     $stream = $archive.GetEntry($item.Key).Open()
     try {
-      $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
-      if ($hash -ne (Get-FileHash -LiteralPath $item.Value -Algorithm SHA256).Hash) {
+      $hash = Get-StreamDigest -InputStream $stream
+      if ($hash -ne (Get-AssetDigest -Path $item.Value)) {
         throw "Verification failed for $($item.Key)"
       }
       Write-Output "Verified $($item.Key)"
@@ -51,7 +69,7 @@ try {
   }
 } finally { $archive.Dispose() }
 Move-Item -LiteralPath $temp -Destination $zip -Force
-$zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+$zipHash = Get-AssetDigest -Path $zip
 @("$installerHash  $installer", "$zipHash  $([IO.Path]::GetFileName($zip))") |
   Set-Content -LiteralPath (Join-Path $dist $checksum) -Encoding Ascii
 Write-Output "Verified $zip"
