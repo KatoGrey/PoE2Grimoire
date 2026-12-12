@@ -1,0 +1,220 @@
+/* ==========================================================================
+   PoE2Grimoire — Wraeclast Design Tokens & Typography
+   Deep basalt/obsidian stone, hammered antique bronze/brass, locked PoE 2
+   gameplay colors, and 6 chrome-only accent themes.
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Cinzel';
+  src: url('../assets/fonts/Cinzel-Variable.ttf') format('truetype');
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Alegreya Sans';
+  src: url('../assets/fonts/AlegreyaSans-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Alegreya Sans';
+  src: url('../assets/fonts/AlegreyaSans-Italic.ttf') format('truetype');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Alegreya Sans';
+  src: url('../assets/fonts/AlegreyaSans-Medium.ttf') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Alegreya Sans';
+  src: url('../assets/fonts/AlegreyaSans-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* ---- Typography ---- */
+  --font-display: 'Cinzel', Georgia, 'Times New Roman', serif;
+  --font-body: 'Alegreya Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Consolas', monospace;
+  --font-scale: 1;
+  --panel-opacity: 0.94;
+
+  /* ---- Wraeclast Stone & Obsidian Surfaces ---- */
+  --bg-void: #070709;
+  --bg-obsidian: #0d0d11;
+  --bg-basalt: #14141a;
+  --bg-stone: #1c1b22;
+  --bg-slate: #25232d;
+  --bg-elevated: #2c2934;
+
+  /* Translucent obsidian stone for overlay panels */
+  --surface-shell: rgba(11, 11, 15, var(--panel-opacity));
+  --surface-card: rgba(20, 20, 26, 0.92);
+  --surface-card-hover: rgba(29, 27, 36, 0.96);
+  --surface-inset: rgba(7, 7, 10, 0.86);
+  --surface-header: rgba(13, 13, 18, 0.96);
+
+  /* ---- Hammered Antique Bronze & Brass Chrome ---- */
+  --bronze-dark: #3a3022;
+  --bronze-mid: #5e4c32;
+  --bronze-warm: #8c7248;
+  --bronze-gilt: #c7a568;
+  --bronze-sheen: #e8cfa0;
+
+  /* ---- Text Inks ---- */
+  --ink-bright: #f2ebe0;
+  --ink: #dcd3c4;
+  --ink-dim: #a89f91;
+  --ink-muted: #766f66;
+
+  /* ---- LOCKED PoE 2 Gameplay Semantics (NEVER recolored by accent theme) ---- */
+  --rarity-normal: #c8c8c8;
+  --rarity-magic: #8888ff;
+  --rarity-rare: #ffff77;
+  --rarity-unique: #af6025;
+  --rarity-gem: #1ba29b;
+  --rarity-currency: #aa9e82;
+  --rarity-quest: #4ae63a;
+
+  /* Tooltip rarity header tints */
+  --rarity-normal-bg: linear-gradient(180deg, #2a2a30 0%, #1b1b20 100%);
+  --rarity-magic-bg: linear-gradient(180deg, #1d234a 0%, #121530 100%);
+  --rarity-rare-bg: linear-gradient(180deg, #423718 0%, #261f0d 100%);
+  --rarity-unique-bg: linear-gradient(180deg, #472410 0%, #261207 100%);
+  --rarity-gem-bg: linear-gradient(180deg, #123b3b 0%, #0a2424 100%);
+  --rarity-currency-bg: linear-gradient(180deg, #332e24 0%, #1f1c16 100%);
+  --rarity-quest-bg: linear-gradient(180deg, #163818 0%, #0d210e 100%);
+
+  /* Attributes & Sockets */
+  --attr-str: #d64545;
+  --attr-dex: #52c468;
+  --attr-int: #4e93f0;
+  --attr-none: #aa9e82;
+  --spirit: #e3b65c;
+  --corrupted: #d20000;
+  --fractured: #a29162;
+  --desecrated: #56d49c;
+  --anoint: #8cc6ff;
+
+  /* Resistances */
+  --res-fire: #df5b3c;
+  --res-cold: #5caee8;
+  --res-lightning: #e8c754;
+  --res-chaos: #b46be8;
+
+  /* Weapon Sets */
+  --wset-1: #f0b84e;
+  --wset-2: #4ecbf0;
+
+  /* Verdicts & Status */
+  --verdict-good: #52c468;
+  --verdict-warn: #e3b65c;
+  --verdict-muted: #8e8982;
+  --verdict-bad: #e04646;
+
+  /* ---- Gilded Horizontal Rule & Bevel Shadows ---- */
+  --rule-gilded: linear-gradient(90deg, transparent, #8c7248 20%, #c7a568 50%, #8c7248 80%, transparent);
+  --rule-subtle: linear-gradient(90deg, transparent, rgba(140, 114, 72, 0.45), transparent);
+  --shadow-bevel: inset 0 1px 0 rgba(232, 207, 160, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+  --shadow-panel: 0 12px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px #3a3022;
+  --shadow-tooltip: 0 16px 42px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(140, 114, 72, 0.5);
+
+  /* ---- Motion & Radii ---- */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 120ms;
+  --t-med: 200ms;
+
+  /* ---- Default Accent Theme: Exalted Gold (chrome only) ---- */
+  --accent: #c7a568;
+  --accent-bright: #f0cf8e;
+  --accent-dim: #7c643b;
+  --accent-bg: rgba(199, 165, 104, 0.14);
+  --accent-bg-strong: rgba(199, 165, 104, 0.24);
+  --accent-border: rgba(199, 165, 104, 0.55);
+  --accent-glow: rgba(240, 207, 142, 0.26);
+}
+
+/* ==========================================================================
+   6 PoE 2 Accent Themes (recolor UI chrome & active indicators ONLY)
+   ========================================================================== */
+
+html[data-accent='exalted'] {
+  --accent: #c7a568;
+  --accent-bright: #f0cf8e;
+  --accent-dim: #7c643b;
+  --accent-bg: rgba(199, 165, 104, 0.14);
+  --accent-bg-strong: rgba(199, 165, 104, 0.24);
+  --accent-border: rgba(199, 165, 104, 0.55);
+  --accent-glow: rgba(240, 207, 142, 0.26);
+}
+
+html[data-accent='vaal'] {
+  --accent: #c42832;
+  --accent-bright: #f2545c;
+  --accent-dim: #7a1b22;
+  --accent-bg: rgba(196, 40, 50, 0.16);
+  --accent-bg-strong: rgba(196, 40, 50, 0.28);
+  --accent-border: rgba(242, 84, 92, 0.55);
+  --accent-glow: rgba(242, 84, 92, 0.28);
+}
+
+html[data-accent='spirit'] {
+  --accent: #1ba29b;
+  --accent-bright: #52d6ce;
+  --accent-dim: #12615d;
+  --accent-bg: rgba(27, 162, 155, 0.16);
+  --accent-bg-strong: rgba(27, 162, 155, 0.28);
+  --accent-border: rgba(82, 214, 206, 0.52);
+  --accent-glow: rgba(82, 214, 206, 0.26);
+}
+
+html[data-accent='storm'] {
+  --accent: #3b82d6;
+  --accent-bright: #7cb4ff;
+  --accent-dim: #244f85;
+  --accent-bg: rgba(59, 130, 214, 0.16);
+  --accent-bg-strong: rgba(59, 130, 214, 0.28);
+  --accent-border: rgba(124, 180, 255, 0.52);
+  --accent-glow: rgba(124, 180, 255, 0.26);
+}
+
+html[data-accent='chaos'] {
+  --accent: #8b52d6;
+  --accent-bright: #be8cff;
+  --accent-dim: #543185;
+  --accent-bg: rgba(139, 82, 214, 0.16);
+  --accent-bg-strong: rgba(139, 82, 214, 0.28);
+  --accent-border: rgba(190, 140, 255, 0.52);
+  --accent-glow: rgba(190, 140, 255, 0.26);
+}
+
+html[data-accent='ritual'] {
+  --accent: #3ea860;
+  --accent-bright: #72db93;
+  --accent-dim: #25693b;
+  --accent-bg: rgba(62, 168, 96, 0.16);
+  --accent-bg-strong: rgba(62, 168, 96, 0.28);
+  --accent-border: rgba(114, 219, 147, 0.52);
+  --accent-glow: rgba(114, 219, 147, 0.26);
+}
+
+html[data-reduce-motion='true'] * {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}

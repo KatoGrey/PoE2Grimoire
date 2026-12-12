@@ -1,0 +1,391 @@
+import { useEffect, useRef, useState } from 'react'
+import { TAB_LABELS, TAB_ORDER, tabForDigit } from '@shared/tabs'
+import type { Tab } from '@shared/types'
+import { Toasts } from '@r/components/Toasts'
+import { isEditableTarget, poe2, useAppState } from '@r/lib/bridge'
+import { Build } from '@r/views/Build'
+import { Library } from '@r/views/Library'
+import { Palette } from '@r/views/Palette'
+import { Settings } from '@r/views/Settings'
+import { WebPane } from '@r/views/WebPane'
+
+function WraeclastCrest() {
+  return (
+    <svg className="codex-crest" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <polygon
+        points="14,1.5 26.5,14 14,26.5 1.5,14"
+        stroke="var(--accent-bright)"
+        strokeWidth="1.4"
+        fill="rgba(199,165,104,0.1)"
+      />
+      <polygon
+        points="14,5.5 22.5,14 14,22.5 5.5,14"
+        stroke="var(--bronze-warm)"
+        strokeWidth="1"
+        fill="rgba(13,13,18,0.85)"
+      />
+      <path
+        d="M14 7.5V20.5M9.5 14H18.5"
+        stroke="var(--accent-bright)"
+        strokeWidth="1.2"
+        strokeOpacity="0.85"
+      />
+      <circle cx="14" cy="14" r="2.4" fill="var(--accent-bright)" />
+    </svg>
+  )
+}
+
+export function App() {
+  const state = useAppState()
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [exiting, setExiting] = useState(false)
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const keyboardHeldRef = useRef(false)
+  const reduceMotionRef = useRef(false)
+
+  // Keep DOM theme attributes & CSS variables synced with Settings
+  useEffect(() => {
+    if (!state) return
+    const { accent, panelOpacity, reduceMotion } = state.settings
+    reduceMotionRef.current = reduceMotion
+    const root = document.documentElement
+    root.setAttribute('data-accent', accent)
+    root.setAttribute('data-reduce-motion', reduceMotion ? 'true' : 'false')
+    root.style.setProperty('--panel-opacity', String(panelOpacity))
+    root.style.setProperty('--font-scale', '1')
+  }, [state?.settings.accent, state?.settings.panelOpacity, state?.settings.reduceMotion])
+
+  // Handle main -> renderer one-shot UiCommands
+  useEffect(() => {
+    const off = poe2.on('command', (cmd) => {
+      if (cmd.type === 'show') {
+        if (hideTimerRef.current) {
+          clearTimeout(hideTimerRef.current)
+          hideTimerRef.current = null
+        }
+        setExiting(false)
+      } else if (cmd.type === 'hide') {
+        setPaletteOpen(false)
+        setSettingsOpen(false)
+        setExiting(true)
+        if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
+        const delay = reduceMotionRef.current ? 10 : 185
+        hideTimerRef.current = setTimeout(() => {
+          hideTimerRef.current = null
+          void poe2.invoke('ui:hidden', cmd.gen)
+          setExiting(false)
+        }, delay)
+      } else if (cmd.type === 'palette') {
+        setSettingsOpen(false)
+        setPaletteOpen(true)
+      } else if (cmd.type === 'settings') {
+        setPaletteOpen(false)
+        setSettingsOpen(true)
+      } else if (cmd.type === 'tab') {
+        setPaletteOpen(false)
+        setSettingsOpen(false)
+        void poe2.invoke('ui:tab', cmd.tab)
+      } else if (cmd.type === 'buildSubTab') {
+        setPaletteOpen(false)
+        setSettingsOpen(false)
+        void poe2.invoke('ui:tab', 'build')
+        void poe2.invoke('ui:buildSubTab', cmd.subTab)
+      }
+    })
+    return () => {
+      off()
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
+    }
+  }, [])
+
+  // Report keyboard input focus so PoE 2 keeps keyboard whenever user is not typing
+  useEffect(() => {
+    const setKeyboard = (want: boolean): void => {
+      if (keyboardHeldRef.current === want) return
+      keyboardHeldRef.current = want
+      void poe2.invoke('ui:keyboard', want)
+    }
+
+    const onFocusIn = (e: FocusEvent): void => {
+      if (isEditableTarget(e.target)) setKeyboard(true)
+    }
+    const onFocusOut = (): void => {
+      queueMicrotask(() => {
+        if (!isEditableTarget(document.activeElement) && !paletteOpen) {
+          setKeyboard(false)
+        }
+      })
+    }
+    const onMouseDown = (e: MouseEvent): void => {
+      if (isEditableTarget(e.target)) setKeyboard(true)
+      else if (keyboardHeldRef.current && !paletteOpen) setKeyboard(false)
+    }
+
+    window.addEventListener('focusin', onFocusIn)
+    window.addEventListener('focusout', onFocusOut)
+    window.addEventListener('mousedown', onMouseDown)
+    return () => {
+      window.removeEventListener('focusin', onFocusIn)
+      window.removeEventListener('focusout', onFocusOut)
+      window.removeEventListener('mousedown', onMouseDown)
+    }
+  }, [paletteOpen])
+
+  // Global keyboard shortcuts inside the panel (Ctrl+1..4, Ctrl+K, Esc)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const ctrl = e.ctrlKey || e.metaKey
+      if (ctrl && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSettingsOpen(false)
+        setPaletteOpen((v) => !v)
+        return
+      }
+      if (ctrl && !e.altKey) {
+        const targetTab = tabForDigit(e.key)
+        if (targetTab) {
+          e.preventDefault()
+          setPaletteOpen(false)
+          setSettingsOpen(false)
+          void poe2.invoke('ui:tab', targetTab)
+          return
+        }
+      }
+      if (e.key === 'Escape') {
+        if (paletteOpen) {
+          e.preventDefault()
+          setPaletteOpen(false)
+        } else if (settingsOpen) {
+          e.preventDefault()
+          setSettingsOpen(false)
+        } else if (isEditableTarget(document.activeElement)) {
+          ;(document.activeElement as HTMLElement).blur()
+        } else if (state?.settings.mode === 'overlay') {
+          e.preventDefault()
+          void poe2.invoke('ui:toggle')
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [paletteOpen, settingsOpen, state?.settings.mode])
+
+  // Docked overlay width resize dragging
+  const startEdgeResize = (e: React.MouseEvent): void => {
+    if (!state || state.settings.mode !== 'overlay' || state.wide) return
+    e.preventDefault()
+    const startX = e.screenX
+    const startW = state.settings.panelWidth
+    const dock = state.settings.dock
+
+    const onMove = (mv: MouseEvent): void => {
+      const dx = mv.screenX - startX
+      const nextWidth = dock === 'right' ? startW - dx : startW + dx
+      const clamped = Math.max(420, Math.min(1100, Math.round(nextWidth)))
+      void poe2.invoke('ui:bounds', { width: clamped })
+    }
+    const onUp = (): void => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  if (!state) {
+    return (
+      <div className="codex-shell" style={{ alignItems: 'center', justifyContent: 'center' }}>
+        <div className="font-display" style={{ color: 'var(--bronze-gilt)', letterSpacing: '0.1em' }}>
+          Opening Wraeclast Grimoire…
+        </div>
+      </div>
+    )
+  }
+
+  const { settings, tab, companion, hudOn, pins, game, ee2, hotkeyErrors, wide } = state
+  const isOverlay = settings.mode === 'overlay'
+  const modalOpen = paletteOpen || settingsOpen
+  const hasSettingsAlert = ee2.conflicts.length > 0 || hotkeyErrors.length > 0
+
+  const shellClasses = [
+    'codex-shell',
+    isOverlay ? `dock-${settings.dock}` : 'mode-window',
+    exiting ? 'exiting' : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const switchTab = (next: Tab): void => {
+    setPaletteOpen(false)
+    setSettingsOpen(false)
+    void poe2.invoke('ui:tab', next)
+  }
+
+  return (
+    <div
+      className={shellClasses}
+      onMouseEnter={() => void poe2.invoke('ui:hover', true)}
+      onMouseLeave={() => void poe2.invoke('ui:hover', false)}
+    >
+      {/* Bottom bronze corner filigree */}
+      <span className="codex-corner-bl" aria-hidden="true" />
+      <span className="codex-corner-br" aria-hidden="true" />
+
+      {/* Resize edge when docked in overlay mode */}
+      {isOverlay && !wide && (
+        <div
+          className={`codex-resize-edge ${settings.dock === 'right' ? 'edge-left' : 'edge-right'}`}
+          onMouseDown={startEdgeResize}
+          title="Drag to resize overlay width"
+        />
+      )}
+
+      {/* Top Chrome Header */}
+      <header className="codex-header">
+        <div className="codex-brand">
+          <WraeclastCrest />
+          <div className="codex-title-wrap">
+            <span className="codex-title">PoE2Grimoire</span>
+            <span className="codex-subtitle">Wraeclast Overlay</span>
+          </div>
+        </div>
+
+        <div className="codex-actions">
+          <button
+            type="button"
+            className={`chrome-btn ${companion.visible ? 'active' : ''}`}
+            onClick={() => void poe2.invoke('companion:toggle', 'skills')}
+            title="Toggle Live Skills Companion (G)"
+          >
+            <span>Skills</span>
+            <span className="kbd">{settings.companion.skillsKey}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`chrome-btn ${hudOn && pins.length > 0 ? 'active' : ''}`}
+            onClick={() => void poe2.invoke('hud:toggle')}
+            title={`Toggle HUD Pins (${settings.hotkeys.toggleHud})`}
+          >
+            <span>HUD</span>
+            <span className="kbd">{settings.hotkeys.toggleHud}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`chrome-btn ${paletteOpen ? 'active' : ''}`}
+            onClick={() => {
+              setSettingsOpen(false)
+              setPaletteOpen((v) => !v)
+            }}
+            title="Quick Search (Ctrl+K)"
+          >
+            <span>⌕</span>
+            <span className="kbd">^K</span>
+          </button>
+
+          <button
+            type="button"
+            className={`chrome-btn icon-only ${settingsOpen ? 'active' : ''}`}
+            onClick={() => {
+              setPaletteOpen(false)
+              setSettingsOpen((v) => !v)
+            }}
+            title={hasSettingsAlert ? 'Settings (Hotkey warning!)' : 'Settings'}
+            style={{ position: 'relative' }}
+          >
+            ⚙
+            {hasSettingsAlert && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: 3,
+                  right: 3,
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: 'var(--verdict-bad)'
+                }}
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="chrome-btn icon-only"
+            onClick={() => void poe2.invoke('ui:mode', isOverlay ? 'window' : 'overlay')}
+            title={isOverlay ? 'Switch to Movable Window Mode' : 'Dock as In-Game Overlay'}
+          >
+            {isOverlay ? '❐' : '▣'}
+          </button>
+
+          <button
+            type="button"
+            className="chrome-btn icon-only"
+            onClick={() => void poe2.invoke(isOverlay ? 'ui:toggle' : 'ui:minimize')}
+            title={isOverlay ? `Hide Overlay (Esc / ${settings.hotkeys.toggleCodex})` : 'Minimize Window'}
+          >
+            {isOverlay ? '✕' : '—'}
+          </button>
+        </div>
+      </header>
+
+      <div className="gilded-rule" />
+
+      {/* Primary Top Navigation Bar */}
+      <div className="codex-nav-bar">
+        <nav className="codex-tabs" role="tablist" aria-label="Main Navigation">
+          {TAB_ORDER.map((id, idx) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={`codex-tab ${tab === id ? 'active' : ''}`}
+              onClick={() => switchTab(id)}
+              title={`${TAB_LABELS[id]} (Ctrl+${idx + 1})`}
+            >
+              <span>{TAB_LABELS[id]}</span>
+              <span className="codex-tab-key">{idx + 1}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="codex-status-strip">
+          {state.peek?.on && (
+            <span className="pill pill-accent" title="Peek click-through mode active">
+              Peek{state.peek.held ? ' (Held)' : ''}
+            </span>
+          )}
+          <span
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            title={
+              game.running
+                ? game.foreground
+                  ? 'Path of Exile 2 is active in foreground'
+                  : 'Path of Exile 2 is running'
+                : 'Path of Exile 2 not detected'
+            }
+          >
+            <span className={`status-dot ${game.running ? 'live' : ''}`} />
+            <span>{game.running ? 'PoE 2' : 'Standby'}</span>
+          </span>
+        </div>
+      </div>
+
+      {/* Active View Body */}
+      <main className="codex-body">
+        {tab === 'library' && <Library state={state} />}
+        {tab === 'build' && <Build state={state} />}
+        {tab === 'guide' && <WebPane which="guide" state={state} occluded={modalOpen} />}
+        {tab === 'browse' && <WebPane which="browse" state={state} occluded={modalOpen} />}
+
+        {/* Modals & Notifications */}
+        {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
+        {settingsOpen && <Settings state={state} onClose={() => setSettingsOpen(false)} />}
+        <Toasts />
+      </main>
+    </div>
+  )
+}

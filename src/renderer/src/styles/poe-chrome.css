@@ -1,0 +1,1076 @@
+/* ==========================================================================
+   PoE2Grimoire — Wraeclast Shell Chrome, PoE 2 Tooltips, Gems, ResBar, Modals
+   ========================================================================== */
+
+/* ---- Outer Overlay / Window Frame ---- */
+.codex-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(140, 114, 72, 0.08) 0%, transparent 56%),
+    var(--surface-shell);
+  border: 1px solid var(--bronze-mid);
+  box-shadow:
+    inset 0 0 0 1px rgba(199, 165, 104, 0.16),
+    inset 0 0 0 3px rgba(7, 7, 10, 0.9),
+    inset 0 0 0 4px rgba(94, 76, 50, 0.35),
+    var(--shadow-panel);
+  overflow: hidden;
+  transition: transform var(--t-med) var(--ease-out), opacity var(--t-med) var(--ease-out);
+}
+
+/* Carved bronze corner brackets */
+.codex-shell::before,
+.codex-shell::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: 40;
+  width: 16px;
+  height: 16px;
+}
+
+.codex-shell::before {
+  top: 2px;
+  left: 2px;
+  border-top: 2px solid var(--bronze-gilt);
+  border-left: 2px solid var(--bronze-gilt);
+}
+
+.codex-shell::after {
+  top: 2px;
+  right: 2px;
+  border-top: 2px solid var(--bronze-gilt);
+  border-right: 2px solid var(--bronze-gilt);
+}
+
+.codex-corner-bl,
+.codex-corner-br {
+  position: absolute;
+  pointer-events: none;
+  z-index: 40;
+  width: 16px;
+  height: 16px;
+  bottom: 2px;
+}
+
+.codex-corner-bl {
+  left: 2px;
+  border-bottom: 2px solid var(--bronze-gilt);
+  border-left: 2px solid var(--bronze-gilt);
+}
+
+.codex-corner-br {
+  right: 2px;
+  border-bottom: 2px solid var(--bronze-gilt);
+  border-right: 2px solid var(--bronze-gilt);
+}
+
+/* Hide / Show Slide & Fade Transitions */
+.codex-shell.exiting.dock-right {
+  transform: translateX(28px);
+  opacity: 0;
+}
+
+.codex-shell.exiting.dock-left {
+  transform: translateX(-28px);
+  opacity: 0;
+}
+
+.codex-shell.exiting.mode-window {
+  opacity: 0;
+  transform: scale(0.985);
+}
+
+/* Docked Overlay Width Resize Handle */
+.codex-resize-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 50;
+  cursor: ew-resize;
+}
+
+.codex-resize-edge.edge-left {
+  left: 0;
+}
+
+.codex-resize-edge.edge-right {
+  right: 0;
+}
+
+.codex-resize-edge:hover {
+  background: linear-gradient(180deg, transparent, var(--accent-border), transparent);
+}
+
+/* ---- Top Header & Navigation ---- */
+.codex-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 7px;
+  background:
+    linear-gradient(180deg, rgba(28, 25, 34, 0.94) 0%, rgba(13, 13, 18, 0.96) 100%);
+  border-bottom: 1px solid var(--bronze-dark);
+  flex-shrink: 0;
+}
+
+.codex-shell.mode-window .codex-header {
+  -webkit-app-region: drag;
+}
+
+.codex-shell.mode-window .codex-header button,
+.codex-shell.mode-window .codex-header input,
+.codex-shell.mode-window .codex-header nav {
+  -webkit-app-region: no-drag;
+}
+
+.codex-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.codex-crest {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 6px var(--accent-glow));
+}
+
+.codex-title-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.codex-title {
+  font-family: var(--font-display);
+  font-size: 0.96em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--bronze-sheen);
+  line-height: 1.05;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.codex-subtitle {
+  font-size: 0.68em;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  line-height: 1.1;
+}
+
+.codex-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.chrome-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 2px;
+  border: 1px solid rgba(94, 76, 50, 0.6);
+  background: rgba(18, 17, 24, 0.85);
+  color: var(--ink-dim);
+  font-size: 0.78em;
+  cursor: pointer;
+  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast);
+}
+
+.chrome-btn:hover {
+  border-color: var(--bronze-gilt);
+  color: var(--ink-bright);
+  background: rgba(34, 31, 42, 0.92);
+}
+
+.chrome-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent-bright);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+.chrome-btn.icon-only {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* ---- Primary Navigation Bar ---- */
+.codex-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  background: rgba(11, 11, 15, 0.95);
+  border-bottom: 1px solid var(--bronze-dark);
+  flex-shrink: 0;
+}
+
+.codex-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.codex-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px 8px;
+  background: transparent;
+  border: 0;
+  color: var(--ink-dim);
+  font-family: var(--font-display);
+  font-size: 0.82em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color var(--t-fast), background var(--t-fast);
+}
+
+.codex-tab:hover {
+  color: var(--ink-bright);
+  background: rgba(199, 165, 104, 0.06);
+}
+
+.codex-tab.active {
+  color: var(--accent-bright);
+  background: linear-gradient(180deg, transparent 0%, var(--accent-bg) 100%);
+}
+
+.codex-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+
+.codex-tab-key {
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  color: var(--ink-muted);
+  opacity: 0.7;
+}
+
+.codex-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74em;
+  color: var(--ink-muted);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  display: inline-block;
+}
+
+.status-dot.live {
+  background: var(--verdict-good);
+  box-shadow: 0 0 6px rgba(82, 196, 104, 0.7);
+}
+
+.status-dot.warn {
+  background: var(--verdict-warn);
+  box-shadow: 0 0 6px rgba(227, 182, 92, 0.65);
+}
+
+/* ---- Main Scroll Viewport ---- */
+.codex-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.codex-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px;
+}
+
+/* ---- Hammered Bronze Card Container ---- */
+.poe-card {
+  position: relative;
+  background: var(--surface-card);
+  border: 1px solid var(--bronze-dark);
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 1px 0 rgba(232, 207, 160, 0.08), 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.poe-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: linear-gradient(180deg, rgba(35, 31, 40, 0.85) 0%, rgba(19, 18, 24, 0.85) 100%);
+  border-bottom: 1px solid var(--bronze-dark);
+}
+
+.poe-card-title {
+  font-family: var(--font-display);
+  font-size: 0.84em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bronze-sheen);
+}
+
+/* ==========================================================================
+   Authentic PoE 2 Item Tooltip (PoeTooltip)
+   Double-bar ornate rarity header with engraved left/right endcaps & rules
+   ========================================================================== */
+
+.poe-tooltip {
+  background: rgba(9, 9, 13, 0.97);
+  border: 1px solid var(--bronze-mid);
+  box-shadow: var(--shadow-tooltip);
+  border-radius: 2px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 0.92em;
+}
+
+.poe-tooltip.rarity-normal { border-color: rgba(200, 200, 200, 0.45); }
+.poe-tooltip.rarity-magic { border-color: rgba(136, 136, 255, 0.55); }
+.poe-tooltip.rarity-rare { border-color: rgba(255, 255, 119, 0.55); }
+.poe-tooltip.rarity-unique { border-color: rgba(175, 96, 37, 0.85); }
+.poe-tooltip.rarity-gem { border-color: rgba(27, 162, 155, 0.72); }
+.poe-tooltip.rarity-currency { border-color: rgba(170, 158, 130, 0.6); }
+.poe-tooltip.rarity-quest { border-color: rgba(74, 230, 58, 0.6); }
+
+.poe-tooltip-header {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 44px;
+  border-bottom: 1px solid rgba(199, 165, 104, 0.35);
+}
+
+.poe-tooltip.rarity-normal .poe-tooltip-header { background: var(--rarity-normal-bg); color: var(--rarity-normal); }
+.poe-tooltip.rarity-magic .poe-tooltip-header { background: var(--rarity-magic-bg); color: var(--rarity-magic); }
+.poe-tooltip.rarity-rare .poe-tooltip-header { background: var(--rarity-rare-bg); color: var(--rarity-rare); }
+.poe-tooltip.rarity-unique .poe-tooltip-header { background: var(--rarity-unique-bg); color: var(--rarity-unique); }
+.poe-tooltip.rarity-gem .poe-tooltip-header { background: var(--rarity-gem-bg); color: var(--rarity-gem); }
+.poe-tooltip.rarity-currency .poe-tooltip-header { background: var(--rarity-currency-bg); color: var(--rarity-currency); }
+.poe-tooltip.rarity-quest .poe-tooltip-header { background: var(--rarity-quest-bg); color: var(--rarity-quest); }
+
+.poe-tooltip-cap {
+  width: 24px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.85;
+}
+
+.poe-tooltip-title-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 6px 6px 7px;
+}
+
+.poe-tooltip-name {
+  font-family: var(--font-display);
+  font-size: 1.02em;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.poe-tooltip-base {
+  font-family: var(--font-display);
+  font-size: 0.84em;
+  font-weight: 500;
+  opacity: 0.9;
+  line-height: 1.2;
+  margin-top: 1px;
+}
+
+.poe-tooltip-body {
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+}
+
+.poe-tooltip-sep {
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(90deg, transparent, rgba(140, 114, 72, 0.6), transparent);
+  margin: 2px 0;
+}
+
+.poe-tooltip-sep.dashed {
+  background: none;
+  border-top: 1px dashed rgba(140, 114, 72, 0.38);
+}
+
+.poe-tooltip-props {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  font-size: 0.86em;
+  color: var(--ink-dim);
+}
+
+.poe-tooltip-props strong {
+  color: var(--ink-bright);
+  font-weight: 600;
+}
+
+.poe-tooltip-mod {
+  font-size: 0.91em;
+  line-height: 1.35;
+}
+
+.poe-tooltip-mod.implicit { color: #a7b8ff; }
+.poe-tooltip-mod.explicit { color: #889dff; }
+.poe-tooltip-mod.enchant { color: #b8d8ff; }
+.poe-tooltip-mod.rune { color: #e8cfa0; }
+.poe-tooltip-mod.fractured { color: var(--fractured); }
+.poe-tooltip-mod.desecrated { color: var(--desecrated); }
+.poe-tooltip-mod.anoint { color: var(--anoint); font-weight: 600; }
+.poe-tooltip-mod.corrupted {
+  color: var(--corrupted);
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.88em;
+}
+.poe-tooltip-mod.flavor {
+  color: #b78556;
+  font-style: italic;
+  font-size: 0.86em;
+}
+
+.poe-tooltip-priority {
+  text-align: left;
+  background: rgba(18, 17, 24, 0.72);
+  border: 1px solid rgba(94, 76, 50, 0.45);
+  border-radius: 2px;
+  padding: 6px 8px;
+}
+
+.poe-tooltip-priority-head {
+  font-family: var(--font-display);
+  font-size: 0.74em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bronze-gilt);
+  margin-bottom: 4px;
+}
+
+.poe-tooltip-prio-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.prio-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 0.78em;
+  border-radius: 2px;
+}
+
+.prio-chip.required {
+  background: rgba(82, 196, 104, 0.14);
+  border: 1px solid rgba(82, 196, 104, 0.42);
+  color: #9ae8a9;
+}
+
+.prio-chip.optional {
+  background: rgba(199, 165, 104, 0.1);
+  border: 1px solid rgba(140, 114, 72, 0.42);
+  color: var(--ink-dim);
+}
+
+/* ==========================================================================
+   GemBadge — PoE 2 Active / Spirit / Support Gem Medallion & Chip
+   ========================================================================== */
+
+.gem-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px 4px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--bronze-dark);
+  background: linear-gradient(180deg, rgba(24, 23, 31, 0.94) 0%, rgba(14, 14, 19, 0.96) 100%);
+  color: var(--ink-bright);
+  transition: border-color var(--t-fast), background var(--t-fast), opacity var(--t-fast), box-shadow var(--t-fast);
+}
+
+.gem-badge.clickable {
+  cursor: pointer;
+}
+
+.gem-badge.clickable:hover {
+  border-color: var(--bronze-gilt);
+  background: linear-gradient(180deg, rgba(33, 31, 42, 0.98) 0%, rgba(18, 18, 25, 0.98) 100%);
+}
+
+.gem-badge.attr-str { border-left: 2px solid var(--attr-str); }
+.gem-badge.attr-dex { border-left: 2px solid var(--attr-dex); }
+.gem-badge.attr-int { border-left: 2px solid var(--attr-int); }
+.gem-badge.attr-none { border-left: 2px solid var(--attr-none); }
+
+.gem-badge.checked {
+  border-color: rgba(82, 196, 104, 0.5);
+  background: linear-gradient(180deg, rgba(22, 34, 26, 0.85) 0%, rgba(12, 20, 16, 0.92) 100%);
+}
+
+.gem-badge.checked .gem-badge-name {
+  color: #a6e3b2;
+}
+
+.gem-badge.duplicate {
+  border-color: rgba(224, 70, 70, 0.72);
+  box-shadow: 0 0 8px rgba(224, 70, 70, 0.25);
+}
+
+.gem-socket-ring {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 35% 30%, #262530 0%, #09090d 100%);
+  border: 2px solid var(--attr-none);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+
+.gem-badge.size-lg .gem-socket-ring {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  border-width: 2.5px;
+}
+
+.gem-badge.attr-str .gem-socket-ring {
+  border-color: var(--attr-str);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.85), 0 0 8px rgba(214, 69, 69, 0.35);
+}
+
+.gem-badge.attr-dex .gem-socket-ring {
+  border-color: var(--attr-dex);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.85), 0 0 8px rgba(82, 196, 104, 0.35);
+}
+
+.gem-badge.attr-int .gem-socket-ring {
+  border-color: var(--attr-int);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.85), 0 0 8px rgba(78, 147, 240, 0.38);
+}
+
+.gem-socket-ring img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gem-monogram {
+  font-family: var(--font-display);
+  font-size: 0.72em;
+  font-weight: 700;
+  color: var(--ink-bright);
+  letter-spacing: 0.04em;
+}
+
+.gem-badge-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gem-badge-name {
+  font-size: 0.88em;
+  font-weight: 600;
+  color: var(--ink-bright);
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gem-badge-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74em;
+  color: var(--ink-dim);
+  line-height: 1.15;
+  margin-top: 1px;
+}
+
+.gem-tier-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  min-width: 18px;
+  height: 15px;
+  border-radius: 2px;
+  font-family: var(--font-display);
+  font-size: 0.72em;
+  font-weight: 700;
+  border: 1px solid rgba(199, 165, 104, 0.45);
+  background: rgba(199, 165, 104, 0.14);
+  color: var(--bronze-sheen);
+}
+
+.gem-check-pill {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--bronze-mid);
+  background: rgba(7, 7, 10, 0.8);
+  display: grid;
+  place-items: center;
+  font-size: 0.74em;
+  color: transparent;
+  margin-left: 2px;
+}
+
+.gem-badge.checked .gem-check-pill {
+  border-color: var(--verdict-good);
+  background: rgba(82, 196, 104, 0.24);
+  color: var(--verdict-good);
+}
+
+/* ==========================================================================
+   ResAttrBar — Resistances, Attributes & Spirit Telemetry Strip
+   ========================================================================== */
+
+.res-attr-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 7px 10px;
+  background: linear-gradient(180deg, rgba(20, 19, 26, 0.94) 0%, rgba(12, 12, 17, 0.96) 100%);
+  border: 1px solid var(--bronze-dark);
+  border-radius: var(--radius-xs);
+}
+
+.res-group,
+.attr-group,
+.spirit-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: rgba(7, 7, 10, 0.75);
+  border: 1px solid rgba(94, 76, 50, 0.35);
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-chip-label {
+  font-size: 0.82em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.stat-chip.res-fire .stat-chip-label { color: var(--res-fire); }
+.stat-chip.res-cold .stat-chip-label { color: var(--res-cold); }
+.stat-chip.res-lightning .stat-chip-label { color: var(--res-lightning); }
+.stat-chip.res-chaos .stat-chip-label { color: var(--res-chaos); }
+.stat-chip.attr-str .stat-chip-label { color: var(--attr-str); }
+.stat-chip.attr-dex .stat-chip-label { color: var(--attr-dex); }
+.stat-chip.attr-int .stat-chip-label { color: var(--attr-int); }
+.stat-chip.spirit .stat-chip-label { color: var(--spirit); }
+
+.stat-chip.capped {
+  border-color: rgba(82, 196, 104, 0.45);
+}
+
+.stat-chip.capped .stat-chip-val {
+  color: var(--verdict-good);
+}
+
+.stat-chip.danger {
+  border-color: rgba(224, 70, 70, 0.55);
+  background: rgba(224, 70, 70, 0.14);
+}
+
+.stat-chip.danger .stat-chip-val {
+  color: #ff8585;
+}
+
+/* ==========================================================================
+   Toasts
+   ========================================================================== */
+
+.toast-stack {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.toast-item {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  background: rgba(13, 13, 19, 0.97);
+  border: 1px solid var(--bronze-mid);
+  border-left-width: 3px;
+  border-radius: 2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.78);
+  animation: toastIn 160ms var(--ease-out);
+}
+
+.toast-item.tone-info { border-left-color: var(--accent); }
+.toast-item.tone-good { border-left-color: var(--verdict-good); }
+.toast-item.tone-bad { border-left-color: var(--verdict-bad); }
+
+.toast-text {
+  font-size: 0.88em;
+  color: var(--ink-bright);
+  flex: 1;
+}
+
+.toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ==========================================================================
+   Modals — Global Search Palette (Ctrl+K) & Settings Drawer
+   ========================================================================== */
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  background: rgba(5, 5, 8, 0.78);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 28px 14px 14px;
+}
+
+.palette-box {
+  width: 100%;
+  max-width: 540px;
+  max-height: calc(100% - 20px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-obsidian);
+  border: 1px solid var(--bronze-warm);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(199, 165, 104, 0.25);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-basalt);
+  border-bottom: 1px solid var(--bronze-dark);
+}
+
+.palette-input {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--ink-bright);
+  font-size: 1em;
+}
+
+.palette-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.palette-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+.palette-row:hover,
+.palette-row.selected {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+
+.palette-row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.palette-row-name {
+  font-weight: 600;
+  color: var(--ink-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-row-sub {
+  font-size: 0.78em;
+  color: var(--ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-kind {
+  font-size: 0.7em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--bronze-dark);
+  background: rgba(7, 7, 10, 0.8);
+  color: var(--ink-dim);
+  flex-shrink: 0;
+}
+
+/* ---- Settings Modal ---- */
+.settings-modal {
+  width: 100%;
+  max-width: 680px;
+  height: calc(100% - 14px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-obsidian);
+  border: 1px solid var(--bronze-warm);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.92);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, #1d1b24 0%, #121218 100%);
+  border-bottom: 1px solid var(--bronze-dark);
+}
+
+.settings-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 12px;
+  background: var(--bg-void);
+  border-bottom: 1px solid var(--bronze-dark);
+  overflow-x: auto;
+}
+
+.settings-tab {
+  padding: 8px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-dim);
+  font-family: var(--font-display);
+  font-size: 0.78em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+
+.settings-tab:hover {
+  color: var(--ink-bright);
+}
+
+.settings-tab.active {
+  color: var(--accent-bright);
+  border-bottom-color: var(--accent-bright);
+}
+
+.settings-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-section {
+  background: var(--surface-card);
+  border: 1px solid var(--bronze-dark);
+  border-radius: 2px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-section-title {
+  font-family: var(--font-display);
+  font-size: 0.82em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bronze-gilt);
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setting-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setting-label {
+  font-weight: 500;
+  color: var(--ink-bright);
+  font-size: 0.92em;
+}
+
+.setting-hint {
+  font-size: 0.78em;
+  color: var(--ink-dim);
+}
+
+.accent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.accent-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 2px;
+  border: 1px solid var(--bronze-dark);
+  background: var(--bg-void);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+
+.accent-swatch:hover {
+  border-color: var(--bronze-warm);
+}
+
+.accent-swatch.active {
+  border-color: var(--accent-bright);
+  background: var(--accent-bg);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+.accent-orb {
+  width: 18px;
+  height: 18px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.ee2-conflict-box {
+  padding: 8px 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(224, 70, 70, 0.55);
+  background: rgba(224, 70, 70, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ee2-hotkey-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}

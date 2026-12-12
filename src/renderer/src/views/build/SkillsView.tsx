@@ -1,0 +1,308 @@
+import { useMemo } from 'react'
+import type { Poe2BuildSheet, SkillGroup } from '@shared/poe2-types'
+import type { Character, LibraryEntry } from '@shared/types'
+import { GemBadge } from '@r/components/GemBadge'
+import {
+  detectStepDuplicateSupports,
+  isGemChecked,
+  isGemlingAscendancy,
+  poe2,
+  selectSkillStepIndexForLevel,
+  toggleGemCheckedSynced
+} from '@r/lib/bridge'
+
+interface SkillsViewProps {
+  entry: LibraryEntry
+  sheet: Poe2BuildSheet
+  character: Character
+}
+
+export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
+  const steps = sheet.skillSteps
+  const autoStepIndex = useMemo(
+    () => selectSkillStepIndexForLevel(steps, character.level),
+    [steps, character.level]
+  )
+
+  const activeStepIndex = useMemo(() => {
+    if (steps.length === 0) return -1
+    if (entry.skillStep !== undefined && entry.skillStep >= 0 && entry.skillStep < steps.length) {
+      return entry.skillStep
+    }
+    return autoStepIndex
+  }, [steps.length, entry.skillStep, autoStepIndex])
+
+  const activeStep = activeStepIndex >= 0 ? steps[activeStepIndex] : undefined
+  const isGemling = isGemlingAscendancy(sheet.ascendancy)
+
+  const duplicates = useMemo(
+    () => (activeStep ? detectStepDuplicateSupports(activeStep.groups, sheet.ascendancy) : {}),
+    [activeStep, sheet.ascendancy]
+  )
+  const dupEntries = Object.entries(duplicates)
+
+  const spiritBudget = Math.max(sheet.spiritBudget.total, character.spirit.total)
+  const spiritReserved = activeStep?.totalSpirit ?? 0
+  const overSpirit = spiritBudget > 0 && spiritReserved > spiritBudget
+  const spiritPct = spiritBudget > 0 ? Math.min(100, Math.round((spiritReserved / spiritBudget) * 100)) : 0
+
+  const selectStep = (idx: number): void => {
+    void poe2.invoke('library:skillStep', entry.key, idx)
+  }
+
+  const handleToggleGem = (group: SkillGroup, groupIndex: number, gemId: string, nextChecked: boolean): void => {
+    if (!activeStep) return
+    toggleGemCheckedSynced(
+      entry.key,
+      entry.checkedGems,
+      {
+        variantIndex: sheet.variantIndex,
+        stepIndex: activeStep.index,
+        groupIndex,
+        groupId: group.id,
+        gemId
+      },
+      nextChecked,
+      isGemling
+    )
+  }
+
+  return (
+    <div className="skills-view">
+      {/* Leveling Step Selector + Live Companion Launcher */}
+      <div className="skills-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 200 }}>
+          {steps.length > 6 ? (
+            <select
+              className="field-select"
+              value={activeStepIndex}
+              onChange={(e) => selectStep(Number(e.target.value))}
+              aria-label="Leveling Skill Step"
+            >
+              {steps.map((s, idx) => (
+                <option key={s.index} value={idx}>
+                  {s.name}
+                  {s.minLevel !== undefined ? ` (Lv ${s.minLevel}+)` : ''}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="step-pills" role="tablist" aria-label="Skill Leveling Steps">
+              {steps.map((s, idx) => (
+                <button
+                  key={s.index}
+                  type="button"
+                  className={`variant-pill ${idx === activeStepIndex ? 'active' : ''}`}
+                  onClick={() => selectStep(idx)}
+                >
+                  {s.name}
+                  {s.minLevel !== undefined ? ` · Lv ${s.minLevel}` : ''}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {steps.length > 1 && activeStepIndex !== autoStepIndex && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => selectStep(autoStepIndex)}
+              title={`Jump to recommended step for Level ${character.level}`}
+            >
+              Match My Level (Lv {character.level})
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          onClick={() => void poe2.invoke('companion:toggle', 'skills')}
+          title="Preview or toggle the non-activating in-game Skills Companion (G)"
+        >
+          Open Live Companion <span className="kbd">G</span>
+        </button>
+      </div>
+
+      {/* Spirit Reservation Meter */}
+      <div className={`spirit-meter ${overSpirit ? 'over' : ''}`}>
+        <div className="spirit-meter-top">
+          <span style={{ color: overSpirit ? '#ff8585' : 'var(--spirit)', fontWeight: 600 }}>
+            ✦ Spirit Reservation{overSpirit ? ' — OVER BUDGET' : ''}
+          </span>
+          <span className="num" style={{ color: overSpirit ? '#ff8585' : 'var(--ink-bright)', fontWeight: 700 }}>
+            {spiritReserved} / {spiritBudget} Spirit
+          </span>
+        </div>
+        <div className="spirit-meter-track">
+          <div className="spirit-meter-fill" style={{ width: `${spiritPct}%` }} />
+        </div>
+      </div>
+
+      {/* Duplicate Support Warning Banner */}
+      {dupEntries.length > 0 && (
+        <div className="dup-warning-banner" role="alert">
+          <strong style={{ color: '#ff8a8a' }}>
+            ⚠ Duplicate Support Gem{dupEntries.length > 1 ? 's' : ''} Detected
+            {isGemling ? ' (Gemling Legionnaire max 2 copies)' : ' (PoE 2 allows 1 copy per support)'}
+          </strong>
+          {dupEntries.map(([id, rec]) => (
+            <div key={id}>
+              <strong>{rec.name}</strong> is linked on: {rec.skills.join(', ')}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Linked Skill Groups */}
+      {!activeStep || activeStep.groups.length === 0 ? (
+        <div className="empty-state">
+          <div className="font-display" style={{ color: 'var(--bronze-gilt)' }}>
+            No Skill Gems in This Step
+          </div>
+          <div style={{ fontSize: '0.86em', color: 'var(--ink-dim)' }}>
+            Select another leveling step or open the Maxroll guide to capture skill links.
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {activeStep.groups.map((group, groupIndex) => {
+            const activeChecked = isGemChecked(entry.checkedGems, {
+              variantIndex: sheet.variantIndex,
+              stepIndex: activeStep.index,
+              groupIndex,
+              groupId: group.id,
+              gemId: group.active.id
+            })
+
+            const groupSpirit =
+              (group.active.spiritCost ?? 0) +
+              group.supports.reduce((sum, s) => sum + (s.spiritCost ?? 0), 0)
+
+            return (
+              <div
+                key={group.id}
+                className={`skill-chain-card ${group.enabled === false ? 'disabled' : ''}`}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="pill" style={{ textTransform: 'uppercase', fontSize: '0.7em' }}>
+                      {group.active.kind === 'spirit'
+                        ? 'Spirit Skill'
+                        : group.active.kind === 'meta'
+                          ? 'Meta Skill'
+                          : 'Active Skill'}
+                    </span>
+                    {group.weaponSet === 1 && <span className="wset-badge set-1">Weapon Set I</span>}
+                    {group.weaponSet === 2 && <span className="wset-badge set-2">Weapon Set II</span>}
+                    {groupSpirit > 0 && (
+                      <span className="pill pill-spirit num">{groupSpirit} Spirit</span>
+                    )}
+                    {group.enabled === false && <span className="pill">Disabled</span>}
+                  </div>
+                  <span style={{ fontSize: '0.74em', color: 'var(--ink-muted)' }} className="num">
+                    {group.supports.length} / {Math.max(group.sockets ?? 5, group.supports.length)} Support Sockets
+                  </span>
+                </div>
+
+                <div className="skill-chain-row">
+                  <GemBadge
+                    gem={group.active}
+                    size="lg"
+                    checked={activeChecked}
+                    showSpirit
+                    onToggle={(next) => handleToggleGem(group, groupIndex, group.active.id, next)}
+                  />
+
+                  {group.supports.length > 0 && (
+                    <>
+                      <span className="skill-chain-link" aria-hidden="true">
+                        ━━━
+                      </span>
+                      <div className="skill-chain-supports">
+                        {group.supports.map((sup, supIdx) => {
+                          const supChecked = isGemChecked(entry.checkedGems, {
+                            variantIndex: sheet.variantIndex,
+                            stepIndex: activeStep.index,
+                            groupIndex,
+                            groupId: group.id,
+                            gemId: sup.id
+                          })
+                          const dupRec = duplicates[sup.id.trim().toLowerCase()]
+                          return (
+                            <div
+                              key={`${sup.id}-${supIdx}`}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            >
+                              {supIdx > 0 && (
+                                <span className="skill-chain-link" aria-hidden="true">
+                                  ─
+                                </span>
+                              )}
+                              <GemBadge
+                                gem={sup}
+                                size="sm"
+                                socketIndex={supIdx + 1}
+                                checked={supChecked}
+                                duplicate={Boolean(dupRec)}
+                                duplicateSkills={dupRec?.skills}
+                                onToggle={(next) => handleToggleGem(group, groupIndex, sup.id, next)}
+                              />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {group.note && (
+                  <div style={{ fontSize: '0.82em', color: 'var(--ink-dim)', paddingLeft: 4 }}>
+                    Note: {group.note}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Skill Rotations (Clear & Single Target Combos) */}
+      {sheet.rotations.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+          <div className="gilded-rule subtle" />
+          <div className="poe-card-title">Skill Rotations</div>
+          {sheet.rotations.map((rot, idx) => (
+            <div key={idx} className="rotation-card">
+              <div style={{ fontWeight: 600, color: 'var(--bronze-sheen)', fontSize: '0.92em' }}>
+                {rot.title}
+              </div>
+              {rot.description && (
+                <div style={{ fontSize: '0.82em', color: 'var(--ink-dim)' }}>{rot.description}</div>
+              )}
+              <div className="rotation-steps">
+                {rot.steps.map((st, sIdx) => (
+                  <div key={sIdx} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    {sIdx > 0 && <span style={{ color: 'var(--bronze-gilt)' }}>→</span>}
+                    <div className="rotation-chip">
+                      <strong style={{ color: 'var(--ink-bright)' }}>{st.skillName}</strong>
+                      {st.note && <span style={{ fontSize: '0.78em', color: 'var(--ink-dim)' }}>{st.note}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
