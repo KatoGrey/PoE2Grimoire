@@ -1,5 +1,6 @@
 import type { PriceInfo } from '@shared/poe2-types'
 import '../styles/quotes.css'
+const positive = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0
 const number = (value: number) => value.toLocaleString('en-US', { maximumSignificantDigits: 5 })
 const time = (value: number) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const range = (a: number, b: number | undefined, u?: string) =>
@@ -13,11 +14,28 @@ export function PricePanel({
   compact?: boolean
   open?: () => void
 }) {
-  const count = p.stack ?? 1
-  const quoted = p.status === 'quoted' && p.low !== undefined
-  const stale = !!p.fetched && Date.now() - p.fetched >= 3600000
-  const note = p.asking
+  const count = positive(p.stack) && Number.isSafeInteger(p.stack) ? p.stack : 1
+  const quoted =
+    p.status === 'quoted' &&
+    p.unit &&
+    positive(p.low) &&
+    positive(p.low * count) &&
+    (p.high === undefined || (p.high >= p.low && positive(p.high * count)))
+  const now = Date.now()
+  const stale = !positive(p.fetched) || p.fetched > now || now - p.fetched >= 3600000
+  const ask = p.asking
+  const note =
+    ask?.unit &&
+    positive(ask.amount) &&
+    positive(ask.quantity) &&
+    Number.isSafeInteger(ask.quantity) &&
+    positive(ask.amount / ask.quantity)
+      ? ask
+      : undefined
   const rate = p.exchange
+  const equivalents = p.equivalents?.filter(
+    (r) => positive(r.low * count) && r.high >= r.low && positive(r.high * count)
+  )
   const priceReason =
     p.reason === 'No supported market category.'
       ? 'Compare the base and individual rolls in the Market.'
@@ -37,7 +55,7 @@ export function PricePanel({
       {quoted ? (
         <>
           <div className="qp-total">
-            <strong>{range(p.totalLow ?? p.low!, p.totalHigh ?? p.high, p.unit)}</strong>
+            <strong>{range(p.low! * count, p.high === undefined ? undefined : p.high * count, p.unit)}</strong>
             <span>{count > 1 ? '× ' + count : p.feed === 'stash' ? 'Listed estimate' : 'Estimate'}</span>
           </div>
           {count > 1 && (
@@ -46,9 +64,9 @@ export function PricePanel({
               <b>{range(p.low!, p.high, p.unit)}</b>
             </div>
           )}
-          {!!p.equivalents?.length && (
+          {!!equivalents?.length && (
             <div className="qp-alts">
-              {p.equivalents.slice(0, compact ? 2 : 5).map((r) => (
+              {equivalents.slice(0, compact ? 2 : 5).map((r) => (
                 <span key={r.unit}>≈ {range(r.low * count, r.high * count, r.unit)}</span>
               ))}
             </div>
@@ -96,7 +114,7 @@ export function PricePanel({
               {number(note.amount)} {note.unit} for {note.quantity}
             </small>
           )}
-          {compare !== undefined && (
+          {compare !== undefined && Number.isFinite(compare) && (
             <small>
               {' '}
               {compare > 0 ? '+' : ''}

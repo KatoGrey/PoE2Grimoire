@@ -59,6 +59,50 @@ it('joins both item lists and keeps real gaps in exchange pair trends', () => {
   expect(convertPrice(40, 1, rates.bad)).toBeUndefined()
 })
 
+it('keeps exchange trends in their source pair and converts the provider rate into that unit per item', () => {
+  const sample = {
+    id: 'divine',
+    primaryValue: 43.11,
+    maxVolumeCurrency: 'exalted',
+    maxVolumeRate: 0.0232,
+    sparkline: { totalChange: 14.89, data: [null, null, null, null, null, null, 14.89] }
+  }
+  const [row] = parseEconomy({ core, lines: [sample] }).rows
+  expect(row).toMatchObject({ pair: 'exalted', price: 43.11, change: 14.89, samples: sample.sparkline.data })
+  expect(row.pairRate).toBeCloseTo(1 / 0.0232)
+  for (const maxVolumeRate of [0, -2, Number.MIN_VALUE, Number.NaN]) {
+    expect(parseEconomy({ core, lines: [{ ...sample, maxVolumeRate }] }).rows[0].pairRate).toBeUndefined()
+  }
+})
+
+it('does not publish broken volume, variant metadata, category or numeric evidence as an ordinary quote', () => {
+  const lines = [
+    { name: 'Bad', primaryValue: 1, volumePrimaryValue: -3 },
+    { name: 'Bad', primaryValue: 1, volumePrimaryValue: '20' },
+    { name: 'Bad', primaryValue: 1, variant: 3 },
+    { name: 'Bad', primaryValue: 1, baseType: {} }
+  ]
+  expect(parseEconomy({ core, lines }).rows).toEqual([])
+  expect(convertPrice(1e-300, 1, 1e-300)).toBeUndefined()
+})
+
+it('rejects malformed direct lookups and expired snapshots after a clock rollback', async () => {
+  vi.useFakeTimers()
+  let calls = 0
+  const market = new Market(async () => {
+    calls++
+    return json(exchange)
+  })
+  await market.load('', 'Currency')
+  await market.load('League\nUnknown', 'Currency')
+  await market.load(req.league, 'unknown' as EconomyRequest['type'])
+  expect(calls).toBe(0)
+  await market.load(req.league, 'Currency')
+  vi.setSystemTime(Date.now() - 600000)
+  await market.load(req.league, 'Currency')
+  expect(calls).toBe(2)
+})
+
 it('preserves stash variants as separate watchable rows with listing counts', () => {
   const { rows } = parseEconomy({
     core,

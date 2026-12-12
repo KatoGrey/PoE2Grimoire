@@ -1,5 +1,5 @@
 import type { ParsedClipboardEntry, PriceInfo } from '@shared/poe2-types'
-import { priceEvidence, priceTarget, type PriceEvidence } from '@shared/price'
+import { priceEvidence, priceKey, priceTarget, titleEvidence, type PriceEvidence } from '@shared/price'
 import {
   isCategory,
   marketLifetime as lifetime,
@@ -14,6 +14,8 @@ export { exchangeType as currencyType, uniqueCategory as uniqueType } from '@sha
 
 export const marketKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 const endpoint = 'https://poe.ninja/poe2/api/economy/'
+const validLeague = (league: string) =>
+  typeof league === 'string' && !!league.trim() && league.length <= 80 && !/[\u0000-\u001f|]/.test(league)
 export const uniqueTypes = [
   'UniqueWeapons',
   'UniqueArmours',
@@ -39,10 +41,17 @@ export function priceRows(data: unknown): Rows {
 
 function quotes(data: EconomyData): Rows {
   const rows: Rows = new Map()
+  const ambiguous = new Set<string>()
   for (const { name, price: value, base } of data.rows) {
     const key = marketKey(name)
-    if (!key) continue
+    if (!key || ambiguous.has(key)) continue
     const prev = rows.get(key)
+    if (prev && priceKey(prev.name) !== priceKey(name)) {
+      // OCR ignores punctuation. Do not let a lossy key select a different item.
+      ambiguous.add(key)
+      rows.delete(key)
+      continue
+    }
     rows.set(key, {
       name,
       unit: data.unit,
@@ -121,7 +130,7 @@ export class Market {
       rates: {},
       rows: []
     }
-    if (!league || league.length > 80 || !isCategory(request.type)) return empty
+    if (!validLeague(request?.league) || !isCategory(request.type)) return empty
     empty.leagues = await this.leagues()
     if (empty.leagues.length && !empty.leagues.includes(league)) return { ...empty, status: 'empty' }
     const key = league + '|' + request.type
@@ -145,9 +154,13 @@ export class Market {
   }
 
   load(league: string, type: Category): Promise<Rows | undefined> {
+    if (!validLeague(league) || !isCategory(type)) return Promise.resolve(undefined)
+    league = league.trim()
+    if (Date.now() < this.leagueExpiry && this.leagueIds.length && !this.leagueIds.includes(league))
+      return Promise.resolve(new Map())
     const key = league + '|' + type
     const old = this.cache.get(key)
-    if (old && Date.now() - old.time < lifetime) return Promise.resolve(old.rows)
+    if (old && old.time <= Date.now() && Date.now() - old.time < lifetime) return Promise.resolve(old.rows)
     if (Date.now() < this.retryAfter) return Promise.resolve(undefined)
     const pending = this.requests.get(key)
     if (pending) return pending
@@ -194,16 +207,22 @@ export class Market {
 
   async quote(league: string, type: Category, name: string, stack?: number): Promise<PriceInfo> {
     const rows = await this.load(league, type)
-    const value = rows?.get(marketKey(name))
-    if (!value) return { league, stack, status: rows ? 'missing' : 'unavailable' }
-    return {
-      league,
-      status: 'quoted',
-      stack,
-      unit: value.unit,
-      low: value.low,
-      high: value.high,
-      fetched: this.cache.get(league + '|' + type)?.time
-    }
+    const quantity = stack && Number.isSafeInteger(stack) && stack > 0 ? stack : undefined
+    const saved = rows && this.cache.get(league.trim() + '|' + type)
+    if (!saved || saved.rows !== rows)
+      return { league, stack: quantity, status: rows ? 'missing' : 'unavailable' }
+    return titleEvidence(
+      {
+        league: league.trim(),
+        stack: quantity,
+        status: 'missing',
+        category: type,
+        source: 'poe.ninja',
+        feed: Object.hasOwn(stashCategories, type) ? 'stash' : 'exchange',
+        name,
+        fetched: saved.time
+      },
+      saved.data
+    )
   }
 }

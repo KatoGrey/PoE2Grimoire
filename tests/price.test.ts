@@ -34,7 +34,10 @@ const item = (header: string, body: string) => {
 const currency = (name: string, size = '7/20', cls = 'Stackable Currency') =>
   item('Item Class: ' + cls + '\nRarity: Currency\n' + name, 'Stack Size: ' + size)
 const ring = (body = '', rarity = 'Unique') =>
-  item('Item Class: Rings\nRarity: ' + rarity + '\nHare’s Ring\nIron Ring', 'Item Level: 44\n--------\n' + body)
+  item(
+    'Item Class: Rings\nRarity: ' + rarity + '\nHare’s Ring\nIron Ring',
+    'Item Level: 44\n--------\n' + body
+  )
 
 function provider(body: unknown) {
   const calls: string[] = []
@@ -81,9 +84,9 @@ it('routes by item class when slot candidates are absent', () => {
     ['Rings', 'UniqueAccessories'],
     ['Wands', 'UniqueWeapons']
   ]) {
-    expect(priceTarget(item('Item Class: ' + cls + '\nRarity: Unique\nExample\nBase', 'Item Level: 67'))).toBe(
-      category
-    )
+    expect(
+      priceTarget(item('Item Class: ' + cls + '\nRarity: Unique\nExample\nBase', 'Item Level: 67'))
+    ).toBe(category)
   }
   expect(priceTarget(currency('Test Rune Alternative', '1/5', 'Runes'))).toBe('Runes')
 })
@@ -268,7 +271,8 @@ it('requires a full level match for flux and does not confuse lineage supports w
     ]
   })
   const flux = item('Item Class: Stackable Currency\nRarity: Currency\nThaumaturgic Flux', 'Level: 16')
-  const support = (name: string) => item('Item Class: Support Gems\nRarity: Gem\n' + name, 'Support\nLevel: 1')
+  const support = (name: string) =>
+    item('Item Class: Support Gems\nRarity: Gem\n' + name, 'Support\nLevel: 1')
   expect((await market.inspect(league, flux)).low).toBe(3)
   expect((await market.inspect(league, support('Oisín’s Oath'))).low).toBe(22)
   expect((await market.inspect(league, support('Rapid Attacks'))).status).toBe('missing')
@@ -301,4 +305,46 @@ it('does not imply an active market when no trades were observed', async () => {
   const result = await market.inspect(league, currency('Orb of Alchemy'))
   expect(result.status).toBe('missing')
   expect(result.low).toBeUndefined()
+})
+
+it('includes the source pair and a valid stack in fast price checks and rejects ambiguous exchange names', async () => {
+  const data = { ...exchange, lines: [{ ...exchange.lines[0], maxVolumeRate: 25 }] }
+  const { market } = provider(data)
+  expect(await market.inspect(league, currency('Orb of Alchemy'))).toMatchObject({ pairRate: 1 / 25 })
+  expect(await market.quote(league, 'Currency', 'Orb of Alchemy', 7)).toMatchObject({
+    status: 'quoted',
+    stack: 7,
+    totalLow: 1.75,
+    totalHigh: 1.75,
+    volume: 622,
+    pair: 'divine',
+    pairRate: 1 / 25
+  })
+  expect((await market.quote(league, 'Currency', 'Orb of Alchemy', 1.5)).stack).toBeUndefined()
+  expect((await market.quote(league, 'Currency', 'Orb of Alchemy!')).status).toBe('missing')
+  for (const lines of [
+    [{ ...exchange.lines[0], volumePrimaryValue: 0 }],
+    [exchange.lines[0], { ...exchange.lines[0], primaryValue: 99 }]
+  ]) {
+    expect(
+      (await provider({ ...exchange, lines }).market.quote(league, 'Currency', 'Orb of Alchemy')).status
+    ).toBe('missing')
+  }
+})
+
+it('keeps precise variant lines, rejects contradictory ones and never mixes corrupted or different bases in title-only checks', async () => {
+  const lines = [
+    { ...accessory, variant: 'Cold' },
+    { ...accessory, variant: 'Fire', primaryValue: 9 }
+  ]
+  const { market } = provider({ core, lines })
+  expect((await market.inspect(league, ring('Variant: Fire'))).low).toBe(9)
+  expect((await market.inspect(league, ring('Variant: Fire\nVariant: Cold'))).status).toBe('missing')
+  for (const other of [
+    { ...accessory, corrupted: true },
+    { ...accessory, baseType: 'Sapphire Ring' }
+  ]) {
+    const mixed = provider({ core, lines: [...lines, other] }).market
+    expect((await mixed.quote(league, 'UniqueAccessories', accessory.name)).status).toBe('missing')
+  }
 })

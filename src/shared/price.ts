@@ -3,6 +3,8 @@ import {
   marketLifetime,
   stashCategories,
   type EconomyCategory,
+  type EconomyData,
+  type EconomyRow,
   type EconomyResponse
 } from './economy'
 import type { ParsedClipboardEntry, PriceInfo } from './poe2-types'
@@ -22,6 +24,7 @@ export interface PriceDetails {
   volume?: number
   listings?: number
   pair?: string
+  pairRate?: number
   change?: number
   samples?: (number | null)[]
   equivalents?: Array<{ unit: string; low: number; high: number }>
@@ -35,6 +38,7 @@ export type PriceEvidence = PriceInfo & PriceDetails
 // same letters once the punctuation or level marker has been stripped.
 const key = (name: string) =>
   name.normalize('NFC').replace(/[’‘]/g, "'").trim().replace(/\s+/g, ' ').toLowerCase()
+export { key as priceKey }
 
 export function exchangeType(name: string, itemClass = ''): EconomyCategory {
   const text = key(name)
@@ -82,7 +86,9 @@ export function uniqueCategory(slot = ''): EconomyCategory {
 function gemLevel(raw: string) {
   const levels = new Set<number>()
   const tiers = ['', 'I', 'II', 'III', 'IV', 'V']
-  for (const match of raw.matchAll(/(?:^|\()(?:Gem )?(?:Level|Tier):?\s*(\d+|I{1,3}|IV|V)(?=\s*$|\))/gim)) {
+  for (const match of raw.matchAll(
+    /(?:^|\()(?:(?:Gem |Support )?Tier|(?:Gem )?Level):?[ \t]*(\d+|I{1,3}|IV|V)(?=[ \t]*$|\))/gim
+  )) {
     levels.add(Number(match[1]) || tiers.indexOf(match[1].toUpperCase()))
   }
   const [level] = levels
@@ -93,11 +99,13 @@ export function priceTarget(item: ParsedClipboardEntry): EconomyCategory | undef
   switch (item.kind) {
     case 'currency':
       if (/^quest\b/i.test(item.itemClass) || /^Rarity:\s*Quest\s*$/im.test(item.raw)) return
+      if (/^Thaumaturgic Flux\b/i.test(item.name) && !gemLevel(item.raw)) return
       return exchangeType(item.name, item.itemClass)
     case 'uncut_gem': {
       const kind = /^uncut (skill|support|spirit) gem\b/.exec(key(item.name))?.[1]
       if (kind !== item.uncutKind || /^Corrupted\s*$/im.test(item.raw)) return
-      return gemLevel(item.raw) ? 'UncutGems' : undefined
+      const level = gemLevel(item.raw)
+      return level && (kind !== 'support' || level <= 5) ? 'UncutGems' : undefined
     }
     case 'support_gem':
       if (item.corrupted || item.quality > 0) return
@@ -138,7 +146,7 @@ export function copiedStack(item: ParsedClipboardEntry): number | undefined {
   return n
 }
 
-function priceName(item: ParsedClipboardEntry) {
+export function priceName(item: ParsedClipboardEntry) {
   if (item.kind === 'uncut_gem') {
     const level = gemLevel(item.raw)
     const kind = item.uncutKind[0].toUpperCase() + item.uncutKind.slice(1)
@@ -212,8 +220,10 @@ export function priceEvidence(
       return missing('Conflicting prices for the same variant.')
     // Only use a sole named variant if the clipboard explicitly identifies it.
     // Generic words in affixes (e.g. “Fire”) cannot establish the variant.
-    const declared = item.raw.match(/^Variant:\s*([^\r\n]+)$/im)?.[1]
-    if (declared) {
+    const variants = Array.from(item.raw.matchAll(/^Variant:[ \t]*([^\r\n]*)$/gim))
+    if (variants.length > 1) return missing('Conflicting variant information.')
+    const declared = variants[0]?.[1]
+    if (declared !== undefined) {
       rows = rows.filter((row) => row.variant && key(row.variant) === key(declared))
       if (!rows.length) return missing('No listing for this variant.')
     } else if (rows.length === 1 && rows[0].variant) return missing('Cannot confirm the listed variant.')
@@ -222,6 +232,35 @@ export function priceEvidence(
     if (rows[0].volume === 0) return missing('No observed exchange volume.')
   }
 
+  return priceFromRows(info, data, rows)
+}
+
+/** A visible title can identify a currency or an indicative unique range. It
+ * cannot decide between different bases or ordinary and corrupted items. */
+export function titleEvidence(info: PriceEvidence, data: EconomyData): PriceEvidence {
+  const rows = data.rows.filter((row) => key(row.name) === key(info.name))
+  const missing = (reason: string): PriceEvidence => ({ ...info, status: 'missing', reason })
+  if (!rows.length) return missing('No matching item in this league.')
+  if (info.feed === 'stash') {
+    if (
+      new Set(rows.map((row) => key(row.base || ''))).size > 1 ||
+      new Set(rows.map((row) => row.corrupted)).size > 1
+    )
+      return missing('Check the exact base and corruption before comparing listings.')
+    if (
+      rows.some((row) => row.corrupted || row.listings === 0) ||
+      new Set(rows.map((row) => key(row.variant || ''))).size !== rows.length ||
+      (rows.length === 1 && rows[0].variant)
+    )
+      return missing('No confirmed price for this roll.')
+  } else if (rows.length !== 1 || rows[0].variant || rows[0].volume === 0) {
+    return missing('No unambiguous exchange price.')
+  }
+  return priceFromRows(info, data, rows)
+}
+
+function priceFromRows(info: PriceEvidence, data: EconomyData, rows: EconomyRow[]): PriceEvidence {
+  const { stack, category, name } = info
   const single = rows.length === 1 ? rows[0] : undefined
   const low = Math.min(...rows.map((row) => row.price))
   const high = Math.max(...rows.map((row) => row.price))
@@ -245,11 +284,12 @@ export function priceEvidence(
     listings: single?.listings,
     volume: single?.volume,
     pair: single?.pair,
+    pairRate: single?.pairRate,
     samples: single?.samples,
     change: single?.change,
     reason: !single
       ? 'Range across listed variants. Check the exact roll.'
-      : stash
+      : info.feed === 'stash'
         ? 'Listing estimate. Individual rolls can differ.'
         : undefined
   }

@@ -1,3 +1,10 @@
+export {
+  exchangeCurrencies,
+  type ExchangeRequest,
+  type ExchangeResponse,
+  type ExchangeRate
+} from './exchange'
+
 // Documented PoE 2 overview types, grouped by endpoint.
 export const exchangeCategories = {
   Currency: 'Currency',
@@ -42,6 +49,8 @@ export interface EconomyRow {
   listings?: number
   volume?: number
   pair?: string
+  /** Most-traded paired currency per one item. Independent of display conversion. */
+  pairRate?: number
   change?: number
   samples: (number | null)[]
 }
@@ -98,6 +107,10 @@ export function parseEconomy(data: unknown): EconomyData {
   for (const line of data.lines) {
     if (!object(line) || !finite(line.primaryValue) || line.primaryValue <= 0) continue
     if (line.corrupted != null && typeof line.corrupted !== 'boolean') continue
+    if (line.variant != null && typeof line.variant !== 'string') continue
+    if (line.baseType != null && typeof line.baseType !== 'string') continue
+    if (line.volumePrimaryValue != null && (!finite(line.volumePrimaryValue) || line.volumePrimaryValue < 0))
+      continue
     if (
       line.listingCount != null &&
       (!finite(line.listingCount) || !Number.isSafeInteger(line.listingCount) || line.listingCount < 0)
@@ -115,6 +128,11 @@ export function parseEconomy(data: unknown): EconomyData {
     const trend = line.sparkline ?? line.sparkLine
     const samples =
       object(trend) && Array.isArray(trend.data) ? trend.data.map((v) => (finite(v) ? v : null)) : []
+    const pair = label(line.maxVolumeCurrency)
+    // maxVolumeRate reports items per paired orb. Keep its reciprocal separate
+    // from primaryValue, which uses the league's primary currency.
+    const rate =
+      pair && finite(line.maxVolumeRate) && line.maxVolumeRate > 0 ? 1 / line.maxVolumeRate : undefined
     rows.push({
       id: [id, base, variant, corrupted ? 'corrupted' : ''].filter(Boolean).join('|'),
       name,
@@ -125,7 +143,8 @@ export function parseEconomy(data: unknown): EconomyData {
       volume:
         finite(line.volumePrimaryValue) && line.volumePrimaryValue >= 0 ? line.volumePrimaryValue : undefined,
       listings: finite(line.listingCount) && line.listingCount >= 0 ? line.listingCount : undefined,
-      pair: label(line.maxVolumeCurrency),
+      pair,
+      pairRate: finite(rate) ? rate : undefined,
       change: object(trend) && finite(trend.totalChange) ? trend.totalChange : undefined,
       samples
     })
@@ -137,7 +156,7 @@ export function parseEconomy(data: unknown): EconomyData {
 export function convertPrice(price: number, quantity: number, rate?: number): number | undefined {
   if (!rate || rate <= 0 || quantity <= 0 || price <= 0) return undefined
   const value = price * quantity * rate
-  return Number.isFinite(value) ? value : undefined
+  return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 export function filterEconomy(
