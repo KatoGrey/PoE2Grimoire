@@ -223,7 +223,7 @@ export function Bubble() {
   if (!payload) return null
 
   const sourceTag =
-    payload.source === 'hover' ? 'Smart hover' : payload.source === 'ee2-ctrl-d' ? 'EE2 Sidecar · Ctrl+D' : 'Inspect · Ctrl+C'
+    payload.source === 'hover' ? 'Inspect · Shift+F8' : payload.source === 'ee2-ctrl-d' ? 'EE2 Sidecar · Ctrl+D' : 'Inspect · Ctrl+C'
 
   return (
     <div ref={frameRef} className={`bubble-frame side-${payload.side} kind-${payload.kind}`}>

@@ -60,6 +60,12 @@ export type UiCommand =
 
 /** Renderer -> main request/response IPC handlers. */
 export interface Invokes {
+  'ui:fullscreen': (on:boolean)=>void
+  'economy:explore': (request:import('./economy').EconomyRequest)=>import('./economy').EconomyResponse
+  'trade:open': (url:string)=>void
+  'checks:clear': ()=>void
+  'journey:pick': ()=>string|null
+  'journey:reset': ()=>void
   'state:get': () => AppState
   'ui:tab': (tab: Tab) => void
   'ui:buildSubTab': (subTab: BuildSubTab) => void

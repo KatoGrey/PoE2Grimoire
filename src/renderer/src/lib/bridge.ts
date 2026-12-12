@@ -74,6 +74,8 @@ export function ascendancyBgUrl(ascendancy?: string, heroImage?: string): string
 }
 
 const FALLBACK_STATE: AppState = {
+  fullscreen:false,
+  recentChecks:[],
   settings: DEFAULT_SETTINGS,
   library: [],
   tab: 'library',

@@ -9,14 +9,14 @@ export function InlayControls({ state, openSettings }: { state: AppState; openSe
       <button
         type="button"
         aria-pressed={settings.inlay.hover}
-        title="Read visible English tooltips locally when you pause over an item in PoE 2"
+        title="Enable Shift+F8 to read one visible English tooltip locally"
         onClick={() => void poe2.invoke('inlay:toggle', 'hover')}
       >
         <svg viewBox="0 0 24 16" width="18" height="15" fill="none" stroke="currentColor" strokeWidth="1.6">
           <path d="M1 8Q12 -6 23 8Q12 22 1 8Z" />
           <circle cx="12" cy="8" r="3" />
         </svg>{' '}
-        Smart hover <b>{settings.inlay.hover ? 'On' : 'Off'}</b>
+        Inspect <b>{settings.inlay.hover ? 'Shift+F8' : 'Off'}</b>
       </button>
       <button
         type="button"

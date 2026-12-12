@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { TAB_LABELS, TAB_ORDER, tabForDigit } from '@shared/tabs'
+import { TAB_LABELS, TAB_ORDER, TOOL_ORDER, tabForDigit } from '@shared/tabs'
+import { Economy } from '@r/views/Economy'
+import { Journey } from '@r/views/Journey'
+import { Trade } from '@r/views/Trade'
+import { Home } from '@r/views/Home'
+import { Stash } from '@r/views/Stash'
+import { Sigil } from '@r/components/Sigil'
+import './styles/workspace.css'
 import type { Tab } from '@shared/types'
 import { Toasts } from '@r/components/Toasts'
 import { InlayControls } from '@r/components/InlayControls'
@@ -184,7 +191,7 @@ export function App() {
           setSettingsOpen(false)
         } else if (isEditableTarget(document.activeElement)) {
           ;(document.activeElement as HTMLElement).blur()
-        } else if (state?.settings.mode === 'overlay') {
+        } else if (state?.fullscreen || state?.settings.mode === 'overlay') {
           e.preventDefault()
           void poe2.invoke('ui:toggle')
         }
@@ -192,11 +199,11 @@ export function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [paletteOpen, settingsOpen, state?.settings.mode])
+  }, [paletteOpen, settingsOpen, state?.settings.mode, state?.fullscreen])
 
   // Docked overlay width resize dragging
   const startEdgeResize = (e: React.MouseEvent): void => {
-    if (!state || state.settings.mode !== 'overlay' || state.wide) return
+    if (!state || state.fullscreen || state.settings.mode !== 'overlay' || state.wide) return
     e.preventDefault()
     const startX = e.screenX
     const startW = state.settings.panelWidth
@@ -236,12 +243,13 @@ export function App() {
   }
 
   const { settings, tab, companion, hudOn, pins, game, ee2, hotkeyErrors, wide } = state
-  const isOverlay = settings.mode === 'overlay'
+  const isOverlay = state.fullscreen || settings.mode === 'overlay'
   const modalOpen = paletteOpen || settingsOpen
   const hasSettingsAlert = ee2.conflicts.length > 0 || hotkeyErrors.length > 0
 
   const shellClasses = [
     'codex-shell',
+    state.fullscreen ? 'gr-full' : '',
     isOverlay ? `dock-${settings.dock}` : 'mode-window',
     exiting ? 'exiting' : ''
   ]
@@ -265,7 +273,7 @@ export function App() {
       <span className="codex-corner-br" aria-hidden="true" />
 
       {/* Resize edge when docked in overlay mode */}
-      {isOverlay && !wide && (
+      {isOverlay && !state.fullscreen && !wide && (
         <div
           className={`codex-resize-edge ${settings.dock === 'right' ? 'edge-left' : 'edge-right'}`}
           onMouseDown={startEdgeResize}
@@ -279,11 +287,15 @@ export function App() {
           <WraeclastCrest />
           <div className="codex-title-wrap">
             <span className="codex-title">PoE2Grimoire</span>
-            <span className="codex-subtitle">Wraeclast Overlay</span>
+            <span className="codex-subtitle">{state.fullscreen?'Fullscreen companion':'Wraeclast Overlay'}</span>
           </div>
         </div>
 
         <div className="codex-actions">
+          <button className="chrome-btn expand-gr" type="button" onClick={()=>void poe2.invoke('ui:fullscreen',!state.fullscreen)}
+            title={state.fullscreen?'Return to previous layout':'Fullscreen companion ('+settings.hotkeys.workspace+')'}>
+            <Sigil name={state.fullscreen?'collapse':'expand'}/><span>{state.fullscreen?'Restore':'Fullscreen'}</span>
+          </button>
           <button
             type="button"
             className={`chrome-btn ${companion.visible ? 'active' : ''}`}
@@ -368,7 +380,7 @@ export function App() {
       {/* Primary Top Navigation Bar */}
       <div className="codex-nav-bar">
         <nav className="codex-tabs" role="tablist" aria-label="Main Navigation">
-          {TAB_ORDER.map((id, idx) => (
+          {[...TOOL_ORDER,...TAB_ORDER].map((id) => (
             <button
               key={id}
               type="button"
@@ -376,10 +388,10 @@ export function App() {
               aria-selected={tab === id}
               className={`codex-tab ${tab === id ? 'active' : ''}`}
               onClick={() => switchTab(id)}
-              title={`${TAB_LABELS[id]} (Ctrl+${idx + 1})`}
+              title={`${TAB_LABELS[id]} (Ctrl+${[...TAB_ORDER,...TOOL_ORDER].indexOf(id)+1})`}
             >
-              <span>{TAB_LABELS[id]}</span>
-              <span className="codex-tab-key">{idx + 1}</span>
+              <Sigil name={id}/><span>{TAB_LABELS[id]}</span>
+              <span className="codex-tab-key">{[...TAB_ORDER,...TOOL_ORDER].indexOf(id)+1}</span>
             </button>
           ))}
         </nav>
@@ -410,6 +422,11 @@ export function App() {
 
       {/* Active View Body */}
       <main className="codex-body">
+        {tab==='home' && <Home state={state} go={switchTab}/>}
+        {tab==='trade' && <Trade state={state}/>}
+        {tab==='journey' && <Journey state={state}/>}
+        {tab==='market' && <Economy state={state}/>}
+        {tab==='stash' && <Stash state={state}/>}
         {tab === 'library' && <Library state={state} />}
         {tab === 'build' && <Build state={state} />}
         {tab === 'guide' && <WebPane which="guide" state={state} occluded={modalOpen} />}

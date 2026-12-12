@@ -1,0 +1,752 @@
+import { useEffect, useRef, useState } from 'react'
+import { Art } from '@r/components/Art'
+import { formatRelativeTime, poe2, resolveOverlayBuildMeta } from '@r/lib/bridge'
+import type { AppState } from '@shared/types'
+import type { BubblePayload, Poe2BuildSheet } from '@shared/poe2-types'
+import {
+  checkDetails,
+  filterChecks,
+  gearPlan,
+  listingSummary,
+  loadTargets,
+  officialSearch,
+  quoteRange,
+  statSearch,
+  tradePage,
+  type CheckFilter,
+  type TradeTarget
+} from '@shared/trade'
+import '../styles/trade.css'
+
+const TARGET_KEY = 'grimoire.trade.targets.v1'
+const sections = ['Recent', 'Upgrades', 'Saved', 'Compare'] as const
+const filters: [CheckFilter, string][] = [
+  ['all', 'All checks'],
+  ['quoted', 'With price'],
+  ['equipment', 'Equipment'],
+  ['upgrade', 'Upgrades'],
+  ['craft', 'Craft'],
+  ['sidegrade', 'Sidegrades'],
+  ['sell', 'Skip / sell'],
+  ['gem', 'Gems'],
+  ['waystone', 'Waystones'],
+  ['inlay', 'Market']
+]
+const amount = (n: number) => n.toLocaleString('en-US', { maximumSignificantDigits: 5 })
+const range = (low: number, high: number, unit: string) =>
+  (low === high ? amount(low) : amount(low) + ' – ' + amount(high)) + ' ' + unit
+
+function Scales() {
+  return (
+    <svg
+      width="42"
+      height="42"
+      viewBox="0 0 48 48"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path strokeOpacity=".43" d="M24 2 45 15v18L24 46 3 33V15Z" />
+      <path d="m24 7 3 4-3 4-3-4zM24 15v18m-6 3 6-4 6 4M7 15l14-4m6 0 14 4M7 26l5-12 5 12m14 0 5-12 5 12" />
+      <path fill="currentColor" fillOpacity=".32" d="M5 26h14q-7 10-14 0Zm24 0h14q-7 10-14 0Z" />
+    </svg>
+  )
+}
+
+interface Actions {
+  league: string
+  copy: (value: string) => void
+  open: (url: string) => void
+  save: (term: string, notes: string, league: string) => void
+}
+
+function SearchActions({
+  term,
+  notes,
+  actions,
+  league = actions.league
+}: {
+  term: string
+  notes: string
+  actions: Actions
+  league?: string
+}) {
+  return (
+    <>
+      <div className="tr-term">
+        <span>Search for</span>
+        <strong className="selectable">{term}</strong>
+      </div>
+      <div className="tr-row">
+        <button className="btn btn-primary" onClick={() => actions.copy(term)}>
+          Copy term
+        </button>
+        <button className="btn" onClick={() => actions.save(term, notes, league)}>
+          Save target
+        </button>
+        <button
+          className="btn btn-ghost"
+          onClick={() => actions.open(tradePage(league))}
+          title={'Open the official trade page for ' + league + ' and paste your term'}
+        >
+          Trade site ↗
+        </button>
+      </div>
+    </>
+  )
+}
+
+function JournalEntry({ check, actions, first }: { check: BubblePayload; actions: Actions; first: boolean }) {
+  const d = checkDetails(check)
+  const price = check.price
+  const quote = quoteRange(price)
+  const total = quote && range(quote.totalLow, quote.totalHigh, quote.unit)
+  const raw =
+    check.kind === 'equipment'
+      ? check.verdict.item.raw
+      : check.kind === 'waystone'
+        ? check.verdict.waystone.raw
+        : check.kind === 'gem'
+          ? check.entry.raw
+          : ''
+  const icon = check.kind === 'inlay' ? check.hint.icon : check.icon
+  const notes = [d.name !== d.term && d.name, ...d.mods].filter(Boolean).join('\n')
+  return (
+    <details className="tr-item" open={first}>
+      <summary>
+        <Art icon={icon} name={d.name} size={34} gear={check.kind !== 'gem'} />
+        <span className="tr-label">
+          <b>{d.name}</b>
+          <small title={new Date(check.at).toLocaleString()}>
+            {check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'} · {formatRelativeTime(check.at)}
+          </small>
+        </span>
+        <span className="tr-flag" data-result={d.badge}>
+          {d.badge}
+          {total && <strong>{total}</strong>}
+        </span>
+      </summary>
+      <div className="tr-detail">
+        <strong>{d.headline}</strong>
+        {d.advice.map((line, i) => (
+          <div key={i}>{line}</div>
+        ))}
+        {price && (
+          <div className="tr-quote">
+            <small>
+              poe.ninja · {price.league} · {price.fetched ? formatRelativeTime(price.fetched) : 'Estimate'}
+            </small>
+            {quote ? (
+              <>
+                <b>{range(quote.low, quote.high, quote.unit)} each</b>
+                {quote.count > 1 && (
+                  <span>
+                    Stack of {quote.count} · {total}
+                  </span>
+                )}
+              </>
+            ) : price.status === 'loading' ? (
+              'Checking price…'
+            ) : price.status === 'unavailable' ? (
+              'Market unavailable'
+            ) : (
+              'No estimate in this league'
+            )}
+          </div>
+        )}
+        {d.mods.length > 0 && (
+          <div className="tr-lines">
+            {d.mods.map((mod, i) => (
+              <button
+                key={i}
+                onClick={() => actions.copy(statSearch(mod))}
+                title={'Copy “' + statSearch(mod) + '”'}
+              >
+                {mod}
+              </button>
+            ))}
+          </div>
+        )}
+        <SearchActions term={d.term} actions={actions} notes={notes} league={price?.league} />
+        {raw && (
+          <button className="btn btn-ghost btn-sm" onClick={() => actions.copy(raw)}>
+            Copy original item text
+          </button>
+        )}
+      </div>
+    </details>
+  )
+}
+
+function Journal({ state, actions, clear }: { state: AppState; actions: Actions; clear: () => void }) {
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<CheckFilter>('all')
+  const [confirm, setConfirm] = useState(false)
+  const checks = state.recentChecks ?? []
+  const rows = filterChecks(checks, query, filter)
+  return (
+    <section className="tr-panel tr-recent">
+      <div className="tr-heading">
+        <h3>Recent checks</h3>
+        <span>
+          {rows.length} / {checks.length}
+        </span>
+        {!!checks.length && (
+          <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(!confirm)}>
+            {confirm ? 'Cancel' : 'Clear'}
+          </button>
+        )}
+      </div>
+      {confirm && !!checks.length && (
+        <div className="tr-row tr-confirm">
+          Clear all {checks.length} checks?
+          <button
+            className="btn btn-danger"
+            onClick={() => {
+              setConfirm(false)
+              clear()
+            }}
+          >
+            Clear history
+          </button>
+        </div>
+      )}
+      {checks.length ? (
+        <>
+          <div className="tr-filters">
+            <input
+              className="field-input"
+              type="search"
+              aria-label="Search recent checks"
+              placeholder="Name, mod or verdict"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <select
+              className="field-select"
+              aria-label="Filter checks"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as CheckFilter)}
+            >
+              {filters.map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {!rows.length && (
+            <div className="tr-empty">
+              No matching checks.
+              <button
+                className="btn"
+                onClick={() => {
+                  setFilter('all')
+                  setQuery('')
+                }}
+              >
+                Reset filters
+              </button>
+            </div>
+          )}
+          <div className="tr-list">
+            {rows.map((check, i) => (
+              <JournalEntry key={check.id} check={check} first={!i} actions={actions} />
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="tr-empty">
+          <kbd>Ctrl + C</kbd>
+          <strong>Inspect an item in Path of Exile 2</strong>
+          {state.settings.ee2.watchClipboard
+            ? 'Point at an item and copy it in game. Your last 40 checks stay here for this session.'
+            : 'Turn on clipboard checks in Settings to log copied items.'}
+          {!state.following && <span>Follow a build for gear verdicts and gem advice.</span>}
+          {!state.settings.inlay.prices && <span>Enable prices for supported currency and unique estimates.</span>}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
+  const key = state.following?.key ?? state.activeKey ?? state.library.find((e) => e.hasBuild)?.key
+  const { entry, variantIndex } = resolveOverlayBuildMeta(state.library, state.following, key)
+  const [sheet, setSheet] = useState<Poe2BuildSheet | null>()
+  const [pendingOnly, setPendingOnly] = useState(true)
+  useEffect(() => {
+    setSheet(undefined)
+    if (!key) return
+    let active = true
+    void poe2
+      .invoke('build:get', key, variantIndex)
+      .then((next) => {
+        if (active) setSheet(next)
+      })
+      .catch(() => {
+        if (active) setSheet(null)
+      })
+    return () => {
+      active = false
+    }
+  }, [key, variantIndex, entry?.capturedAt, state.gameData.updatedAt])
+
+  const plans = [...(sheet?.gear ?? []), ...(sheet?.jewels ?? [])]
+    .map(gearPlan)
+    .filter((plan) => plan !== null)
+    .filter(({ item }) => !pendingOnly || !entry?.checkedGear[variantIndex + ':' + item.slot])
+  return (
+    <section className="tr-panel tr-upgrades">
+      <div className="tr-heading">
+        <h3>Build upgrades</h3>
+        {sheet && (
+          <label className="tr-toggle">
+            <input
+              className="poe-check"
+              type="checkbox"
+              checked={pendingOnly}
+              onChange={(e) => setPendingOnly(e.target.checked)}
+            />
+            Still needed
+          </label>
+        )}
+      </div>
+      {sheet ? (
+        <>
+          <div className="tr-build">
+            <b>{entry?.customName || sheet.title}</b>
+            <small>{sheet.variantName} · Maxroll priorities</small>
+          </div>
+          {!plans.length && (
+            <div className="tr-empty">
+              {pendingOnly ? 'No pending gear in this variant.' : 'No gear targets in this variant.'}
+            </div>
+          )}
+          <div className="tr-list">
+            {plans.map(({ item, term, required, optional }, index) => {
+              const mods = required.length || optional.length ? [] : item.explicits
+              const notes = [item.slotLabel, ...required, ...optional.map((x) => 'Optional · ' + x), ...mods].join(
+                '\n'
+              )
+              const equipped = item.slot !== 'Jewel' && state.character.equipped[item.slot]
+              return (
+                <details className="tr-item" key={sheet.key + variantIndex + item.slot + index} open={!index}>
+                  <summary>
+                    <Art icon={item.icon} name={term} size={34} gear />
+                    <span className="tr-label">
+                      <small>{item.slotLabel}</small>
+                      <b>{term}</b>
+                    </span>
+                    {required.length > 0 && <span className="tr-flag">{required.length} required</span>}
+                  </summary>
+                  <div className="tr-detail">
+                    {equipped && <div>Equipped · {equipped.name || equipped.baseType}</div>}
+                    {item.notes && <div>{item.notes}</div>}
+                    {(
+                      [
+                        ['Required', required],
+                        ['Optional', optional],
+                        ['Example rolls', mods]
+                      ] as const
+                    ).map(
+                      ([title, stats]) =>
+                        stats.length > 0 && (
+                          <div className="tr-lines" key={title}>
+                            <small>{title}</small>
+                            {stats.map((text, i) => (
+                              <button
+                                key={i}
+                                title={'Copy “' + statSearch(text) + '”'}
+                                onClick={() => actions.copy(statSearch(text))}
+                              >
+                                {text}
+                              </button>
+                            ))}
+                          </div>
+                        )
+                    )}
+                    <SearchActions term={term} actions={actions} notes={notes} />
+                  </div>
+                </details>
+              )
+            })}
+          </div>
+        </>
+      ) : key && sheet === undefined ? (
+        <div className="tr-empty">Loading gear…</div>
+      ) : (
+        <div className="tr-empty">
+          <strong>Shop from a Maxroll build</strong>
+          Follow a build to see target bases, required stats and optional rolls.
+          <button className="btn" onClick={() => void poe2.invoke('ui:tab', 'library')}>
+            Open library
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Saved({
+  actions,
+  targets,
+  persist
+}: {
+  actions: Actions
+  targets: TradeTarget[]
+  persist: (next: TradeTarget[], message: string) => boolean
+}) {
+  const [draft, setDraft] = useState<TradeTarget>()
+  const [confirmId, setConfirmId] = useState('')
+  const [query, setQuery] = useState('')
+  const bookmark = officialSearch(draft?.url ?? '')
+  const badLink = !!draft?.url.trim() && !bookmark
+  const visible = targets.filter((t) =>
+    [t.league, t.term, t.notes].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  )
+  return (
+    <section className="tr-panel tr-saved">
+      <div className="tr-heading">
+        <h3>Saved targets</h3>
+        <span>{targets.length}</span>
+        {!draft && (
+          <button
+            className="btn btn-sm"
+            onClick={() => setDraft({ id: '', term: '', notes: '', league: actions.league, url: '' })}
+          >
+            + New
+          </button>
+        )}
+      </div>
+      {draft ? (
+        <form
+          className="tr-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!draft.term.trim() || badLink) return
+            const entry = {
+              id: draft.id || crypto.randomUUID(),
+              term: draft.term.trim(),
+              notes: draft.notes.trim(),
+              league: bookmark?.league || draft.league,
+              url: bookmark?.url || ''
+            }
+            if (persist([entry, ...targets.filter((t) => t.id !== entry.id)], 'Target saved')) {
+              setQuery('')
+              setDraft(undefined)
+            }
+          }}
+        >
+          <label>
+            Item or base
+            <input
+              className="field-input"
+              required
+              maxLength={160}
+              value={draft.term}
+              placeholder="Ruby Ring"
+              onChange={(e) => setDraft({ ...draft, term: e.target.value })}
+            />
+          </label>
+          <label>
+            Stats and budget
+            <textarea
+              className="field-textarea"
+              rows={3}
+              maxLength={4000}
+              value={draft.notes}
+              placeholder="85 life, cold resistance, up to 12 ex"
+              onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+            />
+          </label>
+          <label>
+            Official search link · optional
+            <input
+              className="field-input"
+              maxLength={800}
+              value={draft.url}
+              aria-invalid={badLink}
+              placeholder="https://www.pathofexile.com/trade2/search/…"
+              onChange={(e) => setDraft({ ...draft, url: e.target.value })}
+            />
+          </label>
+          {badLink ? (
+            <small className="tr-error">Paste the PoE 2 results page ending in a search ID.</small>
+          ) : (
+            <small>League · {bookmark?.league || draft.league}</small>
+          )}
+          <div className="tr-row">
+            <button type="submit" className="btn btn-primary" disabled={badLink || !draft.term.trim()}>
+              Save target
+            </button>
+            <button type="button" className="btn" onClick={() => setDraft(undefined)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : !targets.length ? (
+        <div className="tr-empty">
+          <strong>Keep a shortlist on this device</strong>
+          Save an item from your checks or build. Add an official results link to reopen the same search later.
+        </div>
+      ) : (
+        <>
+          <input
+            type="search"
+            className="field-input tr-find"
+            aria-label="Search saved targets"
+            placeholder="Item, stat or league"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {!visible.length && <div className="tr-empty">No matching targets.</div>}
+          <div className="tr-list">
+            {visible.map((t) => (
+              <details className="tr-item" key={t.id}>
+                <summary>
+                  <span className="tr-label">
+                    <b>{t.term}</b>
+                    <small>{t.league}</small>
+                  </span>
+                  {t.url && <span className="tr-flag">Linked</span>}
+                </summary>
+                <div className="tr-detail">
+                  {t.notes && <div className="tr-notes selectable">{t.notes}</div>}
+                  <div className="tr-row">
+                    <button className="btn btn-primary" onClick={() => actions.copy(t.term)}>
+                      Copy term
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() => actions.open(officialSearch(t.url)?.url || tradePage(t.league))}
+                    >
+                      {t.url ? 'Open search ↗' : 'Trade site ↗'}
+                    </button>
+                    <button
+                      className="btn btn-ghost"
+                      onClick={() => {
+                        setDraft(t)
+                        setConfirmId('')
+                      }}
+                    >
+                      Edit
+                    </button>
+                    {confirmId === t.id ? (
+                      <>
+                        <button
+                          className="btn btn-danger"
+                          onClick={() => {
+                            if (
+                              persist(
+                                targets.filter((x) => x.id !== t.id),
+                                'Target removed'
+                              )
+                            )
+                              setConfirmId('')
+                          }}
+                        >
+                          Confirm removal
+                        </button>
+                        <button className="btn btn-ghost" onClick={() => setConfirmId('')}>
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button className="btn btn-ghost" onClick={() => setConfirmId(t.id)}>
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </details>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+function Compare() {
+  const [prices, setPrices] = useState('')
+  const [quantity, setQuantity] = useState('1')
+  const [unit, setUnit] = useState('ex')
+  const summary = listingSummary(prices, quantity)
+  return (
+    <section className="tr-panel tr-compare">
+      <div className="tr-heading">
+        <h3>Compare listings</h3>
+        <button
+          className="btn btn-sm btn-ghost"
+          onClick={() => {
+            setPrices('')
+            setQuantity('1')
+          }}
+        >
+          Reset
+        </button>
+      </div>
+      <div className="tr-form">
+        <label>
+          Asking prices per item
+          <input
+            className="field-input"
+            placeholder="8, 9, 9.5, 12"
+            maxLength={600}
+            value={prices}
+            onChange={(e) => setPrices(e.target.value)}
+          />
+        </label>
+        <div className="tr-pair">
+          <label>
+            Currency
+            <select className="field-select" value={unit} onChange={(e) => setUnit(e.target.value)}>
+              <option value="ex">Exalted</option>
+              <option value="div">Divine</option>
+              <option value="c">Chaos</option>
+              <option value="regal">Regal</option>
+            </select>
+          </label>
+          <label>
+            Quantity
+            <input
+              className="field-input"
+              type="number"
+              min="1"
+              step="1"
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+            />
+          </label>
+        </div>
+        {summary ? (
+          <div className="tr-quote num" aria-live="polite">
+            <small>
+              {summary.count} listing{summary.count === 1 ? '' : 's'} · {range(summary.min, summary.max, unit)}
+            </small>
+            <b>
+              Median · {amount(summary.median)} {unit} each
+            </b>
+            <span>
+              At the median · {amount(summary.total)} {unit} for {quantity}
+            </span>
+          </div>
+        ) : (
+          <small className={prices.trim() ? 'tr-error' : ''}>
+            {prices.trim()
+              ? 'Use positive prices and a whole quantity.'
+              : 'Enter prices in one currency, separated by spaces or commas.'}
+          </small>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export function Trade({ state }: { state: AppState }) {
+  const [section, setSection] = useState<(typeof sections)[number]>('Recent')
+  const [status, setStatus] = useState('')
+  const scroll = useRef<HTMLDivElement>(null)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const [targets, setTargets] = useState(() => {
+    try {
+      return loadTargets(localStorage.getItem(TARGET_KEY))
+    } catch {
+      return []
+    }
+  })
+  const notify = (message: string) => {
+    clearTimeout(timer.current)
+    setStatus(message)
+    timer.current = setTimeout(() => setStatus(''), 3200)
+  }
+  const persist = (next: TradeTarget[], message: string) => {
+    try {
+      localStorage.setItem(TARGET_KEY, JSON.stringify(next))
+      setTargets(next)
+      notify(message)
+      return true
+    } catch {
+      notify('Could not save targets on this device.')
+      return false
+    }
+  }
+  const actions: Actions = {
+    league:
+      state.inlayStatus?.league ||
+      state.settings.inlay.league ||
+      state.ee2.config?.leagueId ||
+      state.character.league ||
+      'Standard',
+    copy: (text) =>
+      void poe2.invoke('app:copy', text).then(
+        () => notify('Copied to clipboard'),
+        () => notify('Copy failed')
+      ),
+    open: (url) => {
+      if (!url) return notify('Check the league name in Settings.')
+      void poe2.invoke('trade:open', url).catch(() => notify('Could not open the trade site.'))
+    },
+    save: (term, notes, league) => {
+      if (targets.some((t) => t.league === league && t.term === term && t.notes === notes)) {
+        notify('Already in saved targets')
+        return
+      }
+      persist([{ term, notes, league, id: crypto.randomUUID(), url: '' }, ...targets], 'Added to saved targets')
+    }
+  }
+
+  return (
+    <div className="trade-view">
+      <div className="tr-head">
+        <Scales />
+        <div>
+          <h2>Trade desk</h2>
+          <small>{actions.league}</small>
+        </div>
+        <button className="btn btn-primary" onClick={() => actions.open(tradePage(actions.league))}>
+          PoE 2 Trade ↗
+        </button>
+      </div>
+      <nav aria-label="Trade tools" className="tr-tabs">
+        {sections.map((name) => (
+          <button
+            key={name}
+            aria-pressed={section === name}
+            onClick={() => {
+              setSection(name)
+              scroll.current?.scrollTo(0, 0)
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
+      <div className="tr-scroll" ref={scroll}>
+        <div className="tr-grid" data-active={section}>
+          <Journal
+            state={state}
+            actions={actions}
+            clear={() => void poe2.invoke('checks:clear').catch(() => notify('Could not clear history.'))}
+          />
+          <Upgrades state={state} actions={actions} />
+          <div className="tr-tools">
+            <Saved actions={actions} targets={targets} persist={persist} />
+            <Compare />
+          </div>
+        </div>
+        <div className="tr-help">
+          Copy a term and paste it on the official trade site. Estimates can differ from listings and sale prices.
+        </div>
+      </div>
+      <div className="tr-status" role="status">
+        {status}
+      </div>
+    </div>
+  )
+}

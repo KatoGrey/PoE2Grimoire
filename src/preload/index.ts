@@ -3,6 +3,12 @@ import type { InvokeName, Poe2Bridge, Pushes, RendererPage } from '@shared/ipc'
 
 const INVOKE_ALLOW: Record<InvokeName, true> = {
   'state:get': true,
+  'ui:fullscreen': true,
+  'economy:explore': true,
+  'trade:open': true,
+  'checks:clear': true,
+  'journey:pick': true,
+  'journey:reset': true,
   'ui:tab': true,
   'ui:buildSubTab': true,
   'ui:keyboard': true,

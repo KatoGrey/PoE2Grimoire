@@ -7,12 +7,11 @@ export class HoverReader {
   private child?: ChildProcessWithoutNullStreams
   private interval?: NodeJS.Timeout
   private anchor?: Point
-  private since = 0
-  private readAt = 0
+  private held = false
   private pending?: { point: Point; at: number }
   constructor(
     private path: string,
-    private delay: number,
+    private inspectHeld: () => boolean,
     private cursor: () => Point | undefined,
     private hide: () => void,
     private accept: (p: Point, lines: TextLine[]) => void,
@@ -20,25 +19,28 @@ export class HoverReader {
   ) {}
 
   start() {
-    this.status('Waiting for game')
-    this.interval = setInterval(() => this.poll(), 85)
+    this.status('Ready · Shift+F8')
+    this.held = this.inspectHeld()
+    this.interval = setInterval(() => this.poll(), 32)
   }
   private poll() {
+    const down = this.inspectHeld()
+    const pressed = down && !this.held
+    this.held = down
+    if (!pressed && !this.anchor && !this.pending) return
     const p = this.cursor(),
       now = Date.now()
     if (!p || !this.anchor || Math.hypot(p.x - this.anchor.x, p.y - this.anchor.y) > 7) {
       if (this.anchor) this.hide()
-      this.anchor = p
-      this.since = now
-      this.readAt = 0
-      if (!p) return
+      this.anchor = undefined
     }
     if (this.pending && now - this.pending.at > 6000) {
       this.stop()
       this.status('Reader timed out')
       return
     }
-    if (!this.anchor || this.pending || now - this.since < this.delay || now - this.readAt < 2100) return
+    if (!p || !pressed || this.pending) return
+    this.anchor = p
     if (!this.child) {
       const child = spawn(this.path, [], { windowsHide: true })
       this.child = child
@@ -74,7 +76,6 @@ export class HoverReader {
       this.status('Ready')
     }
     this.pending = { point: this.anchor, at: now }
-    this.readAt = now
     this.child.stdin.write('read\n')
   }
   stop() {

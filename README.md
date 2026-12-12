@@ -6,15 +6,23 @@
 
 ## Features
 
-### Smart hover, icons and prices
+### Fullscreen companion and in-game tools
 
-Use **Smart hover** in the `G` companion or `F6` panel, then close the panel and pause over an English tooltip in PoE 2. The card lets clicks pass through and disappears when you move away. Both switches are saved across restarts.
+Press **Ctrl+F6** to open Home on the game display. Press it again to hide the companion. **F6** opens your usual dock or window. Use the expand and restore controls to keep the current tab when changing layouts.
 
-- **Skills and supports** show Maxroll artwork and socket order for the current step. Hover a linked support to see the skills that use it. Gear can show slot notes and stat priorities. Copy the item with `Ctrl+C` for a full modifier comparison.
-- **Prices** shows estimates for supported currency and listed uniques from [poe.ninja](https://poe.ninja/docs/api). Choose the league beside the switches in `F6`. By default it follows Exiled Exchange 2, then your saved character league, then Standard. Some leagues have no rates. Use `Ctrl+D` in EE2 to check specific rolls or rare items.
-- **Settings → Hover** controls the delay, build hints, adaptive placement and prices. Placement uses game bounds, Windows scaling, nearby text and open Grimoire windows. Drag the companion to override its default position.
-- **Smart hover starts off.** When enabled, Windows OCR reads a crop near the pointer while the game is in front. The reader keeps images in memory only. The app matches text locally against the build, game data and public league prices. It downloads artwork from Maxroll and caches price categories for an hour. The price service receives league and category requests only.
-- A hidden, cropped or stylized title can be missed or misread. Use `Ctrl+C` for an exact copy, including stack size. This works with Smart hover off while the clipboard watcher is enabled.
+- **Home** shows your active Maxroll step, linked supports with completion checks, gear goals, upcoming passives and recent item checks.
+- **Market** lets you browse 24 categories of [poe.ninja](https://poe.ninja/docs/api) estimates, compare trends and convert stacks. Star items in one category and select **Pin to HUD** to follow up to six prices while playing. Choose **Shared price league** to override the default from Exiled Exchange 2, your saved character or Standard. Some leagues have no prices. The app caches categories for an hour and labels stale results.
+- **Trade** keeps up to 40 recent item checks for the current session. Save upgrade targets, compare prices and open official PoE 2 listings in your browser. Use EE2 for roll-specific price checks.
+- **Journey → Enable tracking** reads zone changes, level notices and deaths from the local English `Client.txt`. Pin your session to see zone reminders. Confirm levels manually because notices can include party members. The 21 campaign reward checks are manual. The tracker keeps chat text and player names out of session history.
+- **Stash** values currency counts you enter, keeps snapshots for each league and provides copyable searches. It does not sign into your account or read stash tabs.
+
+### Inspect a tooltip
+
+Turn on **Inspect** in the `G` companion or `F6` panel. Hover a visible English tooltip and press **Shift+F8**. Windows OCR reads one crop near the pointer on demand. The card lets clicks pass through and disappears when you move away. Toggle **Prices** independently for supported currencies and listed uniques.
+
+- Skills and supports show Maxroll artwork and socket order for your current step. Inspect a support for the skills that use it or a piece of gear for slot priorities. For exact modifiers or stack sizes use `Ctrl+C`, which also works with Inspect off when clipboard checks are enabled.
+- **Settings → Hover** controls inspection, build hints, adaptive placement and prices. Placement uses game bounds, Windows scaling, nearby text and open Grimoire windows. Drag the companion to override its default position.
+- The reader keeps crops in memory and matches text locally. Hidden or stylized names can be misread. Only the league and category are needed for price requests. In line with [GGG’s overlay policy](https://www.pathofexile.com/developer/docs#policy), screen and clipboard text reads require a manual inspection, copy or price-check keypress.
 
 ### 1. Live Skills (`G`) & Passives (`P`) Companion Drawer
 - Automatically opens beside Path of Exile 2's in-game Skills (`G`) or Passive Tree (`P`) panel using passive key-edge detection (only while PoE 2 is foreground and chat-safe).
@@ -56,6 +64,8 @@ PoE2Grimoire never binds or intercepts Exiled Exchange 2's default hotkeys (`Ctr
 | Hotkey | Action |
 | --- | --- |
 | `F6` | Toggle main PoE2Grimoire overlay panel |
+| `Ctrl+F6` | Open fullscreen Home or hide the fullscreen companion |
+| `Shift+F8` | Inspect the visible English tooltip once when Inspect is enabled |
 | `F7` | Toggle floating HUD Pins |
 | `Shift+F6` | Open overlay directly into Quick Search (`Ctrl+K`) |
 | `Ctrl+F7` | Toggle Peek click-through mode (hold Peek key to interact) |
@@ -65,9 +75,10 @@ PoE2Grimoire never binds or intercepts Exiled Exchange 2's default hotkeys (`Ctr
 | `Ctrl+C` / `Ctrl+Alt+C` | Inspect any Item, Skill/Support/Uncut Gem, or Waystone (passive clipboard watch) |
 | `Ctrl+K` | Global Search inside the overlay (builds, skills, supports, uniques, notables, runes, anoints) |
 | `Ctrl+1` – `Ctrl+4` | Switch main overlay tabs (Library, Build, Guide, Maxroll) |
+| `Ctrl+5` – `Ctrl+9` | Switch tools (Home, Market, Trade, Journey, Stash) |
 | `Esc` | Dismiss Companion drawer or hide docked overlay |
 
-All overlay and companion hotkeys are customizable in Settings.
+Use Settings to change overlay shortcuts. Inspect and the numbered tab shortcuts are fixed.
 
 ---
 
@@ -82,7 +93,7 @@ All overlay and companion hotkeys are customizable in Settings.
 
 ## Building & Testing from Source
 
-Requires **Windows 10/11 (64-bit)** and **Node.js 20+**. The build compiles the local tooltip reader with the Windows .NET Framework compiler and WinRT metadata. Smart hover uses Windows OCR with English language support.
+Requires **Windows 10/11 (64-bit)** and **Node.js 20+**. The build compiles the local tooltip reader with the Windows .NET Framework compiler and WinRT metadata. Inspect uses Windows OCR with English language support.
 
 ```bash
 # 1. Install dependencies

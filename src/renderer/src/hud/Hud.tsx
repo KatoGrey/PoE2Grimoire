@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
+import { useRates } from '@r/lib/quotes'
+import { watchQuotes } from '@shared/workspace'
+import { categories } from '@shared/economy'
 import type { HudUpdatePayload } from '@shared/ipc'
+import { formatElapsed, type JourneySnapshot } from '@shared/journey'
+import {useZoneTip} from '@r/lib/rewards'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import type { LibraryEntry, Pin } from '@shared/types'
 import {
@@ -128,7 +133,7 @@ export function Hud() {
           </div>
         )}
 
-        {pins.map((pin) => (
+        {pins.map((pin) => pin.kind==='market'?<MarketPin key={pin.id} pin={pin} unpin={unlocked?()=>removePin(pin.id):undefined}/> : pin.kind === 'journey' ? <JourneyPin key={pin.id} build={appState?.following?.key} journey={appState?.journey} unpin={unlocked?()=>removePin(pin.id):undefined}/> : (
           <HudPinCard
             key={pin.id}
             pin={pin}
@@ -146,8 +151,45 @@ export function Hud() {
   )
 }
 
+function MarketPin({pin,unpin}:{pin:Extract<Pin,{kind:'market'}>; unpin?:()=>void}){
+  const {data,error}=useRates(pin.league,true,pin.category)
+  const rows=watchQuotes(pin,data)
+  return <section className="hud-card">
+    <header className="hud-card-head"><span className="hud-card-title">★ {categories[pin.category]}</span>
+    <span className="hud-card-right">{data?.status==='stale'?'Stale':'poe.ninja'}
+    {unpin&&<button className="hud-unpin-btn" onClick={unpin}>×</button>}</span></header>
+    <div className="hud-card-body">
+      {rows.map(r=><div key={r.id} style={{display:'flex',gap:7,alignItems:'center',marginBottom:4}}>
+        {r.icon&&<Art name={r.name} icon={r.icon} gear size={24}/>}<span>{[r.name,r.variant,r.corrupted?'Corrupted':''].filter(Boolean).join(' · ')}</span>
+        <b style={{marginLeft:'auto',color:'#a3dbc4'}}>{Number(r.price.toPrecision(4))} {data?.unit}</b>
+      </div>)}
+      {!rows.length&&<div>{data||error?'No estimates available':'Checking prices…'}</div>}
+      <div className="hud-muted">{pin.league} · Hourly estimates</div>
+    </div>
+  </section>
+}
+
+function JourneyPin({journey,unpin,build}:{journey?:JourneySnapshot; unpin?:()=>void;build?:string}){
+  const [now,setNow]=useState(Date.now)
+  useEffect(()=>{
+    if(!journey?.enteredAt) return
+    const timer=setInterval(()=>setNow(Date.now()),1000)
+    return ()=>clearInterval(timer)
+  },[journey?.enteredAt])
+  const reward=useZoneTip(journey?.status==='watching'&&journey.enteredAt?journey.zone:undefined,build)
+  return <section className="hud-card">
+    <header className="hud-card-head"><span className="hud-card-title">{journey?.status==='watching'&&journey.zone?(journey.enteredAt?'':'Last recorded · ')+journey.zone:'Journey'}</span>
+    <span className="hud-card-right">{journey?.enteredAt ? formatElapsed(now-journey.enteredAt) : journey?.status}
+    {unpin && <button className="hud-unpin-btn" onClick={unpin} title="Unpin journey">×</button>}</span></header>
+    <div className="hud-card-body">{journey?.status==='watching'?<>
+      <div className="hud-muted">{journey.areaLevel ? 'Area '+journey.areaLevel+' · ':''}{journey.visits} {journey.visits===1?'visit':'visits'} · {journey.deaths} {journey.deaths===1?'death':'deaths'}</div>
+      {reward && <div className="hud-note-body">{reward.tip} <b>{reward.reward}</b></div>}
+    </>:'Open Journey to connect Client.txt'}</div>
+  </section>
+}
+
 interface HudPinCardProps {
-  pin: Pin
+  pin: Exclude<Pin,{kind:'journey'|'market'}>
   entry?: LibraryEntry
   sheet: Poe2BuildSheet | null
   charLevel: number

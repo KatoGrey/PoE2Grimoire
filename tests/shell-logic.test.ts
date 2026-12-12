@@ -164,6 +164,7 @@ describe('normalizeSettings & patchSettings', () => {
   it('preserves EE2-safe default hotkeys and Wraeclast defaults on empty input', () => {
     const s = normalizeSettings({})
     expect(s.hotkeys).toEqual({
+      workspace: 'Ctrl+F6',
       toggleCodex: 'F6',
       toggleHud: 'F7',
       openSearch: 'Shift+F6',
@@ -476,6 +477,7 @@ describe('HotkeyManager EE2 deconfliction', () => {
       })
     }
     const mgr = new HotkeyManager(gs, {
+      workspace: vi.fn(),
       toggleCodex: vi.fn(),
       toggleHud: vi.fn(),
       openSearch: vi.fn(),
@@ -521,6 +523,7 @@ describe('HotkeyManager EE2 deconfliction', () => {
         })
       }
       const mgr = new HotkeyManager(gs, {
+        workspace: vi.fn(),
         toggleCodex: vi.fn(),
         toggleHud: vi.fn(),
         openSearch: vi.fn(),

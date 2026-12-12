@@ -29,7 +29,7 @@ export const POE2_ACCENTS: readonly Poe2Accent[] = [
   'ritual'
 ]
 
-export type Tab = 'library' | 'build' | 'guide' | 'browse'
+export type Tab = 'library' | 'build' | 'guide' | 'browse' | 'home' | 'market' | 'journey' | 'trade' | 'stash'
 
 export type BuildSubTab = 'gear' | 'skills' | 'tree' | 'plan' | 'notes'
 
@@ -165,6 +165,8 @@ export const DEFAULT_CHARACTER: Character = {
 /* ------------------------------------------------------------------ */
 
 export type Pin =
+  | { id:string; kind:'market'; league:string; category:import('./economy').EconomyCategory; watch:string[] }
+  | { id: string; kind: 'journey' }
   | { id: string; kind: 'skills'; guideKey: string; variant: number; stepIndex?: number }
   | { id: string; kind: 'gear'; guideKey: string; variant: number }
   | { id: string; kind: 'quests'; guideKey: string; variant: number }
@@ -176,6 +178,7 @@ export type Pin =
 /* ------------------------------------------------------------------ */
 
 export interface Hotkeys {
+  workspace: string
   /** Show/hide the main Codex overlay panel (default F6). */
   toggleCodex: string
   /** Show/hide the HUD pins window (default F7). */
@@ -224,6 +227,7 @@ export interface Ee2Settings {
 }
 
 export interface Settings {
+  journey: {enabled:boolean; path:string}
   inlay: { hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
   hotkeys: Hotkeys
   /** Only hold global hotkeys while Path of Exile 2 or PoE2Grimoire is foreground. */
@@ -276,8 +280,10 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  journey: {enabled:false,path:''},
   inlay: { hover: false, prices: true, guide: true, adaptive: true, delay: 480, league: '' },
   hotkeys: {
+    workspace: 'Ctrl+F6',
     toggleCodex: 'F6',
     toggleHud: 'F7',
     openSearch: 'Shift+F6',
@@ -373,6 +379,9 @@ export interface WebState {
 }
 
 export interface AppState {
+  fullscreen: boolean
+  journey?: import('./journey').JourneySnapshot
+  recentChecks: BubblePayload[]
   settings: Settings
   library: LibraryEntry[]
   activeKey?: string

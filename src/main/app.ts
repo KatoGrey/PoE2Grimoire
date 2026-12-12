@@ -12,7 +12,10 @@ import {
 import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Inlays } from './live/inlays'
-import { currencyType, uniqueType, type Category } from './live/market'
+import { Market, currencyType, uniqueType, type Category } from './live/market'
+import { JourneyTracker } from './live/journey'
+import { manualCopies } from './ee2/manual-copies'
+import { checkHistory, officialTrade } from '@shared/workspace'
 import type {
   AddResult,
   HudUpdatePayload,
@@ -317,7 +320,7 @@ export class PoE2GrimoireApp {
   private settingsStore = new JsonStore<Settings>(dataPath('settings.json'), DEFAULT_SETTINGS)
   private pinsStore = new JsonStore<Pin[]>(dataPath('pins.json'), [])
   private uiStore = new JsonStore<UiPersistedState>(dataPath('ui.json'), {
-    tab: 'library',
+    tab: 'home',
     buildSubTab: 'gear',
     hudOn: true
   })
@@ -331,6 +334,10 @@ export class PoE2GrimoireApp {
   private companion!: CompanionWindow
   private bubble!: BubbleWindow
   private inlays?: Inlays
+  private readonly offlineMarket = new Market()
+  private readonly journey = new JourneyTracker(()=>this.pushState())
+  private recentChecks: BubblePayload[] = []
+  private priceKeys:string[] = []
 
   private readonly panes = new Map<Which, WebPane>()
   private readonly plannerCache = new Map<string, unknown>()
@@ -475,6 +482,7 @@ export class PoE2GrimoireApp {
 
     if (!isTest() && !isShots()) {
       this.startWatchers()
+      if (this.settings.journey.enabled) this.journey.start(this.settings.journey.path)
       this.watchEe2ConfigFile()
       this.tray = createTray({
         toggle: () => this.toggleCodex(),
@@ -508,6 +516,10 @@ export class PoE2GrimoireApp {
 
   private startWatchers(): void {
     this.hotkeys = new HotkeyManager(globalShortcut, {
+      workspace: () => {
+        if(this.codex.fullscreen && this.codex.isVisible() && !this.hiding) this.hideCodex(true)
+        else { this.setTab('home'); this.setFullscreen(true) }
+      },
       toggleCodex: () => this.toggleCodex(),
       toggleHud: () => this.toggleHud(),
       openSearch: () => {
@@ -550,6 +562,7 @@ export class PoE2GrimoireApp {
 
     this.inlays = new Inlays(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'resources'),'live','TooltipReader.exe'),this.gamedata,{
       game: () => this.gameArea(),
+      inspectHeld: () => !!this.win32?.keyDown(0x10) && !!this.win32?.keyDown(0x77),
       available: () => this.game.foreground && !this.panelWatcher?.chatOpen &&
         (!this.activeBubble || this.activeBubble.source === 'hover') &&
         !this.win32?.keyDown(0x01) && !this.win32?.keyDown(0x11) && !this.win32?.keyDown(0x1b),
@@ -589,9 +602,14 @@ export class PoE2GrimoireApp {
     if(!this.inlays || !this.activeBubble || !this.settings.inlay.prices) return
     const {league}=this.inlays.status
     const id=this.activeBubble.id
-    this.activeBubble={...this.activeBubble,price:{league,status:'loading'}}
+    this.activeBubble={...this.activeBubble,price:{league,status:'loading',stack}}
+    this.recentChecks=checkHistory(this.recentChecks,this.activeBubble)
     this.bubble.send('p:bubble:update',this.activeBubble)
     void this.inlays.market.quote(league,type,name,stack).then(price=>{
+      if(this.recentChecks.some(item=>item.id===id)){
+        this.recentChecks=this.recentChecks.map(item=>item.id===id?{...item,price}:item)
+        this.pushState()
+      }
       if(this.activeBubble?.id!==id || !this.settings.inlay.prices || this.inlays?.status.league!==league) return
       this.activeBubble={...this.activeBubble,price}
       this.bubble.send('p:bubble:update',this.activeBubble)
@@ -616,6 +634,7 @@ export class PoE2GrimoireApp {
         ? this.ee2Status.config.priceCheckHotkeys
         : ['Ctrl+D', 'Alt+D']
 
+    this.priceKeys=priceCheckHotkeys
     if (this.clipboardWatcher) {
       this.clipboardWatcher.setPriceCheckHotkeys(priceCheckHotkeys)
       return
@@ -623,14 +642,14 @@ export class PoE2GrimoireApp {
 
     const win32 = this.win32!
     const cw = new ClipboardWatcher(
-      {
+      manualCopies({
         sequenceNumber: () => win32.clipboardSequenceNumber(),
         readText: () => win32.readClipboardText(),
         keyDown: (vk) => win32.keyDown(vk),
         cursorPos: () => screen.getCursorScreenPoint(),
         isTargetActive: () => this.watcher?.isClipboardTargetActive() ?? false
-      },
-      { priceCheckHotkeys }
+      },()=>this.priceKeys),
+      { priceCheckHotkeys, pollMs:20 }
     )
     cw.on('entry', (ev) => this.onClipboardEntry(ev))
     cw.start()
@@ -667,7 +686,7 @@ export class PoE2GrimoireApp {
     }
 
     if (
-      this.settings.autoHide &&
+      (this.codex.fullscreen || this.settings.autoHide) &&
       this.codex.currentMode === 'overlay' &&
       this.codex.isVisible() &&
       !st.foreground &&
@@ -725,11 +744,7 @@ export class PoE2GrimoireApp {
       this.characterStore.update((c) => ({ ...c, league: cfg.leagueId }))
     }
 
-    if (this.clipboardWatcher) {
-      const priceCheckHotkeys =
-        cfg && cfg.priceCheckHotkeys.length > 0 ? cfg.priceCheckHotkeys : ['Ctrl+D', 'Alt+D']
-      this.clipboardWatcher.setPriceCheckHotkeys(priceCheckHotkeys)
-    }
+    if (this.clipboardWatcher) this.syncClipboardWatcher()
 
     this.updateHotkeys()
     this.pushState()
@@ -865,6 +880,7 @@ export class PoE2GrimoireApp {
   }
 
   private presentBubble(payload: BubblePayload): void {
+    this.recentChecks=checkHistory(this.recentChecks,payload)
     this.activeBubble = payload
     if (this.bubbleTimer) clearTimeout(this.bubbleTimer)
     this.bubbleTimer = payload.source==='hover' ? null : setTimeout(() => this.dismissBubble(), this.settings.ee2.bubbleDurationMs)
@@ -1103,7 +1119,7 @@ export class PoE2GrimoireApp {
     const look = peekWindowState({
       visible: this.codex.isVisible(),
       overlay: this.codex.currentMode === 'overlay',
-      peek: this.settings.peek && Boolean(this.win32) && !isShots(),
+      peek: !this.codex.fullscreen && this.settings.peek && Boolean(this.win32) && !isShots(),
       keyHeld: this.peekKeyHeld,
       keyboardHeld: this.keyboardHeld || (this.codexFocused && !this.codex.isPassive),
       peekOpacity: this.settings.peekOpacity
@@ -1155,6 +1171,7 @@ export class PoE2GrimoireApp {
 
   private passiveWanted(): boolean {
     return (
+      !this.codex.fullscreen &&
       this.codex.currentMode === 'overlay' &&
       this.settings.keepGameFocus &&
       this.codex.canBePassive &&
@@ -1194,6 +1211,17 @@ export class PoE2GrimoireApp {
       this.watcher?.focusGame()
     }
     this.pushState()
+  }
+
+  private setFullscreen(on:boolean):void {
+    if(on){
+      this.closeCompanion()
+      if(this.activeBubble) this.dismissBubble()
+    }
+    this.codex.setFullscreen(on,this.settings,this.game.gameRect)
+    this.applyPassive(!on)
+    this.showCodex(true)
+    this.updateFade()
   }
 
   toggleCodex(): void {
@@ -1249,6 +1277,7 @@ export class PoE2GrimoireApp {
     if (!this.codex || this.codex.win.isDestroyed()) return
     for (const p of this.panes.values()) p.detach()
     this.codex.hide()
+    if(this.codex.fullscreen) this.codex.setFullscreen(false,this.settings,this.game.gameRect)
     this.keyboardOwner = null
     this.applyPassive()
     this.updateFade()
@@ -1259,7 +1288,7 @@ export class PoE2GrimoireApp {
 
   private setMode(mode: CodexMode): void {
     this.settingsStore.update((s) => ({ ...s, mode }))
-    this.codex.applyMode(this.settings, this.game.gameRect)
+    this.codex.setFullscreen(false,this.settings,this.game.gameRect)
     this.applyPassive(true)
     if (!this.codex.isVisible()) this.showCodex(true)
     this.updateFade()
@@ -1811,6 +1840,9 @@ export class PoE2GrimoireApp {
     return {
       settings: this.settings,
       library: this.library.list(),
+      fullscreen: this.codex?.fullscreen ?? false,
+      recentChecks: this.recentChecks,
+      journey: this.journey.snapshot(),
       activeKey: ui.activeKey,
       tab: ui.tab,
       buildSubTab: ui.buildSubTab,
@@ -1936,6 +1968,7 @@ export class PoE2GrimoireApp {
       return (
         name === 'state:get' ||
         name === 'hud:lock' ||
+        name === 'economy:explore' ||
         name === 'hud:toggle' ||
         name === 'hud:height' ||
         name === 'pins:set' ||
@@ -1986,6 +2019,23 @@ export class PoE2GrimoireApp {
   private registerIpc(): void {
     this.handle('state:get', () => this.state())
     this.handle('ui:tab', (tab) => this.setTab(tab))
+    this.handle('ui:fullscreen', (on)=>this.setFullscreen(Boolean(on)))
+    this.handle('economy:explore', async request=>{
+      const result=await (this.inlays?.market ?? this.offlineMarket).explore(request)
+      const lookup=this.gamedata.lookup()
+      return {...result,rows:result.rows.map(row=>({...row,icon:lookup.itemBase(row.base || row.name).icon}))}
+    })
+    this.handle('trade:open', async url=>{
+      if(!officialTrade(url)) throw new Error('Invalid trade search')
+      await shell.openExternal(url)
+      if(this.codex.fullscreen) this.hideCodex(false)
+    })
+    this.handle('checks:clear',()=>{ this.recentChecks=[]; this.pushState() })
+    this.handle('journey:pick',async()=>{
+      const result=await dialog.showOpenDialog(this.codex.win,{title:'Choose the Path of Exile 2 Client.txt log',properties:['openFile'],filters:[{name:'Game log',extensions:['txt']}]})
+      return result.canceled ? null : result.filePaths[0] ?? null
+    })
+    this.handle('journey:reset',()=>{this.journey.reset();this.pushState()})
     this.handle('ui:buildSubTab', (buildSubTab) => {
       this.uiStore.update((u) => ({ ...u, buildSubTab }))
       this.pushState()
@@ -1998,7 +2048,7 @@ export class PoE2GrimoireApp {
     this.handle('ui:mode', (mode) => this.setMode(mode))
     this.handle('ui:wide', (on) => this.setWide(Boolean(on)))
     this.handle('ui:bounds', (b) => {
-      if (this.codex.currentMode === 'overlay' && this.codex.isWide) return
+      if (this.codex.fullscreen || (this.codex.currentMode === 'overlay' && this.codex.isWide)) return
       if (this.codex.currentMode === 'overlay' && b.width) {
         this.settingsStore.set(
           patchSettings(this.settings, { panelWidth: Math.round(b.width), layoutPreset: 'custom' })
@@ -2030,6 +2080,10 @@ export class PoE2GrimoireApp {
       const next = patchSettings(before, patch)
       this.settingsStore.set(next)
 
+      if(patch.journey){
+        if(next.journey.enabled) this.journey.start(next.journey.path)
+        else this.journey.stop()
+      }
       if (patch.uiScale !== undefined && !this.codex.win.webContents.isLoading()) {
         this.codex.win.webContents.setZoomFactor(next.uiScale)
       }
@@ -2386,8 +2440,8 @@ export class PoE2GrimoireApp {
 
     this.handle('lookup', (q) => this.lookup(q))
     this.handle('gamedata:refresh', () => this.refreshGameData())
-    this.handle('app:copy', (text) => {
-      void clipboard.writeText(String(text).slice(0, 200000)).catch(() => undefined)
+    this.handle('app:copy', async (text) => {
+      await clipboard.writeText(String(text).slice(0, 200000))
     })
     this.handle('app:openExternal', (url) => {
       if (/^https:\/\//i.test(url)) void shell.openExternal(url)
@@ -2542,6 +2596,7 @@ export class PoE2GrimoireApp {
   }
 
   shutdown(): void {
+    this.journey.stop()
     this.inlays?.stop()
     this.watcher?.stop()
     this.clipboardWatcher?.stop()

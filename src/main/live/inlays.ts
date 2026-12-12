@@ -19,6 +19,7 @@ import { HoverReader } from './reader'
 interface InlayPort {
   game: () => Box | undefined
   available: () => boolean
+  inspectHeld: () => boolean
   avoid: () => Box[]
   current: () => BubblePayload | null
   build: () => { state: CompanionState; gear: Poe2GearItem[] }
@@ -62,7 +63,7 @@ export class Inlays {
     if (!options.hover || (!options.prices && !options.guide)) return
     this.reader = new HoverReader(
       this.file,
-      options.delay,
+      this.port.inspectHeld,
       () => {
         if (!this.port.available()) return
         const cursor = screen.getCursorScreenPoint()

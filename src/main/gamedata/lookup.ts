@@ -7,6 +7,17 @@ import { PLANNER_CLASSES } from '@shared/classes'
 type Obj = Record<string, unknown>
 
 const ICON_BASE = 'https://assets-ng.maxroll.gg/poe2/icons/'
+const TRADE_FILTERS:Record<string,string>={
+  'filters.weapon_filters.crit':'Critical Hit Chance',
+  'filters.weapon_filters.edps':'Elemental DPS',
+  'filters.weapon_filters.pdps':'Physical DPS',
+  'filters.weapon_filters.dps':'Total DPS',
+  'filters.weapon_filters.aps':'Attacks per Second',
+  'filters.armour_filters.ev':'Evasion Rating',
+  'filters.armour_filters.es':'Energy Shield',
+  'filters.armour_filters.ar':'Armour',
+  'filters.armour_filters.block':'Block Chance'
+}
 const ASCENDANCY_BG_BASE = 'https://assets-ng.maxroll.gg/images/poe2/ascendancy-bkg/'
 
 const MINOR_WORDS = new Set([
@@ -1107,7 +1118,8 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
       const trimmed = statId.trim()
       const template =
         (trimmed ? statTemplates.get(trimmed) ?? statTemplates.get(trimmed.toLowerCase()) : undefined) ??
-        (humanizeMetadataId(trimmed) || 'Unknown Stat')
+        (Object.hasOwn(TRADE_FILTERS,trimmed)?TRADE_FILTERS[trimmed]:undefined) ??
+        (humanizeMetadataId(trimmed.replace(/^pseudo\.pseudo_/,'').replace(/^filters\.[a-z_]+\./,'')) || 'Unknown Stat')
       return applyTemplateValue(template, value)
     },
 

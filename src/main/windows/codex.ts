@@ -3,6 +3,7 @@ import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { RendererPage } from '@shared/ipc'
 import { panelRect, widePanelRect } from '@shared/layout'
+import { fullBounds } from '@shared/workspace'
 import type { CodexMode, Settings } from '@shared/types'
 import { deliverClicksWithoutActivating, type NoActivateHook } from '../no-activate'
 import { isShots, mainDir } from '../paths'
@@ -100,6 +101,7 @@ export class CodexWindow {
   readonly win: BrowserWindow
   private mode: CodexMode
   private wide = false
+  private expanded = false
   private passive = false
   private clickThrough = false
   private noActivate: NoActivateHook | null = null
@@ -167,6 +169,14 @@ export class CodexWindow {
     return this.mode
   }
 
+  get fullscreen():boolean { return this.expanded }
+
+  setFullscreen(on:boolean, settings:Settings, gameRectPx?:Rectangle):void {
+    this.expanded=on
+    this.wide=false
+    this.applyMode(settings,gameRectPx)
+  }
+
   get isWide(): boolean {
     return this.wide
   }
@@ -184,7 +194,12 @@ export class CodexWindow {
   }
 
   overlayBounds(settings: Settings, gameRectPx?: Rectangle): Rectangle {
-    const area = targetDisplay(settings, gameRectPx).workArea
+    const display = targetDisplay(settings, gameRectPx)
+    if(this.expanded) {
+      const game = gameRectPx && settings.display==='auto' ? screen.screenToDipRect(null,gameRectPx) : undefined
+      return fullBounds(display.bounds,game)
+    }
+    const area = display.workArea
     const opts = {
       width: settings.panelWidth,
       dock: settings.dock,
@@ -196,7 +211,7 @@ export class CodexWindow {
 
   /** Temporarily widen the docked overlay (e.g. for interactive Passive Tree canvas). */
   setWide(on: boolean, settings: Settings, gameRectPx?: Rectangle): boolean {
-    if (this.mode !== 'overlay') on = false
+    if (this.mode !== 'overlay' || this.expanded) on = false
     if (this.wide === on) return false
     this.wide = on
     if (!isShots() && !this.win.isDestroyed()) {
@@ -230,7 +245,7 @@ export class CodexWindow {
   }
 
   applyMode(settings: Settings, gameRectPx?: Rectangle): void {
-    this.mode = settings.mode
+    this.mode = this.expanded ? 'overlay' : settings.mode
     if (this.mode !== 'overlay') this.wide = false
     if (this.mode === 'overlay') {
       this.win.setSkipTaskbar(true)

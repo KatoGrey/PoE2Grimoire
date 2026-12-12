@@ -1,0 +1,401 @@
+import { useEffect, useState } from 'react'
+import type { AppState, Tab, BuildSubTab } from '@shared/types'
+import type { Poe2BuildSheet } from '@shared/poe2-types'
+import { useRates } from '@r/lib/quotes'
+import { checkDetails } from '@shared/trade'
+import { formatElapsed } from '@shared/journey'
+import { useZoneTip } from '@r/lib/rewards'
+import { Art, GemDetail, useInspect } from '@r/components/Art'
+import { Sigil } from '@r/components/Sigil'
+import { poe2, isGemChecked, toggleStepGemCheckedSynced, countSupportOccurrencesInStep } from '@r/lib/bridge'
+
+export function useCurrentSheet(state: AppState) {
+  const key = state.companion.guideKey ?? state.following?.key ?? state.activeKey
+  const entry = state.library.find((e) => e.key === key)
+  const variant = state.following?.key === key ? state.following?.variant : entry?.variant
+  const [doc, setDoc] = useState<Poe2BuildSheet | null>(null)
+  useEffect(() => {
+    let live = true
+    setDoc(null)
+    if (key)
+      void poe2.invoke('build:get', key, variant).then((s) => {
+        if (live) setDoc(s)
+      })
+    return () => {
+      live = false
+    }
+  }, [key, variant, entry?.capturedAt, state.gameData.updatedAt])
+  return { key, entry, variant: variant ?? 0, doc: doc?.key === key ? doc : null }
+}
+export function priceLeague(state: AppState) {
+  return (
+    state.settings.inlay.league ||
+    state.inlayStatus?.league ||
+    state.ee2.config?.leagueId ||
+    state.character.league ||
+    'Standard'
+  )
+}
+
+export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void }) {
+  const { companion: c, character, journey: j } = state
+  const { key, entry, variant, doc } = useCurrentSheet(state)
+  const step = c.skillStep
+  const groups = (step?.groups ?? []).map((g, i) => ({ g, i })).filter(({ g }) => g.enabled !== false)
+  const league = priceLeague(state)
+  const { data, error } = useRates(league, state.settings.inlay.prices)
+  const { inspect, clear, tooltip } = useInspect()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!j?.startedAt) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [j?.startedAt])
+  const open = (sub: BuildSubTab) =>
+    key ? void poe2.invoke('library:open', key, { tab: 'build', subTab: sub }) : go('library')
+  const pin = (kind: 'journey' | 'skills' | 'gear') => {
+    const id = kind === 'journey' ? 'live-journey' : kind + '-home-' + key
+    const active = state.pins.some((p) => p.id === id)
+    return (
+      <button
+        className={'gr-pin' + (active ? ' pinned' : '')}
+        title={active ? 'Remove HUD pin' : 'Pin to HUD'}
+        aria-pressed={active}
+        onClick={async () => {
+          if (active)
+            await poe2.invoke(
+              'pins:set',
+              state.pins.filter((p) => p.id !== id)
+            )
+          else {
+            if (kind === 'journey') await poe2.invoke('pins:add', { id, kind })
+            else if (key) await poe2.invoke('pins:add', { id, kind, guideKey: key, variant })
+            if (!state.hudOn) await poe2.invoke('hud:toggle')
+            if (!state.settings.hud.enabled)
+              await poe2.invoke('settings:patch', { hud: { ...state.settings.hud, enabled: true } })
+          }
+        }}
+      >
+        <Sigil name="pin" />
+        {active ? 'Pinned' : 'Pin'}
+      </button>
+    )
+  }
+  const gemRef = (i: number, gemId: string) => ({
+    variantIndex: variant,
+    stepIndex: step?.index,
+    groupIndex: i,
+    groupId: step?.groups[i].id,
+    gemId
+  })
+  const sockets = groups.flatMap(({ g, i }) => g.supports.map((s) => isGemChecked(c.checkedGems, gemRef(i, s.id))))
+  const done = sockets.filter(Boolean).length
+  const targets = doc?.gear.filter((g) => g.name && g.itemId && !entry?.checkedGear[variant + ':' + g.slot]) ?? []
+  const next = c.nextNotable ?? c.nextKeystone
+  const priorities = ['Divine Orb', 'Chaos Orb', 'Orb of Annulment', 'Vaal Orb', 'Orb of Alchemy', 'Exalted Orb']
+  const topRates = data?.rows
+    .filter((r) => priorities.includes(r.name))
+    .sort((a, b) => priorities.indexOf(a.name) - priorities.indexOf(b.name))
+    .slice(0, 4)
+  const reward = useZoneTip(j?.status === 'watching' && j.enteredAt ? j.zone : undefined, state.following?.key)
+  return (
+    <div className="gr-scroll gr-home">
+      <div className="gr-limit">
+        <section className="gr-panorama">
+          <div className="gr-kicker">
+            <i /> {entry?.className || character.className || 'Exile'}{' '}
+            {entry?.ascendancy && ' / ' + entry.ascendancy} <em /> Level {character.level}
+          </div>
+          <h1>{entry?.customName || c.buildTitle || 'Your journey through Wraeclast'}</h1>
+          <div className="gr-sub">{[c.variantName, step?.name, league].filter(Boolean).join('    ·    ')}</div>
+          <div className="gr-hero-actions">
+            <button className="gr-primary" onClick={() => open('skills')}>
+              <Sigil name="build" />
+              {key ? 'View build' : 'Add a build'}
+            </button>
+            <button onClick={() => (key ? open('tree') : go('browse'))}>
+              <Sigil name="tree" />
+              {key ? 'Passive tree' : 'Browse Maxroll'}
+            </button>
+          </div>
+        </section>
+        <div className="gr-dash">
+          <div className="gr-col">
+            <section className="gr-window">
+              <header>
+                <Sigil name="socket" />
+                <h2>Skills &amp; supports</h2>
+                {key && pin('skills')}
+              </header>
+              {step && groups.length > 0 ? (
+                <>
+                  <div className="gr-step">
+                    <button
+                      aria-label="Previous step"
+                      disabled={!c.stepIndex}
+                      onClick={() => void poe2.invoke('companion:setStep', c.stepIndex - 1)}
+                    >
+                      ‹
+                    </button>
+                    <b>{step.name}</b>
+                    <span>
+                      {done} / {sockets.length} linked
+                    </span>
+                    <button
+                      aria-label="Next step"
+                      disabled={c.stepIndex + 1 >= c.totalSteps}
+                      onClick={() => void poe2.invoke('companion:setStep', c.stepIndex + 1)}
+                    >
+                      ›
+                    </button>
+                  </div>
+                  <div className="gr-meter">
+                    <span style={{ width: (100 * done) / Math.max(1, sockets.length) + '%' }} />
+                  </div>
+                  {groups.map(({ g, i }) => (
+                    <div className="gr-chain" key={g.id + i}>
+                      <button
+                        className="gr-active"
+                        onClick={() => open('skills')}
+                        onMouseEnter={(e) => inspect(e.currentTarget, <GemDetail gem={g.active} />)}
+                        onMouseLeave={clear}
+                      >
+                        <Art icon={g.active.icon} name={g.active.name} size={37} />
+                        <span>{g.active.name}</span>
+                      </button>
+                      <div className="gr-links">
+                        {g.supports.map((s, k) => {
+                          const ref = gemRef(i, s.id)
+                          const checked = isGemChecked(c.checkedGems, ref)
+                          return (
+                            <button
+                              key={s.id + k}
+                              aria-pressed={checked}
+                              onClick={() =>
+                                key &&
+                                toggleStepGemCheckedSynced(
+                                  key,
+                                  c.checkedGems,
+                                  step,
+                                  ref,
+                                  !checked,
+                                  countSupportOccurrencesInStep(step, s.id) > 1
+                                )
+                              }
+                              onMouseEnter={(e) =>
+                                inspect(e.currentTarget, <GemDetail gem={s} label={'Socket ' + (k + 1)} />)
+                              }
+                              onMouseLeave={clear}
+                            >
+                              <Art icon={s.icon} name={s.name} size={23} />
+                              <span>{s.name}</span>
+                              <i>{checked ? '✓' : k + 1}</i>
+                            </button>
+                          )
+                        })}
+                        {!g.supports.length && <small>No linked supports</small>}
+                      </div>
+                    </div>
+                  ))}
+                  <footer>Click a support to check it off. Hover for gem details.</footer>
+                </>
+              ) : (
+                <div className="gr-empty">
+                  Follow a Maxroll build to see your next support gems.
+                  <button onClick={() => go('library')}>Open library ›</button>
+                </div>
+              )}
+            </section>
+          </div>
+          <div className="gr-col">
+            <section className="gr-window gr-session">
+              <header>
+                <Sigil name="journey" />
+                <h2>Journey</h2>
+                {state.settings.journey.enabled && pin('journey')}
+              </header>
+              <div className="gr-pad">
+                <h3>
+                  {j?.status === 'watching'
+                    ? j.zone
+                      ? (j.enteredAt ? '' : 'Last recorded · ') + j.zone
+                      : 'Waiting for an area'
+                    : j?.status === 'missing'
+                      ? 'Client.txt not found'
+                      : j?.status === 'error'
+                        ? 'Could not read Client.txt'
+                        : 'Campaign & session'}
+                </h3>
+                {j?.status === 'watching' ? (
+                  <>
+                    <div className="gr-numbers">
+                      <span>
+                        {j.startedAt ? formatElapsed(now - j.startedAt) : '—'}
+                        <small>Time</small>
+                      </span>
+                      <span>
+                        {j.visits}
+                        <small>{j.visits === 1 ? 'Visit' : 'Visits'}</small>
+                      </span>
+                      <span>
+                        {j.deaths}
+                        <small>{j.deaths === 1 ? 'Death' : 'Deaths'}</small>
+                      </span>
+                    </div>
+                    {reward && (
+                      <p>
+                        {reward.tip} <strong>{reward.reward}</strong>
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p>Track area times, campaign rewards and deaths from your local game log.</p>
+                )}
+                <button className="gr-text" onClick={() => go('journey')}>
+                  {j?.status === 'watching' ? 'View journey' : 'Open tracker'} ›
+                </button>
+              </div>
+            </section>
+            {next && (
+              <section className="gr-window">
+                <header>
+                  <Sigil name="tree" />
+                  <h2>Next passive</h2>
+                </header>
+                <div className="gr-pad">
+                  <h3>{next.name}</h3>
+                  <p>{next.stats.slice(0, 2).join(' · ')}</p>
+                  <button className="gr-text" onClick={() => open('tree')}>
+                    {next.stepsAway} points away · See path ›
+                  </button>
+                </div>
+              </section>
+            )}
+            <section className="gr-window">
+              <header>
+                <Sigil name="build" />
+                <h2>Gear targets</h2>
+                {key && pin('gear')}
+              </header>
+              {targets.slice(0, 4).map((g) => (
+                <button className="gr-item" key={g.slot} onClick={() => open('gear')}>
+                  <Art icon={g.icon} name={g.name} size={34} gear />
+                  <span>
+                    {g.name}
+                    <small>{g.slotLabel}</small>
+                  </span>
+                  <i>›</i>
+                </button>
+              ))}
+              {!targets.length && (
+                <div className="gr-empty">
+                  {doc ? 'No unchecked targets in this step.' : 'Load a build to see gear priorities.'}
+                </div>
+              )}
+              <footer>
+                <button className="gr-text" onClick={() => open('plan')}>
+                  Shopping list ›
+                </button>
+              </footer>
+            </section>
+          </div>
+          <div className="gr-col">
+            <section className="gr-window">
+              <header>
+                <Sigil name="market" />
+                <h2>Currency</h2>
+                <button className="gr-text" onClick={() => go('market')}>
+                  Market ›
+                </button>
+              </header>
+              <div className="gr-pad">
+                <strong>{league}</strong>
+                {topRates?.length ? (
+                  topRates.map((r) => (
+                    <div className="gr-quote" key={r.id}>
+                      <span>
+                        {r.icon && <Art icon={r.icon} name={r.name} gear size={24} />} {r.name}
+                      </span>
+                      <b>
+                        {Number(r.price.toPrecision(4))} {data?.unit}
+                      </b>
+                    </div>
+                  ))
+                ) : (
+                  <p>
+                    {!state.settings.inlay.prices
+                      ? 'Price cards are off.'
+                      : error || data?.status === 'unavailable'
+                        ? 'Market unavailable.'
+                        : data
+                          ? 'No currency rates in this league.'
+                          : 'Checking currency rates…'}
+                  </p>
+                )}
+                <button className="gr-text" onClick={() => go('market')}>
+                  {topRates?.length ? 'Convert currency' : 'Choose market league'} ›
+                </button>
+              </div>
+              <footer>
+                poe.ninja{' '}
+                {data?.status === 'stale'
+                  ? '· Stale data'
+                  : data?.fetched
+                    ? '· ' + new Date(data.fetched).toLocaleTimeString()
+                    : ''}
+              </footer>
+            </section>
+            <section className="gr-window">
+              <header>
+                <Sigil name="trade" />
+                <h2>Item checks</h2>
+                <button className="gr-text" onClick={() => go('trade')}>
+                  Trade ›
+                </button>
+              </header>
+              {state.recentChecks.slice(0, 3).map((item) => {
+                const d = checkDetails(item)
+                return (
+                  <button className="gr-item" key={item.id} onClick={() => go('trade')}>
+                    <Art
+                      name={d.name}
+                      icon={item.icon ?? (item.kind === 'inlay' ? item.hint.icon : undefined)}
+                      size={31}
+                    />
+                    <span>
+                      {d.name}
+                      <small>{d.badge}</small>
+                    </span>
+                    <i>›</i>
+                  </button>
+                )
+              })}
+              <div className="gr-pad gr-shortcuts">
+                <div>
+                  Compare item <kbd>Ctrl+C</kbd>
+                </div>
+                {state.settings.ee2.enabled && (
+                  <div>
+                    Exiled Exchange 2{' '}
+                    <kbd>
+                      {state.ee2.config?.priceCheckHotkeys.find((k) => k === 'Ctrl+D') ??
+                        state.ee2.config?.priceCheckHotkeys[0] ??
+                        'Ctrl+D'}
+                    </kbd>
+                  </div>
+                )}
+                <div>
+                  Inspect tooltip <kbd>{state.settings.inlay.hover ? 'Shift+F8' : 'Off'}</kbd>
+                </div>
+                <button className="gr-text" onClick={() => go('stash')}>
+                  Stash value & searches ›
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+        {tooltip}
+      </div>
+    </div>
+  )
+}

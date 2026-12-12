@@ -15,7 +15,7 @@ vi.mock('electron', () => ({
   }
 }))
 
-it('waits for a stationary game pointer, drops outdated OCR and stops when disabled', async () => {
+it('reads once per inspection press, drops outdated OCR and stops when disabled', async () => {
   vi.useFakeTimers()
   const input = new PassThrough(),
     output = new PassThrough(),
@@ -30,12 +30,14 @@ it('waits for a stationary game pointer, drops outdated OCR and stops when disab
   const show = vi.fn(),
     hide = vi.fn()
   let foreground = false
+  let pressed = false
   const state = {
     skillStep: { name: 'Act 2', groups: [{ active: { name: 'Viper Strike' }, supports: [{ name: 'Vampirism' }] }] }
   } as unknown as CompanionState
   const runner = new Inlays('fixture', new GameDataStore('unused'), {
     game: () => ({ x: 0, y: 0, width: 1600, height: 900 }),
     available: () => foreground,
+    inspectHeld: () => pressed,
     avoid: () => [],
     current: () => null,
     build: () => ({ state, gear: [] }),
@@ -50,14 +52,20 @@ it('waits for a stationary game pointer, drops outdated OCR and stops when disab
     await vi.advanceTimersByTimeAsync(1200)
     expect(env.spawn).not.toHaveBeenCalled()
     foreground = true
-    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(3000)
     expect(env.spawn).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(340)
+    pressed = true
+    await vi.advanceTimersByTimeAsync(500)
     expect(input.read().toString()).toBe('read\n')
     env.pointer.x += 100
     output.write(lines)
     expect(show).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(600)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(input.read()).toBeNull()
+    pressed = false
+    await vi.advanceTimersByTimeAsync(150)
+    pressed = true
+    await vi.advanceTimersByTimeAsync(500)
     expect(input.read().toString()).toBe('read\n')
     output.write(lines)
     expect(show).toHaveBeenCalledTimes(1)

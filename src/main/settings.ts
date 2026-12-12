@@ -58,6 +58,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const windowBounds = normalizeWindowBounds(s.windowBounds)
 
   const out: Settings = {
+    journey:{ enabled:s.journey?.enabled===true,path:nonEmptyStr(s.journey?.path)??'' },
     inlay: {
       hover: inlay?.hover === true,
       prices: inlay?.prices !== false,
@@ -67,6 +68,7 @@ export function normalizeSettings(raw: unknown): Settings {
       league: nonEmptyStr(inlay?.league)?.slice(0,80) ?? ''
     },
     hotkeys: {
+      workspace: typeof rawHotkeys.workspace==='string'? rawHotkeys.workspace : d.hotkeys.workspace,
       toggleCodex: typeof rawHotkeys.toggleCodex === 'string' ? rawHotkeys.toggleCodex : d.hotkeys.toggleCodex,
       toggleHud: typeof rawHotkeys.toggleHud === 'string' ? rawHotkeys.toggleHud : d.hotkeys.toggleHud,
       openSearch: typeof rawHotkeys.openSearch === 'string' ? rawHotkeys.openSearch : d.hotkeys.openSearch,
@@ -157,6 +159,7 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
     ...current,
     ...patch,
     hotkeys: { ...current.hotkeys, ...(patch.hotkeys ?? {}) },
+    journey: { ...current.journey, ...(patch.journey ?? {}) },
     hud: { ...current.hud, ...(patch.hud ?? {}) },
     companion: companionMerged,
     inlay: { ...current.inlay, ...(patch.inlay ?? {}) },

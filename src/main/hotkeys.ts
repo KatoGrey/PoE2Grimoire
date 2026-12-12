@@ -23,11 +23,12 @@ export interface HotkeyApplyResult {
   conflicts: HotkeyConflict[]
 }
 
-const ACTIONS: readonly HotkeyAction[] = ['toggleCodex', 'toggleHud', 'openSearch', 'togglePeek']
+const ACTIONS: readonly HotkeyAction[] = ['toggleCodex', 'toggleHud', 'openSearch', 'togglePeek','workspace']
 /** Actions that may be left blank (disabled). */
-const OPTIONAL = new Set<HotkeyAction>(['openSearch', 'togglePeek'])
+const OPTIONAL = new Set<HotkeyAction>(['openSearch', 'togglePeek','workspace'])
 
 const ACTION_LABELS: Record<HotkeyAction, string> = {
+  workspace: 'Fullscreen companion',
   toggleCodex: 'Show/hide Grimoire',
   toggleHud: 'Show/hide HUD pins',
   openSearch: 'Global search',
@@ -232,6 +233,7 @@ export class HotkeyManager {
     const conflicts = findAllEe2Conflicts(
       {
         toggleCodex: hotkeys.toggleCodex,
+        workspace: hotkeys.workspace,
         toggleHud: hotkeys.toggleHud,
         openSearch: hotkeys.openSearch,
         togglePeek: hotkeys.togglePeek

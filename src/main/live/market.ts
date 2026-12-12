@@ -1,4 +1,13 @@
 import type { PriceInfo } from '@shared/poe2-types'
+import {
+  isCategory,
+  parseEconomy,
+  stashCategories,
+  type EconomyCategory,
+  type EconomyData,
+  type EconomyRequest,
+  type EconomyResponse
+} from '@shared/economy'
 
 export const marketKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 const endpoint = 'https://poe.ninja/poe2/api/economy/'
@@ -10,7 +19,7 @@ export const uniqueTypes = [
   'UniqueCharms',
   'UniqueJewels'
 ] as const
-export type Category = (typeof uniqueTypes)[number] | 'Currency' | 'Essences' | 'SoulCores' | 'Fragments'
+export type Category = EconomyCategory
 interface Quote {
   name: string
   low: number
@@ -22,35 +31,31 @@ type Rows = Map<string, Quote>
 const record = (o: unknown): o is Record<string, unknown> => !!o && typeof o === 'object'
 
 export function priceRows(data: unknown): Rows {
+  return quotes(parseEconomy(data))
+}
+
+function quotes(data: EconomyData): Rows {
   const rows: Rows = new Map()
-  if (!record(data) || !record(data.core) || !Array.isArray(data.lines)) return rows
-  const unit = data.core.primary
-  if (typeof unit !== 'string' || !unit.trim()) return rows
-  const names = new Map<unknown, string>()
-  if (Array.isArray(data.items))
-    for (const item of data.items) {
-      if (record(item) && item.id != null && typeof item.name === 'string') names.set(item.id, item.name)
-    }
-  for (const line of data.lines) {
-    if (!record(line)) continue
-    const value = line.primaryValue
-    const name = typeof line.name === 'string' ? line.name : names.get(line.id)
-    if (!name || typeof value !== 'number' || !Number.isFinite(value) || value <= 0) continue
+  for (const { name, price: value, base } of data.rows) {
     const key = marketKey(name)
     if (!key) continue
     const prev = rows.get(key)
     rows.set(key, {
       name,
-      unit,
+      unit: data.unit,
       low: Math.min(prev?.low ?? value, value),
       high: Math.max(prev?.high ?? value, value),
-      ...(typeof line.baseType === 'string' ? { baseType: line.baseType } : {})
+      ...(base ? { baseType: base } : {})
     })
   }
   return rows
 }
 
 export function currencyType(name: string): Category {
+  if (/^omen of /i.test(name)) return 'Ritual'
+  if (/ rune$/i.test(name)) return 'Runes'
+  if (/^liquid /i.test(name)) return 'Delirium'
+  if (/ catalyst$/i.test(name)) return 'Breach'
   if (/essence of/i.test(name)) return 'Essences'
   if (/soul core/i.test(name)) return 'SoulCores'
   if (/fragment|splinter|breachstone/i.test(name)) return 'Fragments'
@@ -68,39 +73,92 @@ export function uniqueType(slot?: string): Category {
 
 interface Snapshot {
   rows: Rows
+  data: EconomyData
   time: number
   etag?: string
 }
+const lifetime = 3600000
+const contact = process.env.POE2GRIMOIRE_CONTACT?.replace(/[^ -~]/g, '').trim()
 export class Market {
   private cache = new Map<string, Snapshot>()
   private requests = new Map<string, Promise<Rows | undefined>>()
   private retryAfter = 0
   private leagueList?: Promise<string[]>
-  private headers = { 'User-Agent': 'PoE2Grimoire/0.2 (local desktop overlay)' }
+  private leagueExpiry = 0
+  private leagueEtag?: string
+  private leagueIds: string[] = []
+  private headers = { 'User-Agent': 'PoE2Grimoire (local desktop overlay' + (contact ? '; ' + contact : '') + ')' }
   constructor(private request: typeof fetch = fetch) {}
 
+  private backoff(r: Response) {
+    const retry = r.headers.get('retry-after')
+    const seconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000 || 0
+    this.retryAfter = Math.max(this.retryAfter, Date.now() + Math.max(seconds, r.status === 429 ? 600 : 60) * 1000)
+  }
+
   leagues() {
-    return (this.leagueList ??= this.request(endpoint + 'leagues', {
-      headers: this.headers,
+    if (this.leagueList && Date.now() < this.leagueExpiry) return this.leagueList
+    if (Date.now() < this.retryAfter) return this.leagueList ?? Promise.resolve([])
+    this.leagueExpiry = Date.now() + lifetime
+    return (this.leagueList = this.request(endpoint + 'leagues', {
+      headers: { ...this.headers, ...(this.leagueEtag ? { 'If-None-Match': this.leagueEtag } : {}) },
       signal: AbortSignal.timeout(8000)
     })
-      .then(async (r) => (r.ok ? await r.json() : []))
-      .then((data: unknown) =>
-        Array.isArray(data)
-          ? data.flatMap((row) => (record(row) && typeof row.id === 'string' ? [row.id] : []))
-          : []
-      )
-      .catch(() => []))
+      .then(async (r): Promise<string[]> => {
+        if (r.status === 304) return this.leagueIds
+        if (!r.ok) {
+          this.backoff(r)
+          return []
+        }
+        const data: unknown = await r.json()
+        if (!Array.isArray(data)) return []
+        this.leagueIds = data.flatMap((row) => (record(row) && typeof row.id === 'string' ? [row.id] : []))
+        this.leagueEtag = r.headers.get('etag') ?? undefined
+        return this.leagueIds
+      })
+      .catch(() => [])
+      .then((list) => {
+        if (!list.length) this.leagueExpiry = Date.now() + 60000
+        return list
+      }))
+  }
+
+  async explore(request: EconomyRequest): Promise<EconomyResponse> {
+    const league = typeof request?.league === 'string' ? request.league.trim() : ''
+    const empty: EconomyResponse = {
+      league,
+      type: request?.type,
+      status: 'unavailable',
+      leagues: [],
+      unit: '',
+      rates: {},
+      rows: []
+    }
+    if (!league || league.length > 80 || !isCategory(request.type)) return empty
+    empty.leagues = await this.leagues()
+    if (empty.leagues.length && !empty.leagues.includes(league)) return { ...empty, status: 'empty' }
+    const key = league + '|' + request.type
+    const before = this.cache.get(key)?.time
+    const loaded = await this.load(league, request.type)
+    const saved = this.cache.get(key)
+    if (!loaded || !saved) empty.retryAt = this.retryAfter
+    if (!saved || (!loaded && !saved.rows.size)) return empty
+    return {
+      ...empty,
+      ...saved.data,
+      fetched: saved.time,
+      status: !loaded ? 'stale' : !saved.data.rows.length ? 'empty' : before === saved.time ? 'cached' : 'fresh'
+    }
   }
 
   load(league: string, type: Category): Promise<Rows | undefined> {
     const key = league + '|' + type
     const old = this.cache.get(key)
-    if (old && Date.now() - old.time < 3600000) return Promise.resolve(old.rows)
+    if (old && Date.now() - old.time < lifetime) return Promise.resolve(old.rows)
     if (Date.now() < this.retryAfter) return Promise.resolve(undefined)
     const pending = this.requests.get(key)
     if (pending) return pending
-    const path = type.startsWith('Unique') ? 'stash/current/item' : 'exchange/current'
+    const path = Object.hasOwn(stashCategories, type) ? 'stash/current/item' : 'exchange/current'
     const url = endpoint + path + '/overview?' + new URLSearchParams({ league, type })
     const task = this.request(url, {
       headers: { ...this.headers, ...(old?.etag ? { 'If-None-Match': old.etag } : {}) },
@@ -112,17 +170,22 @@ export class Market {
           return old.rows
         }
         if (!r.ok) {
-          const retry = r.headers.get('retry-after')
-          const seconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000 || 0
-          this.retryAfter = Date.now() + Math.max(seconds, r.status === 429 ? 600 : 60) * 1000
+          this.backoff(r)
           return undefined
         }
-        const rows = priceRows(await r.json())
-        this.cache.set(key, { rows, time: Date.now(), etag: r.headers.get('etag') ?? undefined })
+        const raw: unknown = await r.json()
+        const data = parseEconomy(raw)
+        if (!record(raw) || !Array.isArray(raw.lines) || (raw.lines.length && !data.rows.length)) {
+          // Keep any usable previous snapshot if the provider changed shape.
+          this.retryAfter = Math.max(this.retryAfter, Date.now() + 60000)
+          return old ? undefined : new Map<string, Quote>()
+        }
+        const rows = quotes(data)
+        this.cache.set(key, { rows, data, time: Date.now(), etag: r.headers.get('etag') ?? undefined })
         return rows
       })
       .catch(() => {
-        this.retryAfter = Date.now() + 60000
+        this.retryAfter = Math.max(this.retryAfter, Date.now() + 60000)
         return undefined
       })
       .finally(() => this.requests.delete(key))
@@ -133,7 +196,7 @@ export class Market {
   async quote(league: string, type: Category, name: string, stack?: number): Promise<PriceInfo> {
     const rows = await this.load(league, type)
     const value = rows?.get(marketKey(name))
-    if (!value) return { league, status: rows ? 'missing' : 'unavailable' }
+    if (!value) return { league, stack, status: rows ? 'missing' : 'unavailable' }
     return {
       league,
       status: 'quoted',
