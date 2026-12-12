@@ -4,7 +4,7 @@ import type { PassiveNodeView as Node, PassiveTreeViewModel, Poe2BuildSheet } fr
 import type { LibraryEntry } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
 import { Art } from '@r/components/Art'
-import { passiveRoute } from '@shared/passive-route'
+import { passiveRoute, type PassiveMarker, type RoutePoint } from '@shared/passive-route'
 import { drawMap, fit, locate, type Camera } from './PassiveMap'
 import '../../styles/cartography.css'
 
@@ -119,7 +119,9 @@ function TreeMap({
   }
   const [search, setSearch] = useState('')
   const [index, setIndex] = useState(0)
-  const [pinned, setPinned] = useState<number>()
+  const [selection, setPinned] = useState<PassiveMarker>()
+  const pinned = typeof selection === 'number' ? selection : selection?.id
+  const pinnedPoint = selection === undefined ? undefined : route.pointFor(selection)
   const [hover, setHover] = useState<number>()
   const [expanded, setExpanded] = useState(false)
   const [detail, setDetail] = useState(false)
@@ -204,7 +206,14 @@ function TreeMap({
     [matches, differences, search]
   )
   const focus = hover ?? pinned
-  const selected = focus !== undefined ? route.byId.get(focus) : (route.next ?? route.current)
+  const point =
+    hover !== undefined
+      ? route.pointById.get(hover)
+      : pinned !== undefined
+        ? pinnedPoint
+        : (route.next ?? route.current)
+  const selected = point ?? (focus !== undefined ? route.byId.get(focus) : undefined)
+  const isMarked = route.confirmed && point !== undefined && route.current === point
   const camera = useRef<Camera>({ x: 0, y: 0, z: 0.29 }),
     overview = useRef(camera.current)
   const draw = useRef(() => {}),
@@ -225,11 +234,11 @@ function TreeMap({
     [paint]
   )
   const moveTo = useCallback(
-    (p: Node | undefined, pin = true) => {
+    (p: Node | RoutePoint | undefined, pin = true) => {
       if (!p) return
       if (!atlas) setRegion(asc(p) ? 'ascendancy' : 'main')
       setHover(undefined)
-      setPinned(pin ? p.id : undefined)
+      setPinned(pin ? ('visit' in p ? { id: p.id, visit: p.visit } : p.id) : undefined)
       apply({ x: p.x, y: p.y, z: Math.max(0.34, camera.current.z) })
     },
     [atlas, apply]
@@ -295,10 +304,10 @@ function TreeMap({
     const step = Math.min(tree.steps.length - 1, Math.max(-1, i))
     setPreview(step)
     const all = passiveRoute(tree, level, entry.passiveBonus, undefined, step, 'atlas')
-    moveTo(all.current ?? all.next, false)
+    moveTo(all.current ?? all.next)
   }
-  function save(p?: Node) {
-    void poe2.invoke('library:marker', entry.key, sheet.variantIndex, p?.id ?? null, trial)
+  function save(p?: RoutePoint) {
+    void poe2.invoke('library:marker', entry.key, sheet.variantIndex, p?.id ?? null, trial, p?.visit)
     setPreview(undefined)
     const auto = passiveRoute(tree, level, entry.passiveBonus, undefined, undefined, region)
     moveTo(p ?? auto.current ?? auto.next, false)
@@ -324,7 +333,6 @@ function TreeMap({
     const c = canvas.current!
     apply(fit(dest === 'main' && selected.length ? selected : part, c.clientWidth, c.clientHeight, 135))
   }
-  const point = selected && route.pointById.get(selected.id)
   const status =
     preview !== undefined ? 'Preview' : route.confirmed ? 'My marker' : trial ? 'Trials' : 'Level estimate'
   const step = tree.steps[route.step]
@@ -337,7 +345,7 @@ function TreeMap({
     setIndex(0)
     if(p){moveTo(p);setDetail(true)}
   })
-  const jump = (p: Node) => {
+  const jump = (p: Node | RoutePoint) => {
     moveTo(p)
     setDetail(true)
   }
@@ -526,7 +534,7 @@ function TreeMap({
                 {near && <Art icon={near.icon} name={near.name} size={32} />}
                 <span>
                   <small>
-                    {status} · {trial ? route.done.size : (step?.cumulativePoints ?? 0)} pts
+                    {status} · {route.allocatedPoints} pts
                   </small>
                   <b>{marked ? '#' + marked.order + ' ' + title(marked) : 'Start of route'}</b>
                 </span>
@@ -556,7 +564,7 @@ function TreeMap({
                 <Art icon={selected.icon} name={selected.name} size={44} />
                 <div>
                   <small>
-                    {selected.id === route.next?.id
+                    {point && point === route.next
                       ? 'Up next'
                       : point
                         ? 'Step ' + (point.stepIndex + 1)
@@ -590,10 +598,10 @@ function TreeMap({
                   <button onClick={() => moveTo(selected)}>Locate</button>
                   <button
                     className="pa-gold"
-                    onClick={() => save(selected)}
-                    disabled={route.confirmed && marker === point.id}
+                    onClick={() => save(point)}
+                    disabled={isMarked}
                   >
-                    {route.confirmed && marker === point.id ? '✓ Marked' : 'I’m here · #' + point.order}
+                    {isMarked ? '✓ Marked' : 'I’m here · #' + point.order}
                   </button>
                 </div>
               )}
@@ -616,7 +624,7 @@ function TreeMap({
             {!atlas && !route.points.length && <p>There is no passive path in this variant.</p>}
             {!atlas && route.points.length > 0 && !strip.length && <p>End of planned route.</p>}
             {(atlas ? route.points : strip).map((p) => (
-              <button key={p.order} className={pinned === p.id ? 'pa-active' : ''} onClick={() => jump(p)}>
+              <button key={p.order} className={pinnedPoint === p ? 'pa-active' : ''} onClick={() => jump(p)}>
                 <span>{p.order}</span>
                 <Art icon={p.icon} name={p.name} size={27} />
                 <span>

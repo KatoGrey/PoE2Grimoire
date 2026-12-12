@@ -109,8 +109,8 @@ export interface LibraryEntry {
   skillStepsByVariant?: Record<number, number>
   passiveBonus?:number
   /** Saved last allocated passive, keyed by planner variant. */
-  passiveMarkers?:Record<number,number>
-  ascendancyMarkers?:Record<number,number>
+  passiveMarkers?:Record<number,import('./passive-route').PassiveMarker>
+  ascendancyMarkers?:Record<number,import('./passive-route').PassiveMarker>
   /** Checked gear checklist entries (`${variant}:${slot}` -> true). */
   checkedGear: Record<string, boolean>
   /** Checked gem checklist entries (`${variant}:${gemId}` or `${step}:${group}:${gemId}` -> true). */
@@ -172,6 +172,7 @@ export const DEFAULT_CHARACTER: Character = {
 /* ------------------------------------------------------------------ */
 
 export type Pin =
+  | { id: string; kind: 'route' }
   | { id:string; kind:'market'; league:string; category:import('./economy').EconomyCategory; watch:string[] }
   | { id: string; kind: 'journey' }
   | { id: string; kind: 'skills'; guideKey: string; variant: number; stepIndex?: number }

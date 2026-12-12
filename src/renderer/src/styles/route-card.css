@@ -1,0 +1,130 @@
+.rt-route {
+  --rt-pad: 14px;
+  color: var(--ink-bright);
+  font-family: var(--font-body);
+  line-height: 1.22;
+  background: linear-gradient(120deg, #0b111818, transparent);
+}
+.rt-route[data-compact='true'] {
+  --rt-pad: 9px;
+  font-size: 0.94em;
+}
+.rt-route .rt-now,
+.rt-route .rt-empty,
+.rt-route .rt-refund {
+  padding: 8px var(--rt-pad);
+  color: var(--bronze-sheen);
+  font-size: 0.97em;
+}
+.rt-now {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.rt-now span {
+  flex-shrink: 0;
+}
+.rt-now b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rt-route .trail-compact {
+  background: radial-gradient(ellipse at top, #202832, #0a0910);
+  border-block: 1px solid var(--bronze-dark);
+}
+.rt-route .trail-compact canvas {
+  display: block;
+  width: 100%;
+  height: clamp(122px, 21vh, 202px);
+}
+.rt-route[data-compact='true'] .trail-compact canvas {
+  height: 112px;
+}
+.rt-route .rt-refund {
+  background: #e2854b16;
+  color: #ffc998;
+  overflow-wrap: anywhere;
+}
+.rt-steps {
+  padding: 5px var(--rt-pad);
+  overflow-wrap: anywhere;
+}
+.rt-step {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 5px 0;
+}
+.rt-step + .rt-step {
+  border-top: 1px solid #594d3b6e;
+  padding-left: 6px;
+  font-size: 0.95em;
+}
+.rt-step > div:last-child {
+  min-width: 0;
+}
+.rt-step b {
+  color: #f4e6ce;
+  font-weight: 550;
+}
+.rt-step:first-child b {
+  font-size: 1.08em;
+  color: #ffedca;
+}
+.rt-step span,
+.rt-goal span {
+  color: #8bcfdf;
+  margin-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.rt-step small {
+  display: block;
+  color: #c4bfe8;
+  font-size: 0.92em;
+  margin-top: 3px;
+}
+.rt-goal {
+  font-size: 0.95em;
+  color: #e7c68c;
+  padding: 3px 0;
+}
+.rt-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 3px var(--rt-pad) 10px;
+}
+.rt-controls button {
+  background: #201f25;
+  font: inherit;
+  color: #dfd1b8;
+  padding: 5px 8px;
+  border: 1px solid #65543c;
+  border-radius: 2px;
+}
+.rt-controls .rt-confirm {
+  color: #f5da9d;
+  background: linear-gradient(#3c3021, #241f1b);
+  border-color: #947448;
+}
+.rt-controls .rt-tree {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #eec684;
+}
+.rt-controls button:hover,
+.rt-controls button:focus-visible {
+  color: white;
+  border-color: #e7bb76;
+  background-color: #43341d;
+}
+.rt-controls button:disabled {
+  opacity: 0.5;
+}
+.rt-controls [role='alert'] {
+  color: #ffadb0;
+}

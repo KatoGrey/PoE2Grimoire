@@ -76,7 +76,7 @@ export interface Invokes {
   'cloud:bind': (enabled:boolean)=>boolean
   'planner:import': (code:string)=>{key:string;warnings:string[];mappedPassives:number}
   'planner:cloud': (code:string)=>string|null
-  'library:marker': (key:string,variant:number,id:number|null,ascendancy?:boolean)=>void
+  'library:marker': (key:string,variant:number,id:number|null,ascendancy?:boolean,visit?:number)=>void
   'planner:save': (code:string)=>string
   'planner:copy': (code:string)=>void
   'planner:folder': ()=>void

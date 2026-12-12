@@ -7,6 +7,8 @@ import { attrColor, poe2, rarityColor } from '@r/lib/bridge'
 import { Art } from '@r/components/Art'
 import { Sigil } from '@r/components/Sigil'
 import { openMarket } from '@r/lib/market-intent'
+import { routePin } from '@shared/route-card'
+import { toggleHudPin } from '@r/lib/toggle-pin'
 import '../styles/commands.css'
 
 const KIND_LABELS: Record<LookupResult['kind'], string> = {
@@ -72,6 +74,13 @@ function choices(s: AppState, onSettings: () => void, onSetup: () => void) {
             'tree',
             () => poe2.invoke('openBuildSection', guide, 'tree', variant),
             'passives ascendancy atlas nodes progress skill'
+          ),
+          run(
+            s.pins.some(p=>p.kind==='route') ? 'Unpin passive route' : 'Pin passive route',
+            'Show your position and next node on the HUD',
+            'tree',
+            () => toggleHudPin(s,routePin),
+            'route map next point marker minimap hud'
           ),
           run(
             'Equipment',

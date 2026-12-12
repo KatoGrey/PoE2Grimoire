@@ -540,6 +540,9 @@ export function Companion() {
 
           {/* Next 10 Passive Steps */}
           <div className="comp-body">
+            {!!companion?.passiveRefunds?.length && <div className="comp-passive-stats" style={{color:'#f2ba86',padding:'5px 8px'}}>
+              Refund first · {companion.passiveRefunds.join(' · ')}
+            </div>}
             {passiveSteps.length === 0 ? (
               <div className="comp-empty compact">
                 <div className="comp-empty-title font-display">No Upcoming Passive Steps</div>
@@ -563,7 +566,7 @@ export function Companion() {
                       className="btn btn-sm"
                       style={{ padding: 3, display: 'grid', justifyItems: 'center' }}
                       onClick={() =>
-                        void poe2.invoke('library:marker', guideKey, buildMeta.variantIndex, step.id)
+                        void poe2.invoke('library:marker', guideKey, buildMeta.variantIndex, step.id, false, step.visit)
                       }
                     >
                       <Art icon={step.icon} name={step.name} size={24} />

@@ -852,8 +852,10 @@ export interface CompanionState {
   skillStep?: SkillStep
   checkedGems: Record<string, boolean>
   duplicateSupports: Record<string, string[]>
-  passivePosition?: {id:number;name:string;order:number;total:number;confirmed:boolean;icon?:string}
+  passivePosition?: {id:number;name:string;order:number;total:number;confirmed:boolean;icon?:string;visit?:number}
+  passiveRefunds?: string[]
   passiveNextSteps?: Array<{
+    visit?:number
     icon?:string
     id: number
     name: string

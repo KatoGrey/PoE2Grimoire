@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
 import { manualSkillStep } from '@shared/skill-selection'
+import { sanitizeMarkers } from '@shared/passive-route'
 import type { GearSlotKey, Poe2BuildVariantRef, Poe2PlannerProfile } from '@shared/poe2-types'
 import type { GuideDoc, LibraryEntry, TocItem } from '@shared/types'
 import type { NativeImport } from './build/native-import'
@@ -151,8 +152,8 @@ function sanitizePlannerProgress(raw: unknown): StoredGuideDoc['plannerProgressB
       skillStepsByVariant: sanitizedSteps(item.skillStepsByVariant),
       checkedGear: checks(item.checkedGear),
       checkedGems: checks(item.checkedGems),
-      passiveMarkers: sanitizedSteps(item.passiveMarkers),
-      ascendancyMarkers: sanitizedSteps(item.ascendancyMarkers)
+      passiveMarkers: sanitizeMarkers(item.passiveMarkers),
+      ascendancyMarkers: sanitizeMarkers(item.ascendancyMarkers)
     }
   }
   return Object.keys(output).length ? output : undefined
@@ -178,6 +179,8 @@ function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
   const entry: LibraryEntry = {
     ...raw,
     tags: sanitizeTags(raw.tags),
+    ...(raw.passiveMarkers !== undefined ? { passiveMarkers: sanitizeMarkers(raw.passiveMarkers) } : {}),
+    ...(raw.ascendancyMarkers !== undefined ? { ascendancyMarkers: sanitizeMarkers(raw.ascendancyMarkers) } : {}),
     variants: Array.isArray(raw.variants) ? raw.variants.filter(v => validIndex(v?.index)) : [],
     variant,
     skillStepsByVariant: steps,

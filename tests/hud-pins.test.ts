@@ -103,7 +103,7 @@ const market: Pin = {
 }
 const all = pinnedBuildSheets([gear, skills, quests], sheet)
 function render(
-  pin: Exclude<Pin, { kind: 'journey' | 'market' }>,
+  pin: React.ComponentProps<typeof HudPinCard>['pin'],
   builds: HudBuildSheet[] = all,
   libraryEntry: LibraryEntry | null = entry
 ) {

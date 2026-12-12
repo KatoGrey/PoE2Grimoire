@@ -1,6 +1,8 @@
 import {manualSkillStep} from '@shared/skill-selection'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
+import { RouteCard } from '@r/components/RouteCard'
+import { resolveOverlayBuildMeta } from '@r/lib/bridge'
 import { useRates } from '@r/lib/quotes'
 import { useGoals } from '@r/lib/goals'
 import { describeGoal, goalFor, threshold } from '@shared/price-goals'
@@ -137,6 +139,19 @@ export function Hud() {
         {pins.map((pin) => {
           const remove = () => removePin(pin)
           const unpin = unlocked ? remove : undefined
+          if (pin.kind === 'route') {
+            const c=appState?.companion
+            const {entry,variantIndex}=resolveOverlayBuildMeta(library,appState?.following,c?.guideKey,c?.variantName)
+            return <section className="hud-card" key={pin.id}>
+              <header className="hud-card-head">
+                <span className="hud-card-title">{c?.variantName || c?.buildTitle || 'Passive route'}</span>
+                <span className="hud-card-right">Lv {charLevel}
+                  {unpin && <button className="hud-unpin-btn" aria-label="Unpin route" onClick={unpin}>×</button>}
+                </span>
+              </header>
+              {c && <RouteCard companion={c} entry={entry} variant={variantIndex} interactive={unlocked} compact updatedAt={appState?.gameData.updatedAt} />}
+            </section>
+          }
           if (pin.kind === 'market') return <MarketPin key={pin.id + pin.league} pin={pin} unpin={unpin} />
           if (pin.kind === 'journey') {
             return (
@@ -215,7 +230,7 @@ function JourneyPin({journey,unpin,build}:{journey?:JourneySnapshot; unpin?:()=>
 }
 
 interface HudPinCardProps {
-  pin: Exclude<Pin, { kind: 'journey' | 'market' }>
+  pin: Exclude<Pin, { kind: 'journey' | 'market' | 'route' }>
   entry?: LibraryEntry
   builds: HudBuildSheet[]
   loading?: boolean

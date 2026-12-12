@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { AppState, Tab, BuildSubTab, Pin } from '@shared/types'
 import { buildPin, samePin } from '@shared/hud-pins'
+import { routePin } from '@shared/route-card'
+import { RouteCard } from '@r/components/RouteCard'
 import { toggleHudPin } from '@r/lib/toggle-pin'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import { useRates } from '@r/lib/quotes'
@@ -104,9 +106,9 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   }, [j?.startedAt])
   const open = (sub: BuildSubTab) =>
     key ? void poe2.invoke('openBuildSection',key,sub,variant) : go('library')
-  const pin = (kind: 'journey' | 'skills' | 'gear') => {
+  const pin = (kind: 'journey' | 'skills' | 'gear' | 'route') => {
     const card: Pin | undefined =
-      kind === 'journey' ? { id: 'live-journey', kind } : entry && buildPin(kind, entry.key, variant)
+      kind === 'route' ? routePin : kind === 'journey' ? { id: 'live-journey', kind } : entry && buildPin(kind, entry.key, variant)
     if (!card) return null
     const active = state.pins.some((p) => samePin(p, card))
     return (
@@ -134,7 +136,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   const done = sockets.filter(Boolean).length
   const targets =
     doc?.gear.filter((g) => g.name && g.itemId && !entry?.checkedGear[variant + ':' + g.slot]) ?? []
-  const next = c.nextNotable ?? c.nextKeystone
+  const hasRoute = c.passivePosition || c.passiveNextSteps?.length
   const priorities = [
     'Divine Orb',
     'Chaos Orb',
@@ -330,19 +332,14 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                 </button>
               </div>
             </section>
-            {next && (
+            {!!hasRoute && (
               <section className="gr-window">
                 <header>
                   <Sigil name="tree" />
-                  <h2>Next passive</h2>
+                  <h2>Passive route</h2>
+                  {pin('route')}
                 </header>
-                <div className="gr-pad">
-                  <h3>{next.name}</h3>
-                  <p>{next.stats.slice(0, 2).join(' · ')}</p>
-                  <button className="gr-text" onClick={() => open('tree')}>
-                    {next.stepsAway} points away · See path ›
-                  </button>
-                </div>
+                <RouteCard companion={c} variant={variant} interactive entry={entry} updatedAt={state.gameData.updatedAt}/>
               </section>
             )}
             <section className="gr-window">

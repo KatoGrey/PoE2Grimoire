@@ -17,7 +17,8 @@ import { Market, type Category } from './live/market'
 import { ExchangeHistory, listedPrice } from './live/exchange-history'
 import { copiedStack } from '@shared/price'
 import { plannerLink } from '@shared/progression'
-import {passiveRoute} from '@shared/passive-route'
+import {passiveRoute, sanitizeMarkers, type PassiveMarker} from '@shared/passive-route'
+import {upcomingRefunds} from '@shared/route-card'
 import {listPlans,readPlan} from './build/planner-shelf'
 import {importNativePlan} from './build/native-import'
 import { makeNativePlan, parseNativePlan,saveNativePlan } from './build/native-planner'
@@ -213,7 +214,7 @@ export function computePassiveCompanionSteps(
   tree: PassiveTreeViewModel,
   characterLevel: number,
   windowSize = 10,
-  marker?:number,
+  marker?:PassiveMarker,
   progress=passiveRoute(tree,Number.isFinite(characterLevel)?Math.trunc(characterLevel):1,0,marker)
 ): PassiveCompanionProgress {
   const orderedPlayable=progress.points.map(node=>({node,order:node.order}))
@@ -221,6 +222,7 @@ export function computePassiveCompanionSteps(
   const slice = orderedPlayable.slice(offset, offset + Math.max(0, windowSize))
   const passiveNextSteps = slice.map(({ node, order }) => ({
     id: node.id,
+    visit: node.visit,
     name: node.name,
     kind: node.kind,
     stats: node.stats,
@@ -1050,8 +1052,9 @@ export class PoE2GrimoireApp {
       const progress=computePassiveCompanionSteps(tree,char.level,10,marker,route)
       if(route.current){
         const {id,name,order,icon}=route.current
-        state.passivePosition={id,name,order,icon,total:route.total,confirmed:route.confirmed}
+        state.passivePosition={id,name,order,icon,total:route.total,confirmed:route.confirmed,visit:route.current.visit}
       }
+      state.passiveRefunds=upcomingRefunds(tree,route)
       state.passiveNextSteps = progress.passiveNextSteps
       if (progress.nextNotable) state.nextNotable = progress.nextNotable
       if (progress.nextKeystone) state.nextKeystone = progress.nextKeystone
@@ -2090,6 +2093,8 @@ export class PoE2GrimoireApp {
       return (
         name === 'state:get' ||
         name === 'hud:lock' ||
+        name === 'build:tree' ||
+        (name === 'library:marker' && !this.settings.hud.locked) ||
         name === 'economy:explore' ||
         name === 'hud:toggle' ||
         name === 'hud:height' ||
@@ -2450,7 +2455,7 @@ export class PoE2GrimoireApp {
       this.pushCompanionUpdate()
       this.pushState()
     })
-    this.handle('library:marker',(key,variant,id,ascendancy=false)=>{
+    this.handle('library:marker',(key,variant,id,ascendancy=false,visit)=>{
       const entry=this.library.entry(key)
       if(!entry||!Number.isInteger(variant)||!entry.variants.some(v=>v.index===variant))return
       const field=ascendancy?'ascendancyMarkers':'passiveMarkers'
@@ -2458,8 +2463,9 @@ export class PoE2GrimoireApp {
       if(id===null)delete passiveMarkers[variant]
       else {
         const tree=this.passiveTree(key,variant)
-        if(!tree||!Number.isInteger(id)||!passiveRoute(tree,1,0,undefined,undefined,ascendancy?'ascendancy':'main').pointById.has(id))return
-        passiveMarkers[variant]=id
+        const marker=visit===undefined ? id : {id,visit}
+        if(!tree || !Number.isSafeInteger(id) || !passiveRoute(tree,1,0,marker,undefined,ascendancy?'ascendancy':'main').confirmed)return
+        passiveMarkers[variant]=marker
       }
       this.library.patch(key,{[field]:passiveMarkers})
       this.pushCompanionUpdate()
@@ -2798,8 +2804,8 @@ export class PoE2GrimoireApp {
             ...(typeof meta.variant === 'number' && Number.isFinite(meta.variant)
               ? { variant: Math.max(0, Math.trunc(meta.variant)) }
               : {}),
-            ...(meta.ascendancyMarkers&&typeof meta.ascendancyMarkers==='object'?{ascendancyMarkers:Object.fromEntries(Object.entries(meta.ascendancyMarkers).filter(([k,v])=>/^\d{1,4}$/.test(k)&&Number.isSafeInteger(v)))}:{}),
-            ...(meta.passiveMarkers&&typeof meta.passiveMarkers==='object'?{passiveMarkers:Object.fromEntries(Object.entries(meta.passiveMarkers).filter(([k,v])=>/^\d{1,4}$/.test(k)&&Number.isSafeInteger(v)))}:{}),
+            ...(meta.ascendancyMarkers?{ascendancyMarkers:sanitizeMarkers(meta.ascendancyMarkers)}:{}),
+            ...(meta.passiveMarkers?{passiveMarkers:sanitizeMarkers(meta.passiveMarkers)}:{}),
             ...(typeof meta.passiveBonus === 'number' && Number.isInteger(meta.passiveBonus)?{passiveBonus:Math.max(-99,Math.min(80,meta.passiveBonus))}:{}),
             ...(meta.skillStepsByVariant ? {skillStepsByVariant:meta.skillStepsByVariant}:{}),
             ...(typeof meta.skillStep === 'number' && Number.isFinite(meta.skillStep)

@@ -1,7 +1,7 @@
 // Pure OCR tooltip intelligence for Path of Exile 2 (Uncut Gems, Waystones, Passive Tree, Rare Gear).
 // Zero Electron or Node runtime imports so it can be shared and tested anywhere.
 
-import { passiveRoute } from '@shared/passive-route'
+import { passiveRoute, type PassiveMarker } from '@shared/passive-route'
 import type {
   Ee2MapStat,
   InlayHint,
@@ -535,14 +535,16 @@ function buildLaneProgress(
   tree: PassiveTreeViewModel,
   level: number,
   bonus: number,
-  marker: number | undefined,
+  marker: PassiveMarker | undefined,
   lane: 'main' | 'ascendancy'
 ): PassiveLaneProgress {
   const route = passiveRoute(tree, Number.isFinite(level) ? Math.trunc(level) : 1, bonus, marker, undefined, lane)
   const orderById = new Map<number, number>()
-  for (const p of route.points) orderById.set(p.id, p.order)
+  for (const p of route.pointById.values()) orderById.set(p.id, p.order)
   const stepsAwayById = new Map<number, number>()
-  route.upcoming.forEach((p, idx) => stepsAwayById.set(p.id, idx + 1))
+  route.upcoming.forEach((p, idx) => {
+    if (!stepsAwayById.has(p.id)) stepsAwayById.set(p.id, idx + 1)
+  })
   return {
     doneIds: route.done,
     orderById,
@@ -559,8 +561,8 @@ export function buildPassiveRouteProgress(
   tree: PassiveTreeViewModel,
   level: number,
   bonus = 0,
-  mainMarker?: number,
-  ascMarker?: number
+  mainMarker?: PassiveMarker,
+  ascMarker?: PassiveMarker
 ): PassiveRouteProgress {
   return {
     main: buildLaneProgress(tree, level, bonus, mainMarker, 'main'),

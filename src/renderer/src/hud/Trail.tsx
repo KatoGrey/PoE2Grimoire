@@ -9,12 +9,16 @@ export function Trail({
   entry,
   variant,
   level,
-  focus
+  focus,
+  compact = false,
+  updatedAt
 }: {
   entry: LibraryEntry
   variant: number
   level: number
   focus?: number
+  compact?: boolean
+  updatedAt?: number
 }) {
   const [tree, setTree] = useState<PassiveTreeViewModel>()
   const [expanded, setExpanded] = useState(true)
@@ -32,7 +36,7 @@ export function Trail({
     return () => {
       active = false
     }
-  }, [entry.key, entry.capturedAt, level, variant])
+  }, [entry.key, entry.capturedAt, level, variant, updatedAt])
   const route = useMemo(
     () => tree && passiveRoute(tree, level, entry.passiveBonus, marker),
     [tree, level, entry.passiveBonus, marker]
@@ -41,7 +45,7 @@ export function Trail({
     const el = canvas.current
     if (!tree || !el || !route || !expanded) return
     const { current, next, byId } = route
-    const point = focus ? byId.get(focus) : (next ?? current)
+    const point = focus !== undefined ? byId.get(focus) : (next ?? current)
     if (!point) return
     const bounds = fit(
       current && Math.hypot(current.x - point.x, current.y - point.y) < 1200 ? [point, current] : [point],
@@ -75,27 +79,31 @@ export function Trail({
   }, [route, focus, tree, expanded])
   if (!route?.points.length) return null
   return (
-    <section className="trail">
+    <section className={compact ? 'trail trail-compact' : 'trail'}>
       {expanded && <canvas aria-label="Nearby passives on your guide" ref={canvas} />}
-      <div>
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className="btn btn-sm"
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? 'Hide map' : 'Show map'}
-        </button>
-        {route.next && (
+      {!compact && (
+        <div>
           <button
-            className="btn btn-primary btn-sm"
             type="button"
-            onClick={() => void poe2.invoke('library:marker', entry.key, variant, route.next!.id)}
+            aria-expanded={expanded}
+            className="btn btn-sm"
+            onClick={() => setExpanded(!expanded)}
           >
-            ✓ Mark #{route.next.order} taken
+            {expanded ? 'Hide map' : 'Show map'}
           </button>
-        )}
-      </div>
+          {route.next && (
+            <button
+              className="btn btn-primary btn-sm"
+              type="button"
+              onClick={() =>
+                void poe2.invoke('library:marker', entry.key, variant, route.next!.id, false, route.next!.visit)
+              }
+            >
+              ✓ Mark #{route.next.order} taken
+            </button>
+          )}
+        </div>
+      )}
     </section>
   )
 }
