@@ -190,7 +190,9 @@ describe('Planning an upgrade', () => {
     expect(tradePage('New League')).toBe('https://www.pathofexile.com/trade2/search/poe2/New%20League')
     expect(tradePage('..')).toBe('')
     expect(officialSearch('https://www.pathofexile.com/trade2/search/poe2/A/' + 'X'.repeat(81))).toBeNull()
-    expect(officialSearch('https://www.pathofexile.com/trade2/search/poe2/New%20League/aBC123')).toMatchObject({
+    expect(
+      officialSearch('https://www.pathofexile.com/trade2/search/poe2/New%20League/aBC123')
+    ).toMatchObject({
       league: 'New League',
       url: 'https://www.pathofexile.com/trade2/search/poe2/New%20League/aBC123'
     })
@@ -207,7 +209,9 @@ describe('Planning an upgrade', () => {
   it('recovers valid saved plans without accepting bad links, duplicate IDs or unrelated data', () => {
     const valid = { id: 'one', term: 'Ruby Ring', notes: 'Life', league: 'Standard', url: '' }
     expect(
-      loadTargets(JSON.stringify([null, { ...valid, raw: 'ignore' }, valid, { ...valid, id: 'two', url: 'bad' }]))
+      loadTargets(
+        JSON.stringify([null, { ...valid, raw: 'ignore' }, valid, { ...valid, id: 'two', url: 'bad' }])
+      )
     ).toEqual([valid])
     expect(loadTargets('broken')).toEqual([])
   })
@@ -243,4 +247,45 @@ it('renders league-specific stack estimates alongside build verdicts without lea
   expect(markup).toContain('Gale Hold')
   expect(markup).toContain('Ruby Ring')
   expect(markup).not.toContain('private text')
+})
+
+it('counts only positive displayable amounts in the journal price filter', () => {
+  const ask = (amount: number, quantity: number) => ({
+    ...orb,
+    price: { league: 'Standard', status: 'missing' as const, asking: { unit: 'exalted', amount, quantity } }
+  })
+  const empty = {
+    ...orb,
+    price: { league: 'Standard', status: 'missing' as const, exchange: { hour: 12, rows: [] } }
+  }
+  const valid = ask(1, 2)
+  expect(filterChecks([ask(0, 1), ask(10, 0), ask(-1, 1), empty, valid], '', 'quoted')).toEqual([valid])
+  expect(quoteRange({ ...orb.price!, low: Number.MAX_VALUE, high: undefined })).toBeNull()
+  expect(listingSummary('1,500', '1')).toBeNull()
+})
+
+it('makes copied equipment searchable as gear even with verdicts disabled', () => {
+  if (gear.kind !== 'equipment') throw new Error('fixture')
+  const raw = { ...orb, copied: gear.verdict.item }
+  expect(filterChecks([raw], 'cold ring', 'equipment')).toEqual([raw])
+  expect(checkDetails(raw).mods).toContain('+10% to Cold Resistance')
+})
+
+it('retains canonical league-specific links and discards structurally invalid targets', () => {
+  const draft = {
+    id: 'a',
+    term: 'Ring',
+    notes: '',
+    league: 'One',
+    url: 'https://pathofexile.com/trade2/search/poe2/One/abc/'
+  }
+  expect(
+    loadTargets(
+      JSON.stringify([
+        draft,
+        { ...draft, id: 'b', league: 'Two' },
+        { ...draft, id: 'c', url: '', league: '../Bad' }
+      ])
+    )
+  ).toEqual([{ ...draft, url: 'https://www.pathofexile.com/trade2/search/poe2/One/abc' }])
 })

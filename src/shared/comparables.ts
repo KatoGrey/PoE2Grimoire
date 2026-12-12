@@ -1,5 +1,6 @@
+import { marketLifetime } from './economy'
 import type { BubblePayload, PriceInfo } from './poe2-types'
-import { checkDetails, officialSearch, statSearch } from './trade'
+import { checkDetails, officialSearch, statSearch, validAsk } from './trade'
 
 export interface ComparisonFilter {
   source: string
@@ -8,6 +9,9 @@ export interface ComparisonFilter {
   min: string
   max: string
   selected: boolean
+  /** Keep the numeric template separate from the abbreviated search term. */
+  key?: string
+  value?: number
 }
 
 export interface ComparisonPlan {
@@ -16,7 +20,7 @@ export interface ComparisonPlan {
   filters: ComparisonFilter[]
 }
 
-function copiedItem(check: BubblePayload) {
+export function copiedItem(check: BubblePayload) {
   switch (check.kind) {
     case 'equipment':
       return check.verdict.item
@@ -40,27 +44,86 @@ function limits(value: number | undefined, tolerance: number) {
   return { min: String(min), max: String(max) }
 }
 
+// Suggest relevant filters, never a price multiplier. Keep original order for the editor
+// and the persisted identity. A player can replace any of these choices.
+function suggestRolls(filters: ComparisonFilter[]) {
+  const priority = (f: ComparisonFilter) => {
+    if (f.term === 'DPS') return 100
+    if (/level of|movement speed|\bspirit\b/i.test(f.term)) return 90
+    if (/maximum life|maximum energy shield|attack speed|cast speed|critical hit/i.test(f.term)) return 80
+    if (f.source === 'Fractured') return 75
+    if (/resistance|physical damage|spell damage/i.test(f.term)) return 70
+    if (f.source === 'Property') return 40
+    return 50
+  }
+  const seen = new Set<string>()
+  const choices = filters.filter(
+    (f) =>
+      f.value !== undefined &&
+      f.value > 0 &&
+      ['Explicit', 'Fractured', 'Desecrated', 'Property'].includes(f.source) &&
+      !['Sockets', 'Quality'].includes(f.term)
+  )
+  for (const filter of choices.sort((a, b) => priority(b) - priority(a))) {
+    if (seen.size === 3) break
+    if (!filter.key || seen.has(filter.key)) continue
+    seen.add(filter.key)
+    filter.selected = true
+  }
+}
+
 export function comparisonPlan(check: BubblePayload, tolerance = 10): ComparisonPlan {
-  const item = copiedItem(check)
+  return comparisonPlanFor(copiedItem(check), checkDetails(check).term, tolerance)
+}
+
+function comparisonPlanFor(
+  item: ReturnType<typeof copiedItem>,
+  term: string,
+  tolerance: number
+): ComparisonPlan {
   const filters: ComparisonFilter[] = []
   const traits: string[] = []
-  const plan = { term: checkDetails(check).term, traits, filters }
+  const plan = { term, traits, filters }
   if (!item || item.kind === 'currency') return plan
 
   function property(term: string, value: number | undefined, selected = false, window = 0) {
     if (value === undefined || !Number.isFinite(value)) return
-    filters.push({ term, text: term + ' · ' + value, source: 'Property', selected, ...limits(value, window) })
+    filters.push({
+      term,
+      text: term + ' · ' + value,
+      source: 'Property',
+      selected,
+      value,
+      key: 'Property:' + term,
+      ...limits(value, window)
+    })
   }
-  function mods(source: string, lines: string[], pick = false) {
+  function mods(source: string, lines: string[]) {
     for (const text of lines) {
       // Do not treat two damage rolls, conditional thresholds or embedded numbers as a single value.
       const numbers = text.match(/[+-]?\d+(?:\.\d+)?/g)
       const roll = numbers?.length === 1 && text.startsWith(numbers[0]) ? Number(numbers[0]) : undefined
       const term = statSearch(text)
-      const selected = pick && filters.filter((f) => f.selected).length < 3 && roll !== undefined && roll > 0
-      filters.push({ source, text, term, selected, ...limits(roll, tolerance) })
+      const key =
+        source +
+        ':' +
+        (roll === undefined ? text : '#' + text.slice(numbers![0].length))
+          .trim()
+          .toLowerCase()
+          .replace(/\s+/g, ' ')
+      const exact = /\blevel of\b/i.test(term)
+      filters.push({
+        source,
+        text,
+        term,
+        key,
+        value: roll,
+        selected: false,
+        ...limits(roll, exact ? 0 : tolerance)
+      })
     }
   }
+  if (item.kind === 'equipment' && specialEdition(item.raw)) traits.push('Foil or relic')
   if ('corrupted' in item) traits.push(item.corrupted ? 'Corrupted' : 'Uncorrupted')
   if (item.kind === 'equipment' || item.kind === 'waystone') {
     plan.term = item.rarity === 'unique' && item.name ? item.name : item.baseType || plan.term
@@ -77,14 +140,15 @@ export function comparisonPlan(check: BubblePayload, tolerance = 10): Comparison
       property('Energy Shield', item.defences?.energyShield, false, tolerance)
       property('Evasion', item.defences?.evasion, false, tolerance)
       property('Armour', item.defences?.armour, false, tolerance)
-      mods('Fractured', item.fractured, rare)
-      mods('Explicit', item.explicits, rare)
-      mods('Desecrated', item.desecrated, rare)
+      mods('Fractured', item.fractured)
+      mods('Explicit', item.explicits)
+      mods('Desecrated', item.desecrated)
       mods('Implicit', item.implicits)
       mods('Enchant', item.enchants)
       mods('Rune', item.runes)
       property('Sockets', item.sockets || undefined)
       property('Quality', item.quality)
+      if (rare) suggestRolls(filters)
     }
     property('Item Level', item.ilvl)
   } else {
@@ -163,72 +227,205 @@ function positive(value: number) {
   return Number.isFinite(value) && value > 0
 }
 
-export function nearbyAsks(check: BubblePayload, history: BubblePayload[]) {
-  const item = copiedItem(check),
-    league = check.price?.league
-  if (!league || item?.kind !== 'equipment' || item.unidentified || item.mirrored) return []
-  const plan = comparisonPlan(check)
+export type PricedExample = {
+  id: string
+  at: number
+  league: string
+  item: import('./poe2-types').ParsedEquipment
+  asking: NonNullable<PriceInfo['asking']>
+}
+export type RollMatch = {
+  term: string
+  target?: number
+  value?: number
+  text: string
+  matches: boolean
+}
+export type Observation = {
+  id: string
+  at: number
+  name: string
+  unit: string
+  amount: number
+  pasted: boolean
+  askText: string
+  rolls: RollMatch[]
+  reason?: string
+}
+
+function equipmentPlan(item: PricedExample['item']) {
+  return comparisonPlanFor(item, item.baseType, 0)
+}
+
+// Ignore clipboard decoration, asking price, stack count and line ordering. Keep
+// the generated name so separately copied items with the same rolls can count.
+function signature(item: PricedExample['item'], plan: ComparisonPlan) {
+  return JSON.stringify([
+    item.name,
+    item.baseType,
+    item.rarity,
+    item.corrupted,
+    plan.filters.map((f) => f.source + ' ' + f.text).sort()
+  ])
+}
+
+const clean = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
+function compareRolls(selected: ComparisonFilter[], actual: ComparisonFilter[]): RollMatch[] {
+  const available = [...actual]
+  return selected.map((f) => {
+    const matching = (other: ComparisonFilter) => !!f.key && f.key === other.key
+    const inRange = (other: ComparisonFilter) =>
+      matching(other) &&
+      (!f.min || (other.value !== undefined && other.value >= Number(f.min))) &&
+      (!f.max || (other.value !== undefined && other.value <= Number(f.max)))
+    const match = available.findIndex(inRange)
+    const observed = match < 0 ? actual.find(matching) : available.splice(match, 1)[0]
+    return {
+      term: f.term,
+      target: f.value,
+      value: observed?.value,
+      text: observed?.text ?? 'Missing',
+      matches: match >= 0
+    }
+  })
+}
+
+export function specialEdition(raw: string) {
+  return /^(?:Rarity:\s*(?:Relic|Unique \(Foil\))|Foil Unique)\s*$/im.test(raw)
+}
+
+export function priceRoll(filter: ComparisonFilter) {
+  return (
+    filter.value !== undefined &&
+    !!(filter.min || filter.max) &&
+    !['Item Level', 'Quality', 'Sockets'].includes(filter.term)
+  )
+}
+
+export function compareEquipment(
+  check: BubblePayload,
+  history: BubblePayload[],
+  plan: ComparisonPlan,
+  league: string,
+  pasted: PricedExample[] = [],
+  now?: number
+) {
+  const item = copiedItem(check)
+  const rows: Observation[] = []
+  const blocked = (reason: string) => ({ rows, blocked: reason })
+  if (item?.kind !== 'equipment' || !['unique', 'rare', 'magic'].includes(item.rarity))
+    return blocked('Choose a rare, magic or unique item.')
+  if (specialEdition(item.raw)) return blocked('Foil and relic items require a separate search.')
+  if (!item.baseType || item.unidentified || item.mirrored || check.source === 'hover')
+    return blocked('A comparable needs identified, unmirrored gear with a known base.')
+  if (!league || (check.price?.league && league !== check.price.league))
+    return blocked('Use the league of this check.')
   const selected = plan.filters.filter((f) => f.selected)
-  if (item.rarity !== 'unique' && selected.length < 2) return []
-  const seen = new Set([comparisonKey(check, league)])
-  const result: Array<{ id: string; name: string; unit: string; amount: number }> = []
-  for (const row of history) {
-    const candidate = copiedItem(row),
-      ask = row.price?.asking
-    if (
-      !ask ||
-      row.id === check.id ||
-      row.price?.league !== league ||
-      candidate?.kind !== 'equipment' ||
-      candidate.unidentified ||
-      candidate.mirrored
+  if (selected.some((f) => !validRange(f) || !f.key))
+    return blocked('Fix the selected ranges before comparing.')
+  const pricedRolls = selected.filter(priceRoll)
+  if (item.rarity !== 'unique' && new Set(pricedRolls.map((f) => f.key)).size < 2)
+    return blocked('Choose at least two numeric rolls with limits.')
+  if (
+    selected.some(
+      (f) =>
+        f.value !== undefined && ((f.min && Number(f.min) > f.value) || (f.max && Number(f.max) < f.value))
     )
-      continue
-    if (
-      candidate.rarity !== item.rarity ||
-      candidate.baseType !== item.baseType ||
-      candidate.corrupted !== item.corrupted
-    )
-      continue
-    if (item.rarity === 'unique' && candidate.name !== item.name) continue
-    const identity = comparisonKey(row, league)
-    if (seen.has(identity)) continue
-    seen.add(identity)
-    const filters = comparisonPlan(row, 0).filters
-    if (
-      selected.some(
-        (f) =>
-          !filters.some(
-            (other) =>
-              other.source === f.source &&
-              other.term === f.term &&
-              other.min !== '' &&
-              Number(other.min) >= Number(f.min) &&
-              Number(other.min) <= Number(f.max)
-          )
-      )
-    )
-      continue
-    result.push({
-      id: row.id,
-      name: candidate.name,
-      unit: currencyKey(ask.unit),
-      amount: ask.amount / ask.quantity
-    })
+  )
+    return blocked('Adjust any range that excludes your roll.')
+  const identity = signature(item, equipmentPlan(item))
+  const seen = new Set<string>()
+
+  const copied = (check.price?.league ? history : []).flatMap((row) => {
+    const candidate = copiedItem(row)
+    if (row.source === 'hover' || row.id === check.id || candidate?.kind !== 'equipment') return []
+    return [
+      {
+        id: row.id,
+        at: row.at,
+        league: row.price?.league,
+        asking: row.price?.asking,
+        item: candidate,
+        pasted: false
+      }
+    ]
+  })
+  const observations = [...copied, ...pasted.map((r) => ({ ...r, pasted: true }))].sort((a, b) => b.at - a.at)
+  for (const record of observations) {
+    const { id, at, asking: ask, item: other } = record
+    const askText = copiedAsk(ask)
+    const row: Observation = {
+      id,
+      at,
+      name: other.name || other.baseType,
+      unit: validAsk(ask) ? currencyKey(ask.unit) : '',
+      askText,
+      amount: ask && askText ? ask.amount / ask.quantity : 0,
+      pasted: record.pasted,
+      rolls: []
+    }
+    rows.push(row)
+    if (!ask) row.reason = 'No asking price'
+    else if (!askText || !positive(row.amount)) row.reason = 'Invalid asking price'
+    else if (now !== undefined && (!Number.isFinite(at) || at <= 0 || at > now || now - at >= marketLifetime))
+      row.reason = 'Expired'
+    else if (specialEdition(other.raw)) row.reason = 'Foil or relic'
+    else if (!record.league) row.reason = 'Unknown league'
+    else if (record.league !== league) row.reason = 'Different league'
+    else if (other.unidentified || other.mirrored)
+      row.reason = other.unidentified ? 'Unidentified' : 'Mirrored'
+    else if (other.rarity !== item.rarity) row.reason = 'Different rarity'
+    else if (clean(other.itemClass) !== clean(item.itemClass)) row.reason = 'Different class'
+    else if (clean(other.baseType) !== clean(item.baseType)) row.reason = 'Different base'
+    else if (other.corrupted !== item.corrupted) row.reason = 'Different corruption'
+    else if (item.rarity === 'unique' && clean(item.name) !== clean(other.name))
+      row.reason = 'Different unique'
+    else {
+      const otherPlan = equipmentPlan(other)
+      const key = signature(other, otherPlan)
+      if (key === identity) row.reason = 'Same item'
+      else if (seen.has(key)) row.reason = 'Duplicate'
+      else {
+        seen.add(key)
+        row.rolls = compareRolls(selected, otherPlan.filters)
+        const failed = row.rolls.find((r) => !r.matches)
+        if (failed) row.reason = failed.term + (failed.text === 'Missing' ? ' missing' : ' outside range')
+      }
+    }
   }
-  return result
+  return { rows, blocked: '' }
+}
+
+export function nearbyAsks(check: BubblePayload, history: BubblePayload[]) {
+  const latest = Math.max(check.at, ...history.map((c) => c.at))
+  const { rows } = compareEquipment(
+    check,
+    history,
+    comparisonPlan(check),
+    check.price?.league ?? '',
+    [],
+    latest
+  )
+  return rows.filter((r) => !r.reason).map(({ id, name, amount, unit }) => ({ id, name, amount, unit }))
 }
 
 export function copiedAsk(ask: PriceInfo['asking']) {
-  if (
-    !ask ||
-    !positive(ask.amount) ||
-    !Number.isSafeInteger(ask.quantity) ||
-    ask.quantity <= 0 ||
-    !/^[a-z-]{1,40}$/i.test(ask.unit)
-  )
-    return ''
+  if (!validAsk(ask)) return ''
   return ask.amount + ' ' + currencyKey(ask.unit) + (ask.quantity === 1 ? '' : ' / ' + ask.quantity)
+}
+
+export function parseAsk(token: string, output = '') {
+  const text = token.trim().replace(/^(?:Note:\s*)?~(?:price|b\/o)\s+/i, '')
+  const match =
+    /^(\d+(?:\.\d+)?|\.\d+)(?:\s*\/\s*(\d+))?(?:\s*([a-z][a-z-]*(?:\s+orbs?)?))?(?:\s*(?:\/|\sfor\s)\s*(\d+))?$/i.exec(
+      text
+    )
+  if (!match || (match[2] && match[4])) return
+  const unit = currencyKey(match[3] || output)
+  const amount = Number(match[1])
+  const quantity = Number(match[2] || match[4] || 1)
+  if (!unit || !positive(amount / quantity) || !Number.isSafeInteger(quantity) || quantity <= 0) return
+  return { amount, quantity, unit }
 }
 
 // A price names the entire lot. One seller contributes one observation regardless of stack size.
@@ -238,55 +435,70 @@ export function askAnalysis(input: string, unit: string, rates: Record<string, n
   const lookup = new Map(Object.entries(rates).map(([key, rate]) => [currencyKey(key), rate]))
   const prices: number[] = []
   const errors: string[] = []
+  let missingRates = 0
+  const usedRates: Record<string, number> = Object.create(null)
+  if (/\d,\d{3}(?:\D|$)/.test(input)) {
+    return {
+      prices,
+      missingRates,
+      usedRates,
+      errors: ['Omit thousands separators. Separate asks with a space or a new line.'],
+      summary: null
+    }
+  }
   const tokens = input
     .split(/[,;\n]+/)
     .map((s) => s.trim())
     .filter(Boolean)
     .flatMap((s) => (/^[\d.\s]+$/.test(s) ? s.split(/\s+/) : [s]))
   for (const [index, token] of tokens.entries()) {
-    const text = token.replace(/^(?:Note:\s*)?~(?:price|b\/o)\s+/i, '')
-    const match =
-      /^(\d+(?:\.\d+)?|\.\d+)(?:\s*\/\s*(\d+))?(?:\s*([a-z][a-z-]*(?:\s+orbs?)?))?(?:\s*(?:\/|\sfor\s)\s*(\d+))?$/i.exec(
-        text
-      )
-    const count = Number(match?.[2] || match?.[4] || 1)
-    const price = Number(match?.[1]) / count
+    const parsed = parseAsk(token, output)
     const label = 'Ask ' + (index + 1) + ' · '
-    if (!match || (match[2] && match[4]) || !Number.isSafeInteger(count) || count <= 0 || !positive(price)) {
+    if (!parsed) {
       errors.push(label + 'Check price and whole lot size.')
       continue
     }
-    const from = currencyKey(match[3] || output)
+    const from = parsed.unit
+    const price = parsed.amount / parsed.quantity
     const sourceRate = lookup.get(from) ?? 0
     const targetRate = lookup.get(output) ?? 0
     const converted = from === output ? price : (price / sourceRate) * targetRate
     if (!positive(converted) || (from !== output && (!positive(sourceRate) || !positive(targetRate)))) {
+      missingRates++
       errors.push(label + 'No rate for ' + from + ' → ' + output + '.')
       continue
+    }
+    if (from !== output) {
+      usedRates[from] = sourceRate
+      usedRates[output] = targetRate
     }
     prices.push(converted)
   }
 
   prices.sort((a, b) => a - b)
+  const summary = errors.length ? null : priceSummary(prices, output)
+  return { prices, errors, summary, missingRates, usedRates }
+}
+
+export function priceSummary(values: number[], output: string): AskSummary | null {
+  const prices = [...values].sort((a, b) => a - b)
   const count = prices.length
   function percentile(p: number) {
     const position = (count - 1) * p
     const i = Math.floor(position)
     return prices[i] + (prices[Math.ceil(position)] - prices[i]) * (position - i)
   }
-  const summary: AskSummary | null =
-    !count || errors.length
-      ? null
-      : {
-          low: prices[0],
-          q1: percentile(0.25),
-          median: percentile(0.5),
-          q3: percentile(0.75),
-          high: prices[count - 1],
-          count,
-          unit: output
-        }
-  return { prices, errors, summary }
+  return !count || !prices.every(positive)
+    ? null
+    : {
+        low: prices[0],
+        q1: percentile(0.25),
+        median: percentile(0.5),
+        q3: percentile(0.75),
+        high: prices[count - 1],
+        count,
+        unit: output
+      }
 }
 
 export interface ComparisonRecord {
@@ -296,6 +508,7 @@ export interface ComparisonRecord {
   unit: string
   at: number
   summary: AskSummary | null
+  basis?: { at: number; league: string; rates: Record<string, number> }
 }
 
 // Stable across sessions, repeated copies, build changes and different stack counts.
@@ -322,7 +535,7 @@ export function comparisonKey(check: BubblePayload, league: string) {
 export function readComparison(raw: string | null, league: string): ComparisonRecord | null {
   if (!raw) return null
   try {
-    const { note, url, asks, unit, at, summary } = JSON.parse(raw)
+    const { note, url, asks, unit, at, summary, basis } = JSON.parse(raw)
     if (
       typeof note !== 'string' ||
       note.length > 1000 ||
@@ -331,21 +544,49 @@ export function readComparison(raw: string | null, league: string): ComparisonRe
       typeof unit !== 'string' ||
       !/^[a-z-]{1,40}$/.test(unit) ||
       !positive(at) ||
+      at > Date.now() ||
       typeof url !== 'string' ||
       (url && officialSearch(url)?.league !== league)
     )
       return null
-    if (summary !== null) {
-      const values = [summary.low, summary.q1, summary.median, summary.q3, summary.high]
-      if (
-        summary.unit !== unit ||
-        !Number.isSafeInteger(summary.count) ||
-        summary.count < 1 ||
-        !values.every((n, i) => positive(n) && (i === 0 || n >= values[i - 1]))
-      )
-        return null
+    const saved = { note, url: officialSearch(url)?.url ?? '', asks, unit, at }
+    if (!summary) return !asks.trim() && summary === null ? { ...saved, summary: null } : null
+    // Validate historical conversions only against the rate table available at save time.
+    // Keep legacy notes and source amounts if the old exchange rate is unavailable.
+    const usable =
+      basis &&
+      basis.league === league &&
+      positive(basis.at) &&
+      basis.at <= at &&
+      at - basis.at < marketLifetime &&
+      basis.rates &&
+      typeof basis.rates === 'object' &&
+      !Array.isArray(basis.rates)
+    const parsed = askAnalysis(asks, unit, usable ? basis.rates : {})
+    if (
+      !asks.trim() ||
+      parsed.errors.length !== parsed.missingRates ||
+      parsed.prices.length + parsed.errors.length !== summary.count
+    )
+      return null
+    if (parsed.missingRates) return { ...saved, summary: null }
+    const calculated = parsed.summary
+    if (
+      !calculated ||
+      summary.unit !== unit ||
+      calculated.median !== summary.median ||
+      calculated.low !== summary.low ||
+      calculated.high !== summary.high ||
+      calculated.q1 !== summary.q1 ||
+      calculated.q3 !== summary.q3
+    )
+      return null
+    const converted = Object.keys(parsed.usedRates).length > 0
+    return {
+      ...saved,
+      summary: calculated,
+      ...(converted ? { basis: { at: basis.at, league, rates: parsed.usedRates } } : {})
     }
-    return { note, url, asks, unit, at, summary }
   } catch {
     return null
   }

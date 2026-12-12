@@ -1,6 +1,7 @@
 import { officialTrade } from './workspace'
 import type {
   BubblePayload,
+  ParsedEquipment,
   Poe2GearItem,
   Poe2JewelItem,
   PriceInfo,
@@ -8,7 +9,7 @@ import type {
   VerdictKind
 } from './poe2-types'
 
-export type CheckFilter = 'all' | BubblePayload['kind'] | VerdictKind | 'quoted'
+export type CheckFilter = 'listed' | 'all' | BubblePayload['kind'] | VerdictKind | 'quoted'
 
 interface CheckDetails {
   name: string
@@ -41,6 +42,17 @@ export function statSearch(label: string) {
   )
 }
 
+function itemMods(item: ParsedEquipment) {
+  return [
+    ...item.implicits,
+    ...item.explicits,
+    ...item.fractured,
+    ...item.desecrated,
+    ...item.enchants,
+    ...item.runes
+  ]
+}
+
 // A rare's generated name usually won't find comparable items. Keep it for display only.
 export function checkDetails(check: BubblePayload): CheckDetails {
   switch (check.kind) {
@@ -66,14 +78,7 @@ export function checkDetails(check: BubblePayload): CheckDetails {
           ...v.warnings,
           ...(v.craftingHint ? [v.craftingHint] : [])
         ],
-        mods: [
-          ...item.implicits,
-          ...item.explicits,
-          ...item.fractured,
-          ...item.desecrated,
-          ...item.enchants,
-          ...item.runes
-        ]
+        mods: itemMods(item)
       }
     }
     case 'gem': {
@@ -104,15 +109,20 @@ export function checkDetails(check: BubblePayload): CheckDetails {
         mods: waystone.mods
       }
     }
-    case 'inlay':
+    case 'inlay': {
+      const item = check.copied?.kind === 'equipment' ? check.copied : undefined
       return {
-        name: check.hint.name,
-        term: check.copied?.kind==='equipment'&&check.copied.rarity!=='unique'?check.copied.baseType:check.hint.name,
+        name: item?.name || check.hint.name,
+        term:
+          check.copied?.kind === 'equipment' && check.copied.rarity !== 'unique'
+            ? check.copied.baseType
+            : check.hint.name,
         badge: 'Market',
         headline: check.hint.caption,
         advice: check.hint.detail ? [check.hint.detail] : [],
-        mods: []
+        mods: item ? itemMods(item) : []
       }
+    }
   }
 }
 
@@ -121,24 +131,52 @@ export function quoteRange(price?: PriceInfo) {
     return null
   const { low, high = low, stack: count = 1, unit } = price
   if (!Number.isFinite(high) || high < low || !Number.isSafeInteger(count) || count < 1) return null
+  if (!Number.isFinite(high * count)) return null
   return { low, high, count, totalLow: low * count, totalHigh: high * count, unit }
+}
+
+export function validAsk(ask: PriceInfo['asking']): ask is NonNullable<PriceInfo['asking']> {
+  return (
+    !!ask &&
+    Number.isSafeInteger(ask.quantity) &&
+    ask.quantity > 0 &&
+    Number.isFinite(ask.amount) &&
+    ask.amount / ask.quantity > 0 &&
+    typeof ask.unit === 'string' &&
+    /^[a-z][a-z-]{0,39}$/i.test(ask.unit)
+  )
 }
 
 export function filterChecks(checks: BubblePayload[], query: string, filter: CheckFilter) {
   const terms = query.trim().toLowerCase().split(/\s+/)
   return checks.filter((check) => {
     if (check.source === 'hover') return false
-    if (filter === 'quoted') {
-      if (!quoteRange(check.price)&&!check.price?.asking&&!check.price?.exchange) return false
+    if (filter === 'listed') {
+      if (!validAsk(check.price?.asking)) return false
+    } else if (filter === 'quoted') {
+      const exchange = check.price?.exchange?.rows.some(
+        (r) => r.volume > 0 && r.average > 0 && Number.isFinite(r.average)
+      )
+      if (!quoteRange(check.price) && !validAsk(check.price?.asking) && !exchange) return false
     } else if (
       filter !== 'all' &&
       filter !== check.kind &&
+      !(filter === 'equipment' && check.copied?.kind === 'equipment') &&
       (check.kind !== 'equipment' || check.verdict.verdict !== filter)
     )
       return false
     if (!terms[0]) return true
     const d = checkDetails(check)
-    const text = [d.name, d.term, d.badge, d.headline, check.kind, check.price?.league, ...d.advice, ...d.mods]
+    const text = [
+      d.name,
+      d.term,
+      d.badge,
+      d.headline,
+      check.kind,
+      check.price?.league,
+      ...d.advice,
+      ...d.mods
+    ]
       .join(' ')
       .toLowerCase()
     return terms.every((term) => text.includes(term))
@@ -148,10 +186,13 @@ export function filterChecks(checks: BubblePayload[], query: string, filter: Che
 export function gearPlan(item: Poe2GearItem | Poe2JewelItem) {
   const required = item.priority.required.map(priorityText)
   const optional = item.priority.optional.map(priorityText)
-  if (!item.name && !item.baseType && !required.length && !optional.length && !item.explicits.length) return null
+  if (!item.name && !item.baseType && !required.length && !optional.length && !item.explicits.length)
+    return null
   const slot = item.slotLabel.replace(/ (?:\d+|II?|\(Node \d+\))$/, '')
   const term =
-    item.rarity === 'unique' && item.name && item.name !== 'Unknown Unique' ? item.name : item.baseType || slot
+    item.rarity === 'unique' && item.name && item.name !== 'Unknown Unique'
+      ? item.name
+      : item.baseType || slot
   return { item, term, required, optional }
 }
 
@@ -159,7 +200,9 @@ const tradeRoot = 'https://www.pathofexile.com/trade2/'
 const leaguePattern = /^[\p{L}\p{N}][\p{L}\p{N} _'().-]{0,99}$/u
 
 export function tradePage(league: string) {
-  return leaguePattern.test(league.trim()) ? tradeRoot + 'search/poe2/' + encodeURIComponent(league.trim()) : ''
+  return leaguePattern.test(league.trim())
+    ? tradeRoot + 'search/poe2/' + encodeURIComponent(league.trim())
+    : ''
 }
 
 // Only bookmark public search-result addresses copied by the user.
@@ -197,9 +240,10 @@ export function loadTargets(data: string | null): TradeTarget[] {
       if (!row || typeof row !== 'object') continue
       const { id, term, notes, league, url } = row
       if (![id, term, notes, league, url].every((s) => typeof s === 'string')) continue
-      if (!id || !term.trim() || !league.trim() || targets.has(id)) continue
-      if (url && officialSearch(url)?.league !== league) continue
-      targets.set(id, { id, term, notes, league, url })
+      if (!id || !term.trim() || !leaguePattern.test(league) || targets.has(id)) continue
+      const bookmark = officialSearch(url)
+      if (url && bookmark?.league !== league) continue
+      targets.set(id, { id, term, notes, league, url: bookmark?.url ?? '' })
     }
     return [...targets.values()]
   } catch {
@@ -209,6 +253,7 @@ export function loadTargets(data: string | null): TradeTarget[] {
 
 // All asking prices must be per item in the same currency. Use a median to limit outliers.
 export function listingSummary(input: string, quantity: string) {
+  if (/\d,\d{3}(?:\D|$)/.test(input)) return null
   const qty = Number(quantity)
   if (!/^\d+$/.test(quantity) || !Number.isSafeInteger(qty) || qty < 1) return null
   const tokens = input.trim().split(/[,\s]+/)

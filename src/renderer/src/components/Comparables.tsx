@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { poe2 } from '@r/lib/bridge'
 import type { BubblePayload } from '@shared/poe2-types'
+import { appraiseListings, currentSnapshot, rateTable } from '@shared/appraisal'
+import { marketLifetime, type EconomyResponse } from '@shared/economy'
+import { ListingAppraisal, useListingTime } from './ListingAppraisal'
 import { officialSearch, tradePage } from '@shared/trade'
 import {
   askAnalysis,
-  nearbyAsks,
+  copiedItem,
+  type ComparisonPlan,
   copiedAsk,
   comparisonKey,
   comparisonPlan,
@@ -25,15 +29,16 @@ interface ItemProps {
 interface ComparisonProps extends ItemProps {
   history?: BubblePayload[]
   expanded?: boolean
-  unit?: string
-  rates?: Record<string, number>
+  snapshot?: EconomyResponse
+  stream?: boolean
   copy?: (text: string) => void
   open?: (url: string) => void
 }
 
 const number = (n: number) => n.toLocaleString('en-US', { maximumSignificantDigits: 5 })
 const unitLabel = (unit: string) => (unit === 'exalted' ? 'ex' : unit === 'divine' ? 'div' : unit)
-const date = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const date = (at: number) =>
+  new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 function load(key: string, league: string) {
   try {
@@ -43,18 +48,38 @@ function load(key: string, league: string) {
   }
 }
 
-export function RecentOffers({ check, history }: { check: BubblePayload; history: BubblePayload[] }) {
-  const offers = nearbyAsks(check, history)
-  if (!offers.length) return null
+export function RecentOffers({
+  check,
+  history,
+  snapshot
+}: {
+  check: BubblePayload
+  history: BubblePayload[]
+  snapshot?: EconomyResponse
+}) {
+  const now = useListingTime([snapshot?.fetched, ...history.map((r) => r.at)])
+  const { matches, excluded, summary, confidence, unit } = appraiseListings(check, history, { snapshot, now })
+  if (!matches.length) return null
   return (
     <div className="cmp-snapshot">
-      <small>Similar items · copied asks this session</small>
-      {offers.slice(0, 2).map((o) => (
-        <b key={o.id}>
-          {o.name} · {number(o.amount)} {unitLabel(o.unit)}
-        </b>
-      ))}
-      {offers.length > 2 && <small>{offers.length - 2} more in Trade</small>}
+      <small>
+        Local asks · {matches.length} matched{excluded.length > 0 && ' · ' + excluded.length + ' excluded'}
+      </small>
+      {summary ? (
+        <>
+          <b>
+            Median {number(summary.median)} {unitLabel(unit)} · {confidence.toLowerCase()} confidence
+          </b>
+          <small>
+            {number(summary.low)} – {number(summary.high)} {unitLabel(unit)} · Last hour
+          </small>
+        </>
+      ) : (
+        <>
+          <b>{matches.map((o) => number(o.amount) + ' ' + unitLabel(o.unit)).join(' · ')}</b>
+          <small>Need {3 - matches.length} more for a median. Review rolls in Trade.</small>
+        </>
+      )}
     </div>
   )
 }
@@ -75,7 +100,8 @@ export function ComparisonSummary({ check, league }: ItemProps) {
   return (
     <div className="cmp-snapshot">
       <small>
-        My comparison · {league} · {date(saved.at)}
+        {Date.now() - saved.at >= marketLifetime ? 'Earlier comparison' : 'My comparison'} · {league} ·{' '}
+        {date(saved.at)}
       </small>
       {s && (
         <b>
@@ -130,9 +156,14 @@ function Evidence({ summary: s, quantity }: { summary: AskSummary; quantity: num
   )
 }
 
-function FilterEditor({ check, league, copy }: ItemProps & { copy: (text: string) => void }) {
+function FilterEditor({
+  check,
+  league,
+  copy,
+  plan,
+  setPlan
+}: ItemProps & { copy: (text: string) => void; plan: ComparisonPlan; setPlan: (p: ComparisonPlan) => void }) {
   const [tolerance, setTolerance] = useState(10)
-  const [plan, setPlan] = useState(() => comparisonPlan(check))
   const update = (index: number, patch: Partial<ComparisonFilter>) =>
     setPlan({
       ...plan,
@@ -151,7 +182,7 @@ function FilterEditor({ check, league, copy }: ItemProps & { copy: (text: string
   return (
     <div className="cmp-stack">
       <label>
-        Item or base
+        Search term · copied to the trade site manually
         <span className="cmp-inline">
           <input
             value={plan.term}
@@ -188,7 +219,8 @@ function FilterEditor({ check, league, copy }: ItemProps & { copy: (text: string
             ))}
           </div>
           <small>
-            Choose comparable stats. Click a roll to copy its search term. A blank limit leaves that side open.
+            Checked rolls also filter the local appraisal. Leave either limit blank for an open range.
+            Compound modifiers match exact text.
           </small>
           <div>
             {plan.filters.map((f, i) => (
@@ -209,7 +241,7 @@ function FilterEditor({ check, league, copy }: ItemProps & { copy: (text: string
                   <small>{f.source} · Copy</small>
                   {f.text}
                 </button>
-                {f.selected && (
+                {f.selected && f.value !== undefined && (
                   <div className="cmp-limits">
                     {(['min', 'max'] as const).map((side) => (
                       <label key={side}>
@@ -246,12 +278,18 @@ function ItemComparison({
   check,
   league,
   history = [],
-  unit,
-  rates = {},
+  snapshot,
+  stream,
   copy,
   open,
   storageKey
 }: ComparisonProps & { storageKey: string }) {
+  const item = copiedItem(check)
+  const gear = item?.kind === 'equipment' && ['rare', 'magic', 'unique'].includes(item.rarity)
+  const [plan, setPlan] = useState(() => comparisonPlan(check))
+  const now = useListingTime([snapshot?.fetched])
+  const current = currentSnapshot(snapshot, league, now)
+  const unit = current?.unit
   const [saved, setSaved] = useState(() => load(storageKey, league))
   const [note, setNote] = useState(saved?.note || '')
   const [asks, setAsks] = useState(saved?.asks || '')
@@ -263,8 +301,7 @@ function ItemComparison({
   const result = officialSearch(url)
   const badLink = !!url.trim() && result?.league !== league
   const page = !badLink && result ? result.url : tradePage(league)
-  const table = { ...rates }
-  if (unit) table[currencyKey(unit)] = 1
+  const table = rateTable(current, league, now)
   const currencies = [
     ...new Set([
       output,
@@ -277,10 +314,9 @@ function ItemComparison({
         .filter((k) => /^[a-z-]{1,40}$/.test(k))
     ])
   ]
-  const recent = nearbyAsks(check, history)
-  const original = copiedAsk(check.price?.asking)
+  const original = check.price?.league === league ? copiedAsk(check.price?.asking) : ''
   const withOriginal = [asks.trim(), original].filter(Boolean).join('\n')
-  const { errors, summary, prices } = askAnalysis(asks, output, table)
+  const { errors, summary, prices, usedRates } = askAnalysis(asks, output, table)
   const dirty =
     (saved?.note || '') !== note ||
     (saved?.asks || '') !== asks ||
@@ -322,7 +358,10 @@ function ItemComparison({
         </button>
       </div>
       <div className="cmp-tip">
-        In game, <b>Shift + Alt + click</b> your item to fill the Market filters.
+        <b>Shift + Alt + click</b> the item in game to fill Market filters.
+        {stream
+          ? ' Use local pasted prices for a stream.'
+          : ' Copy priced gear in game or enter asking prices below.'}
       </div>
       <div className="cmp-switch">
         <button type="button" aria-pressed={!filters} onClick={() => setFilters(false)}>
@@ -332,33 +371,32 @@ function ItemComparison({
           Item filters
         </button>
       </div>
+      {gear && (
+        <ListingAppraisal
+          check={check}
+          history={history}
+          league={league}
+          snapshot={snapshot}
+          plan={plan}
+          editing={filters}
+          edit={() => setFilters(!filters)}
+          canTransfer={!asks.trim()}
+          transfer={(text, unit) => {
+            setAsks(text)
+            setOutput(unit)
+            setMessage('Matching prices added to the manual sample.')
+          }}
+        />
+      )}
       <div hidden={!filters}>
-        <FilterEditor check={check} league={league} copy={copyText} />
+        <FilterEditor check={check} league={league} copy={copyText} plan={plan} setPlan={setPlan} />
       </div>
       <div hidden={filters}>
         <div className="cmp-stack">
-          {recent.length > 0 && (
-            <div className="cmp-stack">
-              <small>
-                Similar copied asks · same base, rarity and corruption. For rare items, the suggested filters
-                allow about 10% variation. Verify other stats before pricing.
-              </small>
-              {recent.map((o) => {
-                const label = o.amount + ' ' + o.unit
-                return (
-                  <button
-                    type="button"
-                    className="btn"
-                    key={o.id}
-                    disabled={asks.length + label.length + 1 > 2000 || asks.split('\n').includes(label)}
-                    onClick={() => setAsks([asks.trim(), label].filter(Boolean).join('\n'))}
-                  >
-                    + {o.name} · {label}
-                  </button>
-                )
-              })}
-            </div>
-          )}
+          <div className="cmp-manual">
+            <b>Manual sample</b>
+            <small>Enter observed asking prices. This sample is separate from roll matching.</small>
+          </div>
           {original && (
             <button
               type="button"
@@ -369,11 +407,11 @@ function ItemComparison({
                 setMessage('')
               }}
             >
-              + Add copied ask · {original}
+              + Use this item’s asking price · {original}
             </button>
           )}
           <label>
-            Comparable listings
+            Asking prices
             <textarea
               rows={3}
               className="field-textarea"
@@ -385,7 +423,7 @@ function ItemComparison({
             />
           </label>
           <div className="cmp-spread">
-            <span>Unit for bare prices and totals</span>
+            <span>Currency for bare numbers &amp; totals</span>
             <select
               className="field-select"
               aria-label="Comparison currency"
@@ -400,7 +438,8 @@ function ItemComparison({
             </select>
           </div>
           <small>
-            One ask per line or comma. Use a decimal point. For a stack enter total / count, e.g. 18 ex / 2.
+            One price per line. Use decimal points without thousands separators. For a lot enter total /
+            count, e.g. 18 ex / 2.
           </small>
           {errors.length > 0 && (
             <small role="alert">
@@ -417,14 +456,23 @@ function ItemComparison({
               </small>
             </>
           )}
-          {unit && Object.keys(rates).length > 0 && (
-            <small>
-              poe.ninja rates · 1 {unitLabel(currencyKey(unit))}
-              {Object.entries(table)
-                .filter(([k, v]) => currencyKey(k) !== currencyKey(unit) && Number.isFinite(v) && v > 0)
-                .map(([k, v]) => ' = ' + number(v) + ' ' + unitLabel(currencyKey(k)))
-                .join('')}
-            </small>
+          {unit && current?.fetched && Object.keys(table).length > 1 ? (
+            <details className="cmp-drawer">
+              <summary>
+                poe.ninja rates <small>{date(current.fetched)}</small>
+              </summary>
+              <div>
+                <small>
+                  1 {unitLabel(currencyKey(unit))}
+                  {Object.entries(table)
+                    .filter(([k, v]) => currencyKey(k) !== currencyKey(unit) && Number.isFinite(v) && v > 0)
+                    .map(([k, v]) => ' = ' + number(v) + ' ' + unitLabel(currencyKey(k)))
+                    .join('')}
+                </small>
+              </div>
+            </details>
+          ) : (
+            <small>Use one currency until current {league} rates are available.</small>
           )}
           <label>
             Official results link · optional
@@ -452,6 +500,7 @@ function ItemComparison({
           {saved && (
             <small>
               Saved {date(saved.at)}
+              {!saved.summary && saved.asks && ' · Check earlier amounts against current rates.'}
               {saved.summary &&
                 ' · median ' + number(saved.summary.median) + ' ' + unitLabel(saved.summary.unit)}
             </small>
@@ -468,6 +517,9 @@ function ItemComparison({
                   url: result?.url || '',
                   at: Date.now(),
                   unit: output,
+                  ...(current?.fetched && Object.keys(usedRates).length
+                    ? { basis: { at: current.fetched, league, rates: usedRates } }
+                    : {}),
                   summary
                 })
               }

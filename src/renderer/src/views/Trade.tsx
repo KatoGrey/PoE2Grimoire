@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
+import { askAnalysis, copiedAsk } from '@shared/comparables'
+import { rateTable } from '@shared/appraisal'
+import { useListingTime } from '@r/components/ListingAppraisal'
+import { marketLifetime } from '@shared/economy'
 import { Comparables } from '@r/components/Comparables'
 import { PricePanel } from '@r/components/PricePanel'
 import { useRates } from '@r/lib/quotes'
@@ -11,7 +15,6 @@ import {
   checkDetails,
   filterChecks,
   gearPlan,
-  listingSummary,
   loadTargets,
   officialSearch,
   quoteRange,
@@ -27,6 +30,7 @@ const sections = ['Recent', 'Upgrades', 'Saved', 'Compare'] as const
 const filters: [CheckFilter, string][] = [
   ['all', 'All checks'],
   ['quoted', 'With price'],
+  ['listed', 'Copied asks'],
   ['equipment', 'Equipment'],
   ['upgrade', 'Upgrades'],
   ['craft', 'Craft'],
@@ -104,14 +108,29 @@ function SearchActions({
   )
 }
 
-function JournalEntry({ check, actions, first,prices,history }: { check: BubblePayload; actions: Actions; first: boolean;prices:boolean;history:BubblePayload[] }) {
-  const [expanded,setExpanded]=useState(first)
-  const league=check.price?.league||actions.league
-  const {data}=useRates(league,prices && expanded)
-  const currencySnapshot=data?.status==='fresh'||data?.status==='cached'?data:undefined
+function JournalEntry({
+  check,
+  actions,
+  first,
+  prices,
+  history
+}: {
+  check: BubblePayload
+  actions: Actions
+  first: boolean
+  prices: boolean
+  history: BubblePayload[]
+}) {
+  const [expanded, setExpanded] = useState(first)
+  const [started, setStarted] = useState(first)
+  const league = check.price?.league || actions.league
+  const { data } = useRates(league, prices && expanded)
+  const currencySnapshot = prices && expanded ? data : undefined
   const d = checkDetails(check)
   const price = check.price
-  const quote = quoteRange(price)
+  const dated = price?.fetched && (Date.now() - price.fetched >= marketLifetime || price.fetched > Date.now())
+  const quote = dated ? null : quoteRange(price)
+  const ask = copiedAsk(price?.asking)
   const total = quote && range(quote.totalLow, quote.totalHigh, quote.unit)
   const raw =
     check.kind === 'equipment'
@@ -120,22 +139,30 @@ function JournalEntry({ check, actions, first,prices,history }: { check: BubbleP
         ? check.verdict.waystone.raw
         : check.kind === 'gem'
           ? check.entry.raw
-          : check.copied?.raw??''
+          : (check.copied?.raw ?? '')
   const icon = check.kind === 'inlay' ? check.hint.icon : check.icon
   const notes = [d.name !== d.term && d.name, ...d.mods].filter(Boolean).join('\n')
   return (
-    <details className="tr-item" open={first} onToggle={e=>setExpanded(e.currentTarget.open)}>
+    <details
+      className="tr-item"
+      open={expanded}
+      onToggle={(e) => {
+        if (e.currentTarget.open) setStarted(true)
+        setExpanded(e.currentTarget.open)
+      }}
+    >
       <summary>
         <Art icon={icon} name={d.name} size={34} gear={check.kind !== 'gem'} />
         <span className="tr-label">
           <b>{d.name}</b>
           <small title={new Date(check.at).toLocaleString()}>
-            {actions.stream ? 'Local check' : check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'} · {formatRelativeTime(check.at)}
+            {actions.stream ? 'Local check' : check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'} ·{' '}
+            {formatRelativeTime(check.at)} · {league}
           </small>
         </span>
         <span className="tr-flag" data-result={d.badge}>
           {d.badge}
-          {total && <strong>{total}</strong>}
+          {ask ? <strong>Ask · {ask}</strong> : total && <strong>{total}</strong>}
         </span>
       </summary>
       <div className="tr-detail">
@@ -143,8 +170,24 @@ function JournalEntry({ check, actions, first,prices,history }: { check: BubbleP
         {d.advice.map((line, i) => (
           <div key={i}>{line}</div>
         ))}
-        {price&&<PricePanel price={price}/>}
-        {expanded&&<Comparables expanded={first} history={history} check={check} league={league} unit={currencySnapshot?.unit} rates={currencySnapshot?.rates} copy={actions.copy} open={actions.open}/>}
+        {league !== actions.league && (
+          <div className="tr-league-note">
+            Checked in {league}. The current league is {actions.league}.
+          </div>
+        )}
+        {price && <PricePanel price={price} />}
+        {started && (
+          <Comparables
+            expanded
+            history={history}
+            check={check}
+            league={league}
+            stream={actions.stream}
+            snapshot={currencySnapshot}
+            copy={actions.copy}
+            open={actions.open}
+          />
+        )}
         {!actions.stream && price && !price.category && !price.asking && check.kind === 'equipment' && (
           <small>Use Ctrl+D over this item for an Exiled Exchange 2 price check.</small>
         )}
@@ -172,12 +215,24 @@ function JournalEntry({ check, actions, first,prices,history }: { check: BubbleP
   )
 }
 
-function Journal({ state, actions, clear }: { state: AppState; actions: Actions; clear: () => void }) {
+function Journal({
+  state,
+  actions,
+  clear,
+  focus
+}: {
+  state: AppState
+  actions: Actions
+  clear: () => void
+  focus?: string
+}) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<CheckFilter>('all')
   const [confirm, setConfirm] = useState(false)
   const checks = state.recentChecks ?? []
   const rows = filterChecks(checks, query, filter)
+  const requested = rows.findIndex((c) => c.id === focus)
+  if (requested > 0) rows.unshift(...rows.splice(requested, 1))
   return (
     <section className="tr-panel tr-recent">
       <div className="tr-heading">
@@ -223,7 +278,7 @@ function Journal({ state, actions, clear }: { state: AppState; actions: Actions;
               className="field-input"
               type="search"
               aria-label="Search recent checks"
-              placeholder="Name, mod or verdict"
+              placeholder="Name, mod or league"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -256,7 +311,14 @@ function Journal({ state, actions, clear }: { state: AppState; actions: Actions;
           )}
           <div className="tr-list">
             {rows.map((check, i) => (
-              <JournalEntry key={check.id} check={check} first={!i} actions={actions} prices={state.settings.inlay.prices} history={checks} />
+              <JournalEntry
+                key={check.id}
+                check={check}
+                first={!i}
+                actions={actions}
+                prices={state.settings.inlay.prices}
+                history={checks}
+              />
             ))}
           </div>
         </>
@@ -268,7 +330,9 @@ function Journal({ state, actions, clear }: { state: AppState; actions: Actions;
             ? 'Point at an item and copy it in game. Your last 40 checks stay here for this session.'
             : 'Turn on clipboard checks in Settings to log copied items.'}
           {!state.following && <span>Follow a build for gear verdicts and gem advice.</span>}
-          {!state.settings.inlay.prices && <span>Enable prices for supported currency and unique estimates.</span>}
+          {!state.settings.inlay.prices && (
+            <span>Enable prices for supported currency and unique estimates.</span>
+          )}
         </div>
       )}
     </section>
@@ -295,7 +359,7 @@ function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
     return () => {
       active = false
     }
-  }, [key, variantIndex, entry?.capturedAt, state.gameData.updatedAt,state.character.level])
+  }, [key, variantIndex, entry?.capturedAt, state.gameData.updatedAt, state.character.level])
 
   const plans = [...(sheet?.gear ?? []), ...(sheet?.jewels ?? [])]
     .map(gearPlan)
@@ -321,7 +385,9 @@ function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
         <>
           <div className="tr-build">
             <b>{entry?.customName || sheet.title}</b>
-            <small>{sheet.variantName} · {key?.startsWith('native:') ? 'Imported gear' : 'Maxroll priorities'}</small>
+            <small>
+              {sheet.variantName} · {key?.startsWith('native:') ? 'Imported gear' : 'Maxroll priorities'}
+            </small>
           </div>
           {!plans.length && (
             <div className="tr-empty">
@@ -331,9 +397,12 @@ function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
           <div className="tr-list">
             {plans.map(({ item, term, required, optional }, index) => {
               const mods = required.length || optional.length ? [] : item.explicits
-              const notes = [item.slotLabel, ...required, ...optional.map((x) => 'Optional · ' + x), ...mods].join(
-                '\n'
-              )
+              const notes = [
+                item.slotLabel,
+                ...required,
+                ...optional.map((x) => 'Optional · ' + x),
+                ...mods
+              ].join('\n')
               const equipped = item.slot !== 'Jewel' && state.character.equipped[item.slot]
               return (
                 <details className="tr-item" key={sheet.key + variantIndex + item.slot + index} open={!index}>
@@ -406,7 +475,8 @@ function Saved({
   const [confirmId, setConfirmId] = useState('')
   const [query, setQuery] = useState('')
   const bookmark = officialSearch(draft?.url ?? '')
-  const badLink = !!draft?.url.trim() && !bookmark
+  const mismatch = bookmark && bookmark.league !== draft?.league
+  const badLink = !!draft?.url.trim() && (!bookmark || !!mismatch)
   const visible = targets.filter((t) =>
     [t.league, t.term, t.notes].join(' ').toLowerCase().includes(query.trim().toLowerCase())
   )
@@ -434,7 +504,7 @@ function Saved({
               id: draft.id || crypto.randomUUID(),
               term: draft.term.trim(),
               notes: draft.notes.trim(),
-              league: bookmark?.league || draft.league,
+              league: draft.league,
               url: bookmark?.url || ''
             }
             if (persist([entry, ...targets.filter((t) => t.id !== entry.id)], 'Target saved')) {
@@ -476,7 +546,20 @@ function Saved({
               onChange={(e) => setDraft({ ...draft, url: e.target.value })}
             />
           </label>
-          {badLink ? (
+          {mismatch ? (
+            <div className="tr-row">
+              <small className="tr-error">
+                Search belongs to {bookmark.league}. Target belongs to {draft.league}.
+              </small>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setDraft({ ...draft, league: bookmark.league })}
+              >
+                Move target to {bookmark.league}
+              </button>
+            </div>
+          ) : badLink ? (
             <small className="tr-error">Paste the PoE 2 results page ending in a search ID.</small>
           ) : (
             <small>League · {bookmark?.league || draft.league}</small>
@@ -493,7 +576,8 @@ function Saved({
       ) : !targets.length ? (
         <div className="tr-empty">
           <strong>Keep a shortlist on this device</strong>
-          Save an item from your checks or build. Add an official results link to reopen the same search later.
+          Save an item from your checks or build. Add an official results link to reopen the same search
+          later.
         </div>
       ) : (
         <>
@@ -573,11 +657,22 @@ function Saved({
   )
 }
 
-function Compare() {
+function Compare({ league, pricesEnabled }: { league: string; pricesEnabled: boolean }) {
   const [prices, setPrices] = useState('')
   const [quantity, setQuantity] = useState('1')
   const [unit, setUnit] = useState('ex')
-  const summary = listingSummary(prices, quantity)
+  const { data } = useRates(league, pricesEnabled && !!prices.trim())
+  const now = useListingTime([data?.fetched])
+  const { summary, errors } = askAnalysis(prices, unit, pricesEnabled ? rateTable(data, league, now) : {})
+  const qty = Number(quantity)
+  const total =
+    summary &&
+    /^\d+$/.test(quantity) &&
+    Number.isSafeInteger(qty) &&
+    qty > 0 &&
+    Number.isFinite(summary.median * qty)
+      ? summary.median * qty
+      : null
   return (
     <section className="tr-panel tr-compare">
       <div className="tr-heading">
@@ -594,10 +689,11 @@ function Compare() {
       </div>
       <div className="tr-form">
         <label>
-          Asking prices per item
-          <input
-            className="field-input"
-            placeholder="8, 9, 9.5, 12"
+          Asking prices · {league}
+          <textarea
+            className="field-textarea"
+            rows={3}
+            placeholder={'8 ex\n18 ex / 2\n0.5 div'}
             maxLength={600}
             value={prices}
             onChange={(e) => setPrices(e.target.value)}
@@ -625,23 +721,24 @@ function Compare() {
             />
           </label>
         </div>
-        {summary ? (
+        {summary && total !== null ? (
           <div className="tr-quote num" aria-live="polite">
             <small>
-              {summary.count} listing{summary.count === 1 ? '' : 's'} · {range(summary.min, summary.max, unit)}
+              {summary.count} listing{summary.count === 1 ? '' : 's'} ·{' '}
+              {range(summary.low, summary.high, unit)}
             </small>
             <b>
               Median · {amount(summary.median)} {unit} each
             </b>
             <span>
-              At the median · {amount(summary.total)} {unit} for {quantity}
+              At the median · {amount(total)} {unit} for {quantity}
             </span>
           </div>
         ) : (
           <small className={prices.trim() ? 'tr-error' : ''}>
             {prices.trim()
-              ? 'Use positive prices and a whole quantity.'
-              : 'Enter prices in one currency, separated by spaces or commas.'}
+              ? errors[0] || 'Use positive prices and a whole quantity.'
+              : 'Enter prices or item lots. Bare prices use the selected currency. Mixed prices need current league rates.'}
           </small>
         )}
       </div>
@@ -653,13 +750,17 @@ export function Trade({ state }: { state: AppState }) {
   const [section, setSection] = useState<(typeof sections)[number]>('Recent')
   const [status, setStatus] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
-  const [focusCheck,setFocusCheck]=useState('')
-  useEffect(()=>poe2.on('command',cmd=>{
-    if(cmd.type!=='inspectTrade')return
-    setSection('Recent')
-    setFocusCheck(cmd.id)
-    scroll.current?.scrollTo(0,0)
-  }),[])
+  const [focusCheck, setFocusCheck] = useState<{ id: string; at: number }>()
+  useEffect(
+    () =>
+      poe2.on('command', (cmd) => {
+        if (cmd.type !== 'inspectTrade') return
+        setSection('Recent')
+        setFocusCheck({ id: cmd.id, at: Date.now() })
+        scroll.current?.scrollTo(0, 0)
+      }),
+    []
+  )
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
   const [targets, setTargets] = useState(() => {
@@ -703,7 +804,10 @@ export function Trade({ state }: { state: AppState }) {
         notify('Already in saved targets')
         return
       }
-      persist([{ term, notes, league, id: crypto.randomUUID(), url: '' }, ...targets], 'Added to saved targets')
+      persist(
+        [{ term, notes, league, id: crypto.randomUUID(), url: '' }, ...targets],
+        'Added to saved targets'
+      )
     }
   }
 
@@ -736,7 +840,8 @@ export function Trade({ state }: { state: AppState }) {
       <div className="tr-scroll" ref={scroll}>
         <div className="tr-grid" data-active={section}>
           <Journal
-            key={focusCheck}
+            key={focusCheck?.at}
+            focus={focusCheck?.id}
             state={state}
             actions={actions}
             clear={() => void poe2.invoke('checks:clear').catch(() => notify('Could not clear history.'))}
@@ -744,11 +849,12 @@ export function Trade({ state }: { state: AppState }) {
           <Upgrades state={state} actions={actions} />
           <div className="tr-tools">
             <Saved actions={actions} targets={targets} persist={persist} />
-            <Compare />
+            <Compare league={actions.league} pricesEnabled={state.settings.inlay.prices} />
           </div>
         </div>
         <div className="tr-help">
-          Copy a term and paste it on the official trade site. Estimates can differ from listings and sale prices.
+          Copy a term and paste it on the official trade site. Estimates can differ from listings and sale
+          prices.
         </div>
       </div>
       <div className="tr-status" role="status">

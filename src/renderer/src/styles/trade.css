@@ -30,7 +30,7 @@
 .tr-toggle,
 .tr-row,
 .tr-term,
-.tr-item summary {
+.tr-item > summary {
   display: flex;
   gap: 9px;
   align-items: center;
@@ -198,13 +198,13 @@
   background: #262327;
   color: var(--bronze-sheen);
 }
-.tr-item summary {
+.tr-item > summary {
   list-style: none;
   padding: 9px 12px;
   cursor: pointer;
   border-top: 1px solid #cda65928;
 }
-.tr-item summary::after {
+.tr-item > summary::after {
   content: '';
   flex: none;
   width: 6px;
@@ -214,13 +214,13 @@
   border-width: 1px 1px 0 0;
   margin-inline: 4px 2px;
 }
-.tr-item[open] summary::after {
+.tr-item[open] > summary::after {
   transform: rotate(135deg);
 }
-.tr-item[open] summary {
+.tr-item[open] > summary {
   background: linear-gradient(90deg, var(--accent-bg), #45352214);
 }
-.tr-item summary:hover {
+.tr-item > summary:hover {
   background-color: #cba06a10;
 }
 .tr-label {
@@ -401,4 +401,18 @@
   .tr-heading h3 {
     font-size: 0.94rem;
   }
+}
+
+.tr-league-note {
+  margin: 8px 0;
+  padding: 7px 9px;
+  color: #e6c999;
+  border-left: 2px solid #9d7748;
+  background: #56412938;
+  font-size: 0.94rem;
+}
+.tr-compare textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 60px;
 }
