@@ -495,6 +495,12 @@ export class Library {
   }
 
   toggleGear(key: string, variantIndex: number, slot: GearSlotKey, checked: boolean, target?: string): void {
+    if (target === undefined && this.gearResolver) {
+      const sheet = this.gearResolver(key, variantIndex)
+      if (sheet?.key !== key || sheet.variantIndex !== variantIndex) return
+      target = sheet.gear.find((item) => item.slot === slot)?.targetId
+      if (!target) return
+    }
     this.store.update((list) =>
       list.map((e) => {
         if (e.key !== key) return e

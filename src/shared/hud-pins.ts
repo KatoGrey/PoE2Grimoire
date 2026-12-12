@@ -1,5 +1,6 @@
 import type { GemRef, Poe2BuildSheet, Poe2GearItem } from './poe2-types'
 import type { Pin } from './types'
+import { hasGearTarget } from './gear-progress'
 
 type VariantPin = Extract<Pin, { variant: number }>
 type BuildPin = VariantPin | Extract<Pin, { kind: 'mynotes' }>
@@ -69,15 +70,14 @@ export function pinnedBuildSheets(
       variantName: sheet.variantName,
       gear: kinds.has('gear')
         ? sheet.gear
-            // Match the named equipment targets shown on Home, skipping empty slots.
-            .filter((item) => item.name.trim() && item.itemId)
+            .filter(hasGearTarget)
             .map(({ slot, slotLabel, name, rarity, priority, targetId }) => ({
               slot,
               targetId,
               slotLabel,
-              name,
+              name: name || 'Stat priorities',
               rarity,
-              priorities: priority.required.slice(0, 2).map((p) => p.label)
+              priorities: [...priority.required, ...priority.optional].slice(0, 2).map((p) => p.label)
             }))
         : [],
       // Keep disabled groups in place. Checklist keys include the original index.

@@ -56,7 +56,17 @@ function parseKey(key: string) {
 
 export function readGearChecks(value: unknown): Checks {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  return Object.fromEntries(Object.entries(value).filter(([key, on]) => on === true && parseKey(key)))
+  const checks: Checks = {}
+  const exact = new Set<string>()
+  for (const [key, on] of Object.entries(value)) {
+    const parsed = parseKey(key)
+    if (on !== true || !parsed) continue
+    checks[key] = true
+    if (parsed.target) exact.add(gearCheckKey(parsed.variant, parsed.slot))
+  }
+  // A mixed backup must never broaden a precise completion to every level.
+  for (const slot of exact) delete checks[slot]
+  return checks
 }
 
 export function gearChecked(entry: Pick<LibraryEntry, 'checkedGear'> | undefined, variant: number, item?: Goal) {

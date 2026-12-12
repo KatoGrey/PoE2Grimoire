@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AppState, Tab, BuildSubTab, Pin } from '@shared/types'
 import { buildPin, samePin } from '@shared/hud-pins'
-import { gearChecked } from '@shared/gear-progress'
+import { gearChecked, hasGearTarget } from '@shared/gear-progress'
 import { routePin } from '@shared/route-card'
 import { RouteCard } from '@r/components/RouteCard'
 import { toggleHudPin } from '@r/lib/toggle-pin'
@@ -144,7 +144,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   )
   const done = sockets.filter(Boolean).length
   const targets =
-    doc?.gear.filter((g) => g.name && g.itemId && !gearChecked(entry, variant, g)) ?? []
+    doc?.gear.filter((g) => hasGearTarget(g) && !gearChecked(entry, variant, g)) ?? []
   const hasRoute = c.passivePosition || c.passiveNextSteps?.length
   const priorities = [
     'Divine Orb',
@@ -361,9 +361,9 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
               </header>
               {targets.slice(0, 4).map((g) => (
                 <button className="gr-item" key={g.slot} onClick={() => open('gear')}>
-                  <Art icon={g.icon} name={g.name} size={34} gear />
+                  <Art icon={g.icon} name={g.name || g.slotLabel} size={34} gear />
                   <span>
-                    {g.name}
+                    {g.name || g.priority.required[0]?.label || g.priority.optional[0]?.label}
                     <small>{g.slotLabel}</small>
                   </span>
                   <i>›</i>

@@ -9,6 +9,7 @@ import { buildPin, pinnedBuildSheets } from '@shared/hud-pins'
 import type { GuideDoc } from '@shared/types'
 import { Library } from '../src/main/library'
 import { buildPoe2Sheet } from '../src/main/build/sheet'
+import { importNativePlan } from '../src/main/build/native-import'
 import { createGameDataLookup } from '../src/main/gamedata/lookup'
 
 vi.mock('../src/main/paths', () => ({ dataDir: () => { throw Error('Expected an isolated Library') } }))
@@ -116,6 +117,28 @@ it('treats priority-only slots as gear goals and skips empty planner slots', () 
   const counts = (level: number) => countEntryChecklist(entry(), sheet(level, 0, guide), level)
   expect(counts(5)).toMatchObject({ gearTotal: 3, gearChecked: 1 })
   expect(counts(22)).toMatchObject({ gearTotal: 3, gearChecked: 0 })
+  const [card] = pinnedBuildSheets([buildPin('gear', key, 0)], () => sheet(22, 0, guide))
+  expect(card.gear).toHaveLength(3)
+  expect(card.gear.find((g) => g.slot === 'Belt')).toMatchObject({
+    targetId: target(22, 'Belt', 0, guide), priorities: ['Cold Resistance']
+  })
+})
+
+it('distinguishes native goals with the same short name but different stat hints', () => {
+  const { doc: native } = importNativePlan(JSON.stringify({
+    name: 'Boots', inventory_slots: [
+      { inventory_id: 'Boots1', additional_text: 'Speed boots\n10% movement speed', level_interval: [1, 19] },
+      { inventory_id: 'Boots1', additional_text: 'Speed boots\n25% movement speed', level_interval: 20 }
+    ]
+  }), {})
+  library.add(native)
+  const early = target(19, 'Boots', 0, native)
+  const late = target(20, 'Boots', 0, native)
+  expect(early).toBeTruthy()
+  expect(late).toBeTruthy()
+  expect(early).not.toBe(late)
+  library.toggleGear(native.key, 0, 'Boots', true, early)
+  expect(countEntryChecklist(library.entry(native.key)!, sheet(20, 0, native), 20).gearChecked).toBe(0)
 })
 
 it('migrates old slot-only checks at the saved level once, preserving unavailable entries', () => {
@@ -142,10 +165,19 @@ it('keeps checks through backup import and ignores malformed slots, ids or value
   const backup = JSON.parse(JSON.stringify(entry().checkedGear))
   library.toggleGear(key, 0, 'Boots', false, boot)
   library.restoreGearChecks(key, { ...backup, '0:Belt': 'false', '0:unknown': true,
-    '0:Boots:bad': true, '1.5:Ring': true, '0:Ring': false })
+    '0:Boots': true, '0:Boots:bad': true, '1.5:Ring': true, '0:Ring': false })
   expect(entry().checkedGear).toEqual(backup)
   expect(count(10).gearChecked).toBe(1)
   expect(count(20).gearChecked).toBe(0)
+})
+
+it('binds older renderer toggles to their current target once the resolver is available', () => {
+  library.migrateGearChecks((_key, v) => sheet(12, v))
+  library.toggleGear(key, 0, 'Boots', true)
+  expect(count(12).gearChecked).toBe(1)
+  expect(count(21).gearChecked).toBe(0)
+  library.toggleGear(key, 0, 'Boots', false)
+  expect(count(12).gearChecked).toBe(0)
 })
 
 it('renders the right remaining target on a pinned profile while browsing a different one', () => {
@@ -170,4 +202,14 @@ it('counts the manual or level-selected step, preserving original indices around
   expect(count(20)).toMatchObject({ gemsChecked: 2, gemsTotal: 2 })
   library.setSkillStep(key, 99)
   expect(count(10)).toMatchObject({ gemsChecked: 2, gemsTotal: 2 })
+})
+
+it('labels the gear stage separately from pinned skills and never estimates missing totals', () => {
+  library.setSkillStep(key, 0)
+  const expected = sheet(20)
+  expect(count(20)).toMatchObject({ gearStage: expected.gearStage, gemStep: expected.skillSteps[0].name })
+  expect(countEntryChecklist(entry(), null, 20)).toEqual({
+    gearChecked: 0, gearTotal: 0, gemsChecked: 0, gemsTotal: 0
+  })
+  expect(countEntryChecklist(entry(), sheet(20, 2), 20).gearTotal).toBe(0)
 })

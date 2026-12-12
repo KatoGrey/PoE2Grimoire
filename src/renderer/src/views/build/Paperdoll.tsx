@@ -162,9 +162,9 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
           />
         </div>
 
-        <Art icon={item.icon} name={item.name} size={46} gear/>
+        <Art icon={item.icon} name={item.name || item.slotLabel} size={46} gear/>
         <div className="gear-slot-name" style={{ color: rarityColor(item.rarity) }}>
-          {item.name}
+          {item.name || item.priority.required[0]?.label || item.priority.optional[0]?.label}
         </div>
         {item.baseType && item.baseType.toLowerCase() !== item.name.toLowerCase() && (
           <div className="gear-slot-base">{item.baseType}</div>
@@ -318,7 +318,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
                           textOverflow: 'ellipsis'
                         }}
                       >
-                        {item.name}
+                        {item.name || 'Stat priorities'}
                       </div>
                       <div style={{ fontSize: '0.76em', color: 'var(--ink-dim)', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {item.anoint && <span style={{ color: 'var(--anoint)' }}>✦ {item.anoint.passiveName}</span>}
@@ -327,7 +327,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
                             ◆ {item.runes.map((r) => r.name).join(', ')}
                           </span>
                         )}
-                        {item.priority.required.slice(0, 2).map((p) => (
+                        {[...item.priority.required, ...item.priority.optional].slice(0, 2).map((p) => (
                           <span key={p.id}>{p.label}</span>
                         ))}
                       </div>

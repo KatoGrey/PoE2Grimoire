@@ -22,7 +22,7 @@ export function Library({ state }: LibraryProps) {
   const [renamingKey, setRenamingKey] = useState<string | null>(null)
   const [renameText, setRenameText] = useState('')
   const [refreshingKey, setRefreshingKey] = useState<string | null>(null)
-  const [sheets, setSheets] = useState<Record<string, Poe2BuildSheet | null>>({})
+  const [sheets, setSheets] = useState<{ id: string; items: Record<string, Poe2BuildSheet | null> }>()
   const [levelDraft, setLevelDraft] = useState(String(character.level))
   const skipLevelBlurRef = useRef(false)
 
@@ -35,7 +35,8 @@ export function Library({ state }: LibraryProps) {
     [library]
   )
 
-  // Fetch cached Poe2BuildSheet metadata so Gear X/Y & Gems X/Y progress bars are exact
+  const requestId = JSON.stringify([librarySig, state.gameData.updatedAt, character.level])
+  // Never mix a previous level's gear and the newly selected skill step while loading.
   useEffect(() => {
     let alive = true
     const withBuilds = library.filter((e) => e.hasBuild)
@@ -49,12 +50,12 @@ export function Library({ state }: LibraryProps) {
       if (!alive) return
       const next: Record<string, Poe2BuildSheet | null> = {}
       for (const [k, s] of pairs) next[k] = s
-      setSheets(next)
+      setSheets({ id: requestId, items: next })
     })
     return () => {
       alive = false
     }
-  }, [librarySig, state.gameData.updatedAt,character.level])
+  }, [requestId])
 
   const selectedClassObj = useMemo(
     () => POE2_CLASSES.find((c) => c.className === character.className),
@@ -345,7 +346,8 @@ export function Library({ state }: LibraryProps) {
               const isFollowed = following?.key === entry.key
               const displayName = entry.customName?.trim() || entry.title
               const bgUrl = ascendancyBgUrl(entry.ascendancy, entry.heroImage)
-              const prog = countEntryChecklist(entry, sheets[entry.key], character.level)
+              const sheet = sheets?.id === requestId ? sheets.items[entry.key] : null
+              const prog = countEntryChecklist(entry, sheet, character.level)
               const gearPct = prog.gearTotal > 0 ? Math.min(100, Math.round((prog.gearChecked / prog.gearTotal) * 100)) : 0
               const gemPct = prog.gemsTotal > 0 ? Math.min(100, Math.round((prog.gemsChecked / prog.gemsTotal) * 100)) : 0
               const activeVariantName =
@@ -429,9 +431,11 @@ export function Library({ state }: LibraryProps) {
                       <div className="progress-row">
                         <div className="progress-item">
                           <div className="progress-label">
-                            <span>Gear Checklist</span>
+                            <span style={{ overflowWrap: 'anywhere' }}>
+                              Gear acquired{prog.gearStage && ' · ' + prog.gearStage}
+                            </span>
                             <span>
-                              {prog.gearChecked}/{prog.gearTotal}
+                              {prog.gearTotal > 0 ? prog.gearChecked + '/' + prog.gearTotal : '—'}
                             </span>
                           </div>
                           <div className="progress-track">
@@ -444,7 +448,7 @@ export function Library({ state }: LibraryProps) {
                               Gems acquired{prog.gemStep && ' · ' + prog.gemStep}
                             </span>
                             <span>
-                              {prog.gemsChecked}/{prog.gemsTotal}
+                              {prog.gemsTotal > 0 ? prog.gemsChecked + '/' + prog.gemsTotal : '—'}
                             </span>
                           </div>
                           <div className="progress-track">

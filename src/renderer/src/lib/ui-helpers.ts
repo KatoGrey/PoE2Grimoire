@@ -431,6 +431,7 @@ export {selectSkillStepForLevel as selectSkillStepIndexForLevel} from '@shared/p
 export function countEntryChecklist(entry: LibraryEntry, sheet?: Poe2BuildSheet | null, level?: number): {
   gearChecked: number
   gearTotal: number
+  gearStage?: string
   gemsChecked: number
   gemsTotal: number
   gemStep?: string
@@ -455,6 +456,7 @@ export function countEntryChecklist(entry: LibraryEntry, sheet?: Poe2BuildSheet 
   return {
     gearChecked: targets.filter((g) => gearChecked(entry, variant, g)).length,
     gearTotal: targets.length,
+    gearStage: sheet.gearStage,
     gemsChecked: gems.filter(Boolean).length,
     gemsTotal: gems.length,
     gemStep: step?.name
