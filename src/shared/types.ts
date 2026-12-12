@@ -234,7 +234,8 @@ export interface Ee2Settings {
 export interface Settings {
   journey: {enabled:boolean; path:string}
   geForceNow?: boolean
-  inlay: { smartHover?:boolean; altInspect?:boolean; hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
+  geForceNowBrowser?: boolean
+  inlay: { smartHover?:boolean; altInspect?:boolean; autoHover?:boolean; dwellMs?:number; hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
   hotkeys: Hotkeys
   /** Only hold global hotkeys while Path of Exile 2 or PoE2Grimoire is foreground. */
   hotkeysOnlyInGame: boolean
@@ -287,7 +288,8 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   journey: {enabled:false,path:''},
-  inlay: { hover: false, prices: true, guide: true, adaptive: true, delay: 480, league: '' },
+  geForceNowBrowser: false,
+  inlay: { hover: true, autoHover: true, dwellMs: 260, prices: true, guide: true, adaptive: true, delay: 480, league: '' },
   hotkeys: {
     workspace: 'Ctrl+F6',
     toggleCodex: 'F6',

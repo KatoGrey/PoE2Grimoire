@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Inlays } from '../src/main/live/inlays'
+import { HoverReader } from '../src/main/live/reader'
 import { GameDataStore } from '../src/main/gamedata/store'
 import { normalizeSettings } from '../src/main/settings'
 import type { CompanionState } from '../src/shared/poe2-types'
@@ -164,4 +165,359 @@ it('prices a stacked label under a stationary pointer and retains its count on c
     runner.stop()
     vi.useRealTimers()
   }
+})
+
+describe('Hands-free auto smart hover (dwell mode)', () => {
+  function setupDwell(opts?: { enabled?: boolean; dwellMs?: number; busy?: boolean; cloud?: boolean; cloudBrowser?: boolean; hwnd?: bigint }) {
+    vi.useFakeTimers()
+    env.spawn.mockReset()
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const kill = vi.fn()
+    const child = Object.assign(new EventEmitter(), {
+      stdin: input,
+      stdout: output,
+      stderr: new PassThrough(),
+      kill
+    })
+    env.spawn.mockReturnValue(child)
+    const state = {
+      pointer: { x: 500, y: 400 } as { x: number; y: number } | undefined,
+      game: { x: 0, y: 0, width: 1600, height: 900 } as { x: number; y: number; width: number; height: number } | undefined,
+      enabled: opts?.enabled ?? true,
+      dwellMs: opts?.dwellMs ?? 260,
+      busy: opts?.busy ?? false,
+      cloud: opts?.cloud ?? false,
+      cloudBrowser: opts?.cloudBrowser ?? false,
+      hwnd: opts?.hwnd ?? 0n,
+      keys: { skills: false, passives: false, cancel: false, inspect: false, modified: false, inspectBlocked: false }
+    }
+    const accept = vi.fn()
+    const hide = vi.fn()
+    const status = vi.fn()
+    const reader = new HoverReader(
+      'fixture',
+      () => false,
+      () => (state.pointer ? { ...state.pointer } : undefined),
+      hide,
+      accept,
+      status,
+      {
+        game: () => state.game,
+        keys: () => state.keys,
+        cloud: () => state.cloud,
+        cloudBrowser: () => state.cloudBrowser,
+        hwnd: () => state.hwnd,
+        toDip: (r) => r,
+        toPhysical: (r) => r,
+        known: () => false
+      },
+      () => ({ enabled: state.enabled, dwellMs: state.dwellMs, busy: state.busy })
+    )
+    reader.start()
+    return {
+      state,
+      reader,
+      accept,
+      hide,
+      status,
+      child,
+      readCmd: () => input.read()?.toString(),
+      respond: (lines: unknown[]) => output.write(JSON.stringify(lines) + '\n')
+    }
+  }
+
+  it('triggers one cursor-local read after dwelling >= dwellMs and never loops at the same spot', async () => {
+    const h = setupDwell({ dwellMs: 260 })
+    try {
+      expect(h.status).toHaveBeenCalledWith('Auto hover · Ready')
+      // Before dwellMs elapses, no spawn or read
+      await vi.advanceTimersByTimeAsync(220)
+      expect(env.spawn).not.toHaveBeenCalled()
+
+      // Small jitter <= 6px keeps dwell timer running and triggers at >= 260ms
+      h.state.pointer = { x: 503, y: 402 }
+      await vi.advanceTimersByTimeAsync(80)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.readCmd()).toBe('read\n')
+
+      // Respond with tooltip text
+      h.respond([{ text: 'Divine Orb', x: 460, y: 360, width: 120, height: 18 }])
+      expect(h.accept).toHaveBeenCalledTimes(1)
+
+      // Staying at same spot (or jittering <= 14px) must NEVER re-scan in a loop
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(h.readCmd()).toBeUndefined()
+      h.state.pointer = { x: 506, y: 404 }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(h.readCmd()).toBeUndefined()
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('hides immediately on moving > 8px from anchor and re-triggers after moving > 14px away', async () => {
+    const h = setupDwell({ dwellMs: 260 })
+    try {
+      await vi.advanceTimersByTimeAsync(300)
+      expect(h.readCmd()).toBe('read\n')
+      h.respond([{ text: 'Divine Orb', x: 460, y: 360, width: 120, height: 18 }])
+      expect(h.accept).toHaveBeenCalledTimes(1)
+
+      // Move 10px (> 8px, <= 14px): hides card immediately, does NOT re-scan yet
+      h.hide.mockClear()
+      h.state.pointer = { x: 510, y: 400 }
+      await vi.advanceTimersByTimeAsync(40)
+      expect(h.hide).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(600)
+      expect(h.readCmd()).toBeUndefined()
+
+      // Move > 14px away from lastDwellAnchor (500, 400) -> (540, 400) and dwell
+      h.state.pointer = { x: 540, y: 400 }
+      await vi.advanceTimersByTimeAsync(300)
+      expect(h.readCmd()).toBe('read\n')
+      h.respond([{ text: 'Chaos Orb', x: 500, y: 360, width: 120, height: 18 }])
+      expect(h.accept).toHaveBeenCalledTimes(2)
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('skips dwell while mouse button / modifier is busy and resumes cleanly once idle', async () => {
+    const h = setupDwell({ dwellMs: 260, busy: true })
+    try {
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(env.spawn).not.toHaveBeenCalled()
+
+      // Release mouse/modifier -> begins settling from now, not earlier
+      h.state.busy = false
+      await vi.advanceTimersByTimeAsync(200)
+      expect(env.spawn).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(120)
+      expect(h.readCmd()).toBe('read\n')
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps manual-only mode identical to v0.5.0 when autoHover is disabled', async () => {
+    const h = setupDwell({ enabled: false, dwellMs: 200 })
+    try {
+      expect(h.status).toHaveBeenCalledWith('Ready · Shift+F8')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(env.spawn).not.toHaveBeenCalled()
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('prefixes browser GeForce NOW commands with stream-browser <hwnd>', async () => {
+    const h = setupDwell({ dwellMs: 200, cloud: true, cloudBrowser: true, hwnd: 9001n })
+    try {
+      await vi.advanceTimersByTimeAsync(260)
+      expect(h.readCmd()).toBe('stream-browser 9001 read\n')
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('re-triggers after moving > 14px away and returning to the original spot', async () => {
+    const h = setupDwell({ dwellMs: 200 })
+    try {
+      await vi.advanceTimersByTimeAsync(240)
+      expect(h.readCmd()).toBe('read\n')
+      h.respond([{ text: 'Divine Orb', x: 460, y: 360, width: 120, height: 18 }])
+      expect(h.accept).toHaveBeenCalledTimes(1)
+
+      // Move far away briefly (without dwelling) then move back to (500, 400)
+      h.state.pointer = { x: 700, y: 400 }
+      await vi.advanceTimersByTimeAsync(40)
+      h.state.pointer = { x: 500, y: 400 }
+      await vi.advanceTimersByTimeAsync(260)
+      expect(h.readCmd()).toBe('read\n')
+      h.respond([{ text: 'Divine Orb', x: 460, y: 360, width: 120, height: 18 }])
+      expect(h.accept).toHaveBeenCalledTimes(2)
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('wires hands-free autoHover through Inlays for Uncut Gem, Waystone, and Rare Gear OCR intelligence', async () => {
+    vi.useFakeTimers()
+    env.spawn.mockReset()
+    const input = new PassThrough()
+    const output = new PassThrough()
+    env.spawn.mockReturnValue(
+      Object.assign(new EventEmitter(), {
+        stdin: input,
+        stdout: output,
+        stderr: new PassThrough(),
+        kill: vi.fn()
+      })
+    )
+    const show = vi.fn()
+    const data = new GameDataStore('unused')
+    vi.spyOn(data, 'get').mockReturnValue({
+      items: { boots: { name: 'Feathered Sandals', item_class: 'Boots' } }
+    })
+    const sheet = {
+      key: 'guide:arc',
+      title: 'Arc Stormweaver',
+      className: 'Sorceress',
+      ascendancy: 'Stormweaver',
+      level: 80,
+      variantIndex: 0,
+      variantName: 'Endgame',
+      variants: [{ index: 0, name: 'Endgame' }],
+      lootfilterLinks: [],
+      skillSteps: [
+        {
+          index: 0,
+          name: 'Act 3',
+          totalSpirit: 0,
+          groups: [
+            {
+              id: '0:0:arc',
+              weaponSet: 'both' as const,
+              active: { id: 'arc', name: 'Arc', kind: 'active' as const, attribute: 'int' as const },
+              supports: [
+                { id: 'tempo2', name: 'Arcane Tempo II', kind: 'support' as const, attribute: 'int' as const, tier: 2 as const }
+              ]
+            }
+          ]
+        }
+      ],
+      duplicateSupports: {},
+      rotations: [],
+      gear: [
+        {
+          slot: 'Boots' as const,
+          slotLabel: 'Boots',
+          name: 'Rare Boots',
+          baseType: 'Feathered Sandals',
+          rarity: 'rare' as const,
+          implicits: [],
+          explicits: [],
+          enchants: [],
+          runes: [],
+          sockets: 0,
+          priority: {
+            required: [
+              { id: 'movement_velocity', label: '#% increased Movement Speed', required: true, rank: 1 },
+              { id: 'maximum_life', label: '+# to Maximum Life', required: true, rank: 2 }
+            ],
+            optional: []
+          }
+        }
+      ],
+      jewels: [],
+      spiritBudget: { total: 100, reserved: 0 },
+      passivesSummary: {
+        totalPoints: 60,
+        ascendancyPoints: 4,
+        weaponSet1Points: 0,
+        weaponSet2Points: 0,
+        keystones: ['Mind Over Matter'],
+        notables: [],
+        attributePicks: { str: 0, dex: 0, int: 10 }
+      },
+      atlasNodes: [],
+      questRewards: [],
+      shoppingList: {
+        uncutSkillGems: [],
+        uncutSpiritGems: [],
+        uncutSupportGems: [],
+        uniques: [],
+        runes: [],
+        emotions: [],
+        rareBases: []
+      },
+      notes: {},
+      warnings: []
+    }
+    const runner = new Inlays('fixture', data, {
+      game: () => ({ x: 0, y: 0, width: 1600, height: 900 }),
+      available: () => true,
+      inspectHeld: () => false,
+      busy: () => false,
+      cloud: () => false,
+      hwnd: () => 0n,
+      keys: () => ({ skills: false, cancel: false }),
+      avoid: () => [],
+      current: () => null,
+      build: () => ({ state: {} as CompanionState, gear: sheet.gear, sheet }),
+      show,
+      hide: vi.fn(),
+      changed: vi.fn()
+    })
+    try {
+      env.pointer = { x: 500, y: 400 }
+      runner.configure(
+        normalizeSettings({ inlay: { hover: true, autoHover: true, dwellMs: 200, prices: false } }).inlay,
+        'Standard'
+      )
+      expect(runner.status.reader).toBe('Auto hover · Ready')
+
+      // 1. Uncut Support Gem
+      await vi.advanceTimersByTimeAsync(240)
+      expect(input.read()?.toString()).toBe('read\n')
+      output.write(
+        JSON.stringify([
+          { x: 430, y: 310, width: 170, height: 20, text: 'Uncut Support Gem' },
+          { x: 460, y: 344, width: 100, height: 16, text: 'Tier: 2' }
+        ]) + '\n'
+      )
+      expect(show).toHaveBeenCalledTimes(1)
+      expect(show.mock.calls[0][2]).toMatchObject({
+        name: 'Uncut Support Gem (Tier 2)',
+        caption: 'Cut this next · Act 3',
+        tone: 'good'
+      })
+
+      // 2. Move > 14px -> Waystone danger
+      env.pointer = { x: 600, y: 400 }
+      await vi.advanceTimersByTimeAsync(260)
+      expect(input.read()?.toString()).toBe('read\n')
+      output.write(
+        JSON.stringify([
+          { x: 520, y: 280, width: 180, height: 20, text: 'Waystone (Tier 15)' },
+          { x: 460, y: 320, width: 320, height: 16, text: 'Players cannot Regenerate Life, Mana or Energy Shield' }
+        ]) + '\n'
+      )
+      expect(show).toHaveBeenCalledTimes(2)
+      expect(show.mock.calls[1][2]).toMatchObject({
+        name: 'Waystone (Tier 15)',
+        caption: 'AVOID WAYSTONE · 1 danger mod',
+        tone: 'bad'
+      })
+
+      // 3. Move > 14px -> Rare Boots with 2 matched priority stats
+      env.pointer = { x: 700, y: 400 }
+      await vi.advanceTimersByTimeAsync(260)
+      expect(input.read()?.toString()).toBe('read\n')
+      output.write(
+        JSON.stringify([
+          { x: 630, y: 290, width: 160, height: 20, text: 'Feathered Sandals' },
+          { x: 600, y: 330, width: 220, height: 16, text: '30% increased Movement Speed' },
+          { x: 620, y: 356, width: 180, height: 16, text: '+65 to maximum Life' }
+        ]) + '\n'
+      )
+      expect(show).toHaveBeenCalledTimes(3)
+      expect(show.mock.calls[2][2]).toMatchObject({
+        name: 'Feathered Sandals',
+        tone: 'good'
+      })
+      expect(show.mock.calls[2][2].detail).toContain('✓ Matched:')
+    } finally {
+      runner.stop()
+      vi.useRealTimers()
+    }
+  })
 })

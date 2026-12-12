@@ -24,35 +24,47 @@ class TooltipReader {
     static readonly JavaScriptSerializer JSON = new JavaScriptSerializer();
     static OcrEngine engine;
 
-    static bool IsStreamClient(IntPtr window) {
+    static bool IsBrowserProcess(string exe) {
+        return exe.Equals("chrome",StringComparison.OrdinalIgnoreCase) ||
+            exe.Equals("msedge",StringComparison.OrdinalIgnoreCase) ||
+            exe.Equals("brave",StringComparison.OrdinalIgnoreCase) ||
+            exe.Equals("opera",StringComparison.OrdinalIgnoreCase) ||
+            exe.Equals("firefox",StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool IsStreamClient(IntPtr window, bool allowBrowser) {
         int pid;
         if (GetWindowThreadProcessId(window,out pid) == 0 || pid <= 0) return false;
         using (var process = System.Diagnostics.Process.GetProcessById(pid)) {
             string exe = process.ProcessName;
-            return exe.Equals("GeForceNOW",StringComparison.OrdinalIgnoreCase) ||
-                exe.Equals("GeForceNOWStreamer",StringComparison.OrdinalIgnoreCase);
+            if (exe.Equals("GeForceNOW",StringComparison.OrdinalIgnoreCase) ||
+                exe.Equals("GeForceNOWStreamer",StringComparison.OrdinalIgnoreCase)) return true;
+            return allowBrowser && IsBrowserProcess(exe);
         }
     }
 
-    static Rectangle GameBounds(IntPtr window, IntPtr stream, ref string expectedTitle) {
+    static Rectangle GameBounds(IntPtr window, IntPtr stream, bool allowBrowser, ref string expectedTitle) {
         if (window == IntPtr.Zero || GetForegroundWindow() != window) return Rectangle.Empty;
-        // The main process authorizes a specific native streaming window. Never
-        // accept a generic browser caption or transfer that opt-in to a new HWND.
-        if (stream != IntPtr.Zero && (window != stream || !IsStreamClient(window))) return Rectangle.Empty;
-        var title = new StringBuilder(128);
+        // The main process authorizes a specific streaming window. Browser windows are
+        // accepted only when explicitly requested via stream-browser and titled GeForce NOW.
+        if (stream != IntPtr.Zero && (window != stream || !IsStreamClient(window,allowBrowser))) return Rectangle.Empty;
+        var title = new StringBuilder(256);
         GetWindowText(window,title,title.Capacity);
-        if (expectedTitle == null) expectedTitle = title.ToString();
+        string titleText = title.ToString();
+        if (stream != IntPtr.Zero && allowBrowser &&
+            titleText.IndexOf("GeForce NOW",StringComparison.OrdinalIgnoreCase) < 0) return Rectangle.Empty;
+        if (expectedTitle == null) expectedTitle = titleText;
         Rect client;
         Point origin = Point.Empty;
-        if(title.ToString() != expectedTitle || !GetClientRect(window,out client) ||
+        if(titleText != expectedTitle || !GetClientRect(window,out client) ||
             !ClientToScreen(window,ref origin) || client.B < 270) return Rectangle.Empty;
         return new Rectangle(origin.X,origin.Y,client.R,client.B);
     }
 
-    static string Scan(Rectangle? viewport, int delay, IntPtr stream) {
+    static string Scan(Rectangle? viewport, int delay, IntPtr stream, bool allowBrowser) {
         IntPtr window = GetForegroundWindow();
         string expectedTitle = stream == IntPtr.Zero ? "Path of Exile 2" : null;
-        var game = GameBounds(window,stream,ref expectedTitle);
+        var game = GameBounds(window,stream,allowBrowser,ref expectedTitle);
         if (game.IsEmpty) return "[]";
         Rectangle crop;
         if (viewport.HasValue) {
@@ -68,10 +80,10 @@ class TooltipReader {
             crop = Rectangle.Intersect(game,new Rectangle(mouse.X-reach,mouse.Y-up,reach*2,up+reach/2));
         }
         if (crop.Width < 50 || crop.Height < 40 || (long)crop.Width*crop.Height > 36000000 ||
-            GameBounds(window,stream,ref expectedTitle) != game) return "[]";
+            GameBounds(window,stream,allowBrowser,ref expectedTitle) != game) return "[]";
         using(var bmp = new Bitmap(crop.Width,crop.Height,PixelFormat.Format32bppRgb)){
             using(var g = Graphics.FromImage(bmp)) g.CopyFromScreen(crop.Location,Point.Empty,crop.Size);
-            if (GameBounds(window,stream,ref expectedTitle) != game) return "[]";
+            if (GameBounds(window,stream,allowBrowser,ref expectedTitle) != game) return "[]";
             return ProcessFrame(bmp,crop.Location,viewport.HasValue);
         }
     }
@@ -159,14 +171,18 @@ class TooltipReader {
         while((command=Console.ReadLine()) != null) {
             try {
                 IntPtr stream = IntPtr.Zero;
-                if (command.StartsWith("stream ",StringComparison.Ordinal)) {
-                    int end = command.IndexOf(' ',7);
+                bool allowBrowser = false;
+                if (command.StartsWith("stream ",StringComparison.Ordinal) ||
+                    command.StartsWith("stream-browser ",StringComparison.Ordinal)) {
+                    allowBrowser = command.StartsWith("stream-browser ",StringComparison.Ordinal);
+                    int prefix = allowBrowser ? 15 : 7;
+                    int end = command.IndexOf(' ',prefix);
                     long hwnd;
-                    if (end < 8 || !long.TryParse(command.Substring(7,end-7),out hwnd) || hwnd <= 0) return 3;
+                    if (end < prefix + 1 || !long.TryParse(command.Substring(prefix,end-prefix),out hwnd) || hwnd <= 0) return 3;
                     stream = new IntPtr(hwnd);
                     command = command.Substring(end+1);
                 }
-                if (command == "read") Console.WriteLine(Scan(null,0,stream));
+                if (command == "read") Console.WriteLine(Scan(null,0,stream,allowBrowser));
                 else {
                     var parts = command.Split(' ');
                     int x,y,w,h,delay;
@@ -175,7 +191,7 @@ class TooltipReader {
                         !int.TryParse(parts[3],out w) || !int.TryParse(parts[4],out h) ||
                         !int.TryParse(parts[5],out delay) || delay<0 || delay>1400 ||
                         w<1 || h<1 || w>32768 || h>32768) return 3;
-                    Console.WriteLine(Scan(new Rectangle(x,y,w,h),delay,stream));
+                    Console.WriteLine(Scan(new Rectangle(x,y,w,h),delay,stream,allowBrowser));
                 }
             } catch(Exception) { Console.WriteLine("[]"); }
         }

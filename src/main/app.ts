@@ -544,7 +544,11 @@ export class PoE2GrimoireApp {
       return
     }
 
-    this.watcher = new GameWatcher(this.win32, { ownPid: process.pid,geForceNow:this.settings.geForceNow })
+    this.watcher = new GameWatcher(this.win32, {
+      ownPid: process.pid,
+      geForceNow: this.settings.geForceNow,
+      geForceNowBrowser: this.settings.geForceNowBrowser
+    })
     this.watcher.on('change', (st: WatchStatus) => this.onGameChange(st))
     this.watcher.start()
 
@@ -570,7 +574,9 @@ export class PoE2GrimoireApp {
       game: () => this.gameArea(),
       hwnd:()=>this.watcher?.streamHandle()??0n,
       cloud:()=>this.game.cloud==='bound'||this.game.cloud==='detected',
+      cloudBrowser:()=>Boolean(this.settings.geForceNowBrowser && this.watcher?.isBrowserStream()),
       inspectHeld: () => !!this.win32?.keyDown(0x10) && !!this.win32?.keyDown(0x77),
+      busy: () => [0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x5b, 0x5c].some((vk) => !!this.win32?.keyDown(vk)),
       keys:()=>{
         const held=(vk:number|null)=>!!vk&&!!this.win32?.keyDown(vk)
         const {inlay,companion}=this.settings
@@ -589,7 +595,26 @@ export class PoE2GrimoireApp {
         !this.win32?.keyDown(0x01) && !this.win32?.keyDown(0x11) && !this.win32?.keyDown(0x1b),
       avoid: () => this.reservedWindows(true),
       current: () => this.activeBubble,
-      build: () => ({state:this.buildCompanionState(),gear:this.currentBuildContext()?.sheet.gear ?? []}),
+      build: () => {
+        const state = this.buildCompanionState()
+        const ctx = this.currentBuildContext()
+        if (!ctx) return { state, gear: [] }
+        const { entry, sheet } = ctx
+        const tree = this.passiveTree(entry.key, sheet.variantIndex)
+        const anointPassiveName = sheet.gear.find((g) => g.slot === 'Amulet')?.anoint?.passiveName
+        return {
+          state,
+          gear: sheet.gear,
+          sheet,
+          tree,
+          markerOrder: state.passivePosition?.order ?? 0,
+          anointPassiveName,
+          characterLevel: this.characterStore.value.level,
+          stepIndex: entry.skillStep,
+          checkedGems: entry.checkedGems,
+          ee2Rules: this.ee2Status.config?.mapStats
+        }
+      },
       show: (cursor,title,hint,type,stack) => {
         const at=Date.now()
         const side=this.bubble.showAt(cursor,'ctrl-c',{title,game:this.gameArea(),avoid:this.reservedWindows()})
@@ -2224,9 +2249,9 @@ export class PoE2GrimoireApp {
       const next = patchSettings(before, patch)
       this.settingsStore.set(next)
 
-      if(patch.geForceNow!==undefined){
+      if(patch.geForceNow!==undefined || patch.geForceNowBrowser!==undefined){
         this.inlays?.clear()
-        this.watcher?.setGeForceNow(!!next.geForceNow)
+        this.watcher?.setGeForceNow(!!next.geForceNow, !!next.geForceNowBrowser)
       }
       if(patch.journey||patch.geForceNow!==undefined){
         if(next.journey.enabled&&!next.geForceNow) this.journey.start(next.journey.path)

@@ -12,13 +12,23 @@ import {
 } from './snapshot'
 
 const ready = 'Ready · Shift+F8'
+const autoReady = 'Auto hover · Ready'
 const snapshotLifetime = 45000
+const anchorMoveHidePx = 8
+const dwellSettlePx = 6
+const dwellRetriggerPx = 14
 type Panel = 'skills' | 'passives'
 type Keys = ReturnType<SnapshotPort['keys']>
 type Pending = { point?: Point; viewport: boolean; at: number }
 
-// A manual key edge is the only path to a native request. Pointer polling only
-// consults previously recognized text rectangles. There is no capture queue.
+export interface AutoHoverConfig {
+  enabled: boolean
+  dwellMs: number
+  busy?: boolean
+}
+
+// Supports both v0.5.0 manual/panel snapshot paths (Shift+F8, Alt tap, G/P) and
+// hands-free dwell mode without re-scanning the same cursor spot in a loop.
 export class HoverReader {
   private child?: ChildProcessWithoutNullStreams
   private interval?: NodeJS.Timeout
@@ -26,9 +36,13 @@ export class HoverReader {
   private keys: Keys = { skills: false, cancel: false }
   private pending?: Pending
   private anchor?: Point
-  private altTap?: { game: Box; stream: bigint }
+  private settlePoint?: Point
+  private settleAt = 0
+  private lastDwellAnchor?: Point
+  private altTap?: { game: Box; stream: bigint; browser: boolean }
   private game?: Box
   private stream = 0n
+  private streamBrowser = false
   private panel?: Panel
   private hits: SnapshotHit[] = []
   private active?: SnapshotHit
@@ -41,12 +55,17 @@ export class HoverReader {
     private hide: () => void,
     private accept: (p: Point, lines: TextLine[]) => void,
     private status: (text: string) => void,
-    private port?: SnapshotPort
+    private port?: SnapshotPort,
+    private autoHover?: () => AutoHoverConfig
   ) {}
+
+  private readyStatus() {
+    return this.autoHover?.().enabled ? autoReady : ready
+  }
 
   start() {
     if (this.interval) return
-    this.status(ready)
+    this.status(this.readyStatus())
     this.held = this.inspectHeld()
     if (this.port) this.keys = { ...this.port.keys() }
     this.interval = setInterval(() => this.poll(), 20)
@@ -56,6 +75,20 @@ export class HoverReader {
     if (!this.port?.cloud?.()) return 0n
     const hwnd = this.port.hwnd?.()
     return hwnd && hwnd > 0n ? hwnd : undefined
+  }
+
+  private isBrowserStream(stream: bigint) {
+    return stream > 0n && !!this.port?.cloudBrowser?.()
+  }
+
+  private formatCommand(command: string, stream: bigint, browser: boolean) {
+    if (!stream) return command
+    return (browser ? 'stream-browser ' : 'stream ') + stream + ' ' + command
+  }
+
+  private resetSettle() {
+    this.settlePoint = undefined
+    this.settleAt = 0
   }
 
   private poll() {
@@ -72,16 +105,30 @@ export class HoverReader {
           : undefined
     const altDown = keys?.inspect && !this.keys.inspect
     if (keys) this.keys = { ...keys }
+    const auto = this.autoHover?.()
 
-    if (!panel && !tooltip && !altDown && !this.altTap && !this.game && !this.pending && !this.anchor) return
+    if (
+      !auto?.enabled &&
+      !panel &&
+      !tooltip &&
+      !altDown &&
+      !this.altTap &&
+      !this.game &&
+      !this.pending &&
+      !this.anchor
+    )
+      return
     const game = this.port?.game()
     const stream = this.streamHandle()
+    const browserStream = stream ? this.isBrowserStream(stream) : false
     if (
       keys?.cancel ||
       (this.port && !game) ||
       stream === undefined ||
-      (this.game && (!sameBox(this.game, game) || this.stream !== stream))
+      (this.game && (!sameBox(this.game, game) || this.stream !== stream || this.streamBrowser !== browserStream))
     ) {
+      this.resetSettle()
+      this.lastDwellAnchor = undefined
       if (this.game || this.pending || this.anchor || this.altTap) this.clear()
       return
     }
@@ -92,11 +139,14 @@ export class HoverReader {
       keys?.skills ||
       keys?.passives ||
       tooltip ||
-      (this.altTap && (stream !== this.altTap.stream || !sameBox(this.altTap.game, game)))
+      (this.altTap &&
+        (stream !== this.altTap.stream ||
+          browserStream !== this.altTap.browser ||
+          !sameBox(this.altTap.game, game)))
     ) {
       this.altTap = undefined
     } else if (altDown && game) {
-      this.altTap = { game: { ...game }, stream }
+      this.altTap = { game: { ...game }, stream, browser: browserStream }
     }
     const local = this.altTap && !keys?.inspect
     if (local) this.altTap = undefined
@@ -113,8 +163,8 @@ export class HoverReader {
     }
     if (this.expires && now >= this.expires) this.clear()
 
-    const p = pressed || this.anchor || this.hits.length ? this.cursor() : undefined
-    if (this.anchor && (!p || Math.hypot(this.anchor.x - p.x, this.anchor.y - p.y) > 7)) {
+    const p = pressed || this.anchor || this.hits.length || auto?.enabled ? this.cursor() : undefined
+    if (this.anchor && (!p || Math.hypot(this.anchor.x - p.x, this.anchor.y - p.y) > anchorMoveHidePx)) {
       this.hide()
       this.anchor = undefined
     }
@@ -133,8 +183,10 @@ export class HoverReader {
       // also cancels any outstanding panel-open delay before capture.
       if (this.pending) this.release()
       if (this.anchor || this.active) this.hide()
+      this.resetSettle()
       this.active = undefined
       this.anchor = !panel && p ? { ...p } : undefined
+      if (!panel && p) this.lastDwellAnchor = { ...p }
       if (viewport) {
         this.hits = []
         this.expires = 0
@@ -143,14 +195,59 @@ export class HoverReader {
       if (panel) this.panel = panel
       this.game = game && { ...game }
       this.stream = stream
-      if (stream) command = 'stream ' + stream + ' ' + command
+      this.streamBrowser = browserStream
+      command = this.formatCommand(command, stream, browserStream)
       this.pending = { at: now, point: this.anchor, viewport }
       this.helper().stdin.write(command + '\n')
       return
     }
+
     if (!this.anchor && !this.pending) {
-      if (!this.expires) this.game = undefined
-      else this.hover(p)
+      if (this.expires) this.hover(p)
+      else this.game = undefined
+    }
+
+    // Hands-free dwell mode: trigger one single cursor-local read once pointer settles.
+    if (auto?.enabled && !this.pending && !this.active) {
+      if (auto.busy || !p) {
+        this.resetSettle()
+        return
+      }
+      if (
+        this.lastDwellAnchor &&
+        Math.hypot(p.x - this.lastDwellAnchor.x, p.y - this.lastDwellAnchor.y) > dwellRetriggerPx
+      ) {
+        this.lastDwellAnchor = undefined
+      }
+      if (
+        !this.settlePoint ||
+        Math.hypot(p.x - this.settlePoint.x, p.y - this.settlePoint.y) > dwellSettlePx
+      ) {
+        this.settlePoint = { ...p }
+        this.settleAt = now
+        return
+      }
+      const dwellMs = Math.max(150, Math.min(800, Math.round(auto.dwellMs)))
+      if (now - this.settleAt < dwellMs) return
+      if (
+        this.lastDwellAnchor &&
+        Math.hypot(p.x - this.lastDwellAnchor.x, p.y - this.lastDwellAnchor.y) <= dwellRetriggerPx
+      )
+        return
+      this.anchor = { ...p }
+      this.lastDwellAnchor = { ...p }
+      this.resetSettle()
+      this.game = game && { ...game }
+      this.stream = stream
+      this.streamBrowser = browserStream
+      const command = this.formatCommand('read', stream, browserStream)
+      this.pending = { at: now, point: this.anchor, viewport: false }
+      this.helper().stdin.write(command + '\n')
+    } else if (!auto?.enabled) {
+      this.resetSettle()
+      this.lastDwellAnchor = undefined
+    } else if (this.active) {
+      this.resetSettle()
     }
   }
 
@@ -169,11 +266,13 @@ export class HoverReader {
     const request = this.pending
     this.pending = undefined
     if (!request) return
+    const currentStream = this.streamHandle()
     if (
       this.port &&
       (!this.game ||
         !sameBox(this.game, this.port.game()) ||
-        this.stream !== this.streamHandle() ||
+        this.stream !== currentStream ||
+        this.streamBrowser !== (currentStream ? this.isBrowserStream(currentStream) : false) ||
         this.port.keys().cancel)
     ) {
       this.clear()
@@ -187,7 +286,7 @@ export class HoverReader {
       this.status('Hover · ' + this.hits.length + (this.hits.length === 1 ? ' label' : ' labels'))
     }
     const point = request.point
-    if (latest && point && this.anchor === point && Math.hypot(latest.x - point.x, latest.y - point.y) <= 7) {
+    if (latest && point && this.anchor === point && Math.hypot(latest.x - point.x, latest.y - point.y) <= anchorMoveHidePx) {
       this.accept(
         point,
         request.viewport && this.port && this.game ? tooltipLines(this.port, this.game, point, lines) : lines
@@ -229,11 +328,14 @@ export class HoverReader {
     if (this.pending) this.release()
     this.pending = undefined
     this.anchor = undefined
+    this.resetSettle()
+    this.lastDwellAnchor = undefined
     this.active = undefined
     this.hits = []
     this.panel = undefined
     this.game = undefined
     this.stream = 0n
+    this.streamBrowser = false
     this.expires = 0
     this.hide()
     if (this.interval) {
@@ -241,7 +343,7 @@ export class HoverReader {
       // closing key. Sample its current state so it cannot open a new scan.
       if (this.port) this.keys = { ...this.port.keys() }
       this.held = this.inspectHeld()
-      this.status(ready)
+      this.status(this.readyStatus())
     }
   }
 

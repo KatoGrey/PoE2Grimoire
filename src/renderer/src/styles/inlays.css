@@ -35,6 +35,15 @@
 .inlay-strip button[aria-pressed='true'] :is(svg, b) {
   color: #8de2c5;
 }
+.inlay-strip button.hover-auto[aria-pressed='true'] {
+  background: linear-gradient(#1f3c32, #12261e);
+  border-color: #54b587;
+  color: #e6faee;
+  box-shadow: 0 0 10px rgba(82, 196, 134, 0.28), inset 0 1px 0 rgba(164, 248, 204, 0.2);
+}
+.inlay-strip button.hover-auto[aria-pressed='true'] :is(svg, b) {
+  color: #7df2be;
+}
 .inlay-strip button.market-select {
   overflow: hidden;
   display: block;
@@ -76,11 +85,43 @@
   padding: 10px 13px;
   background: radial-gradient(ellipse at 5% 0, #5034196e, transparent 76%), #0d0d13;
 }
+.glance.tone-good {
+  background: radial-gradient(ellipse at 8% 0, rgba(52, 168, 92, 0.26), transparent 76%), #0c120e;
+}
+.glance.tone-warn {
+  background: radial-gradient(ellipse at 8% 0, rgba(227, 174, 72, 0.26), transparent 76%), #13100b;
+}
+.glance.tone-bad {
+  background: radial-gradient(ellipse at 8% 0, rgba(224, 64, 64, 0.34), transparent 76%), #150b0c;
+}
 .glance .art-heading {
   padding: 2px 0;
 }
 .glance .art-heading small {
   margin: 0 0 2px;
+}
+.glance .art-heading small.glance-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-bottom: 4px;
+  border-radius: 2px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.glance .art-heading small.glance-badge.tone-good {
+  background: rgba(82, 196, 104, 0.2);
+  border: 1px solid rgba(82, 196, 104, 0.65);
+  color: #9bf5ac;
+}
+.glance .art-heading small.glance-badge.tone-warn {
+  background: rgba(227, 182, 92, 0.2);
+  border: 1px solid rgba(227, 182, 92, 0.68);
+  color: #ffe29e;
+}
+.glance .art-heading small.glance-badge.tone-bad {
+  background: rgba(224, 70, 70, 0.26);
+  border: 1px solid rgba(242, 96, 96, 0.78);
+  color: #ffb8b8;
 }
 .glance-link {
   display: flex;

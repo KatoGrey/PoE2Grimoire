@@ -329,7 +329,7 @@ function matchKeywordFallback(priority: PriorityStat, allMods: string[]): { matc
   return sawNum ? { matched, total } : { matched }
 }
 
-function matchesPriorityStat(
+export function matchesPriorityStat(
   priority: PriorityStat,
   item: ParsedEquipment,
   allMods: string[]
