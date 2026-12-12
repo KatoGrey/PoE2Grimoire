@@ -1,8 +1,29 @@
 # PoE2Grimoire
 
-**Your Maxroll Path of Exile 2 build guides as an in-game Wraeclast overlay** — featuring a live non-activating **Skills (`G`) & Passives (`P`) Companion**, an **Uncut Gem & Support Advisor**, an **Exiled Exchange 2 (`Ctrl+D`) Build Verdict Sidecar**, an interactive **Passive Tree**, and **Click-Through HUD Pins**.
+A Windows companion for Path of Exile 2. Follow a Maxroll guide, a Path of Building 2 build or a native PoE 2 plan. See your next passive, check support sockets and compare a drop without leaving the game.
 
----
+[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.6.0 release notes](docs/releases/v0.6.0.md) · [Build from source](#building--testing-from-source)
+
+<p align="center">
+  <img src="docs/screenshots/route.png" width="31%" alt="A pinned map marking the current and next passive">
+  <img src="docs/screenshots/stats.png" width="31%" alt="Passive stats for the current position and planned build">
+  <img src="docs/screenshots/links.png" width="31%" alt="One support gem showing both linked skills">
+</p>
+
+## Install on Windows x64
+
+In the GitHub release assets, choose the **Windows ZIP** for the installer and offline field guide, or the **Setup EXE** alone. Compare the file against the release checksum. The installer is unsigned. Extract the ZIP before opening **START HERE.html**.
+
+Press **F6** to open the dock, **Ctrl+F6** for fullscreen and **Shift+F6** for search. Use **G** and **P** beside the in-game panels. Copy an item with **Ctrl+C** or use **Ctrl+D** with Exiled Exchange 2.
+
+### New in 0.6.0
+
+- **Import PoB2** in Library accepts compressed codes, pasted XML and local builds. Check the import warnings for unsupported fields. The app does not recreate PoB’s damage calculations.
+- **Passive Tree → Stats** compares supported direct bonuses between your saved or estimated allocation and the plan. Switch weapon sets to see their separate contributions.
+- **Journey → Session Loot & Pace** tracks deliberately logged drops, missing valuations and Exalted Orbs per hour. Sessions are scoped to league and saved character name. Time includes breaks.
+- **Library → Share** saves a single build for a friend. Select the second export option to include personal notes and progress. Importing an existing plan preserves your local copy.
+
+Keep experimental hands-free reading disabled during live play. Use **Shift+F8** for a single manual inspection. See [GGG’s developer guidelines](https://www.pathofexile.com/developer/docs).
 
 ## Features
 
@@ -147,8 +168,9 @@ Use Settings to change overlay shortcuts. Inspect and the numbered tab shortcuts
 Requires **Windows 10/11 (64-bit)** and **Node.js 24**. The build compiles the local tooltip reader with the Windows .NET Framework compiler and WinRT metadata. Inspect uses Windows OCR with English language support.
 
 ```bash
-# 1. Install dependencies
-npm install
+# 1. Install the locked dependencies and Electron
+npm ci
+node node_modules/electron/install.js
 
 # 2. Typecheck (TypeScript strict mode)
 npm run typecheck
@@ -165,11 +187,11 @@ npm run build
 # 6. Package Windows NSIS installer (dist/PoE2Grimoire-Setup-<version>.exe)
 npm run dist
 
-# 7. Verify the installer and player guide ZIP for private sharing
-.\scripts\share.ps1
+# 7. Create the ZIP and verify its contents
+npm run share
 ```
 
-The share script builds a Windows ZIP from an explicit file list and verifies the checksum of every archived file. See the [offline field guide](docs/start-here.html) and [0.5.1 checks](docs/verification-0.5.1.md).
+The share script checks the packaged version and native resources, then verifies every file in the ZIP. See the [offline field guide](docs/start-here.html), [verification report](docs/verification-0.6.0.md) and [release workflow](docs/releasing.md).
 
 ### Project Layout
 
@@ -191,4 +213,4 @@ The share script builds a Windows ZIP from an explicit file list and verifies th
 - **Fonts:** Bundled locally under the **SIL Open Font License 1.1 (OFL)**:
   - **Cinzel** (`src/renderer/src/assets/fonts/OFL-Cinzel.txt`)
   - **Alegreya Sans** (`src/renderer/src/assets/fonts/OFL-AlegreyaSans.txt`)
-- **License:** [MIT](package.json)
+- The application code is available under the [MIT license](LICENSE). Game content, guide content, fonts and third-party code remain subject to their respective licenses.

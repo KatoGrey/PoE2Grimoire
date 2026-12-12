@@ -10,6 +10,13 @@ PoE2Grimoire is an independent companion for Path of Exile 2. This product isn't
 4. Set your level in **Home** and choose **Match my level**. Manual choices are remembered per profile. In **Build → Skills**, select **Set current Spirit** and enter your total including gear, before reservation. A tilde marks an estimate. Update the saved total after gear or campaign changes.
 5. On a guide or planner, open **PoE 2 Planner** and review the node and gem counts. **Save to PoE 2** creates a new file in the game's BuildPlanner folder. Select it inside PoE 2. **Copy code** copies the native plan. Use [the cloud instructions](geforce-now.md) if the game runs remotely.
 
+## Import, share and track a session
+
+- **Library → Import PoB2** accepts a Path of Building (PoE 2) code or XML. Review the warning list before relying on the imported tree and supports. Select **Follow** to use that plan while playing.
+- **Library → Share** exports one build. **Build only** includes the authored build and its own notes. Your personal notes, checkmarks and route markers require the second export option. Choose **Import Friend Share** to add the file on another computer. Existing builds stay intact.
+- **Build → Passive Tree → Stats** compares supported direct bonuses on your current route and the selected plan. Pick a weapon set if the route is split. Your actual in-game character sheet also reflects equipment, jewels and conditional bonuses.
+- In **Journey → Session Loot & Pace**, record currency or a named drop with an optional per-item value in Exalted Orbs. Rates use available market data. Review unpriced entries separately. A log holds up to 500 entries per saved character name and league. Elapsed time includes breaks. Clear or reset only when you are ready to discard the active log.
+
 ## While playing
 
 | Shortcut | Action |
