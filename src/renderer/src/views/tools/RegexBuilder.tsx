@@ -5,7 +5,7 @@ import {
   POE2_REGEX_MAX_LEN,
   REGEX_CHIP_GROUPS,
   buildVendorRegexPresets,
-  composeSelectedRegex,
+  composeMixedRegex,
   type RegexPreset
 } from '@shared/regex-builder'
 import { Sigil } from '@r/components/Sigil'
@@ -36,10 +36,10 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
   }
 
   const loadPresetIntoBuilder = (preset: RegexPreset): void => {
-    setSelectedInclude([...preset.includeTerms])
+    setSelectedInclude(preset.id==='bases'?[]:[...preset.includeTerms])
     setSelectedExclude([...preset.excludeTerms])
     requestAnimationFrame(() => composer.current?.scrollIntoView({ block: 'start' }))
-    setCustomIncludeText('')
+    setCustomIncludeText(preset.id==='bases'?preset.includeTerms.join(', '):'')
     setCustomExcludeText('')
   }
 
@@ -52,7 +52,13 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-    return composeSelectedRegex(selectedInclude, selectedExclude, extraInc, extraExc, POE2_REGEX_MAX_LEN)
+    return composeMixedRegex({
+      rawInclude: selectedInclude,
+      literalInclude: extraInc,
+      rawExclude: selectedExclude,
+      literalExclude: extraExc,
+      maxLen: POE2_REGEX_MAX_LEN
+    })
   }, [selectedInclude, selectedExclude, customIncludeText, customExcludeText])
 
   const pct = Math.min(100, Math.round((composed.length / composed.maxLen) * 100))

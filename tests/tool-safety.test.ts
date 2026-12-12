@@ -1,15 +1,15 @@
 import { it, expect } from 'vitest'
-import { composeSelectedRegex, buildVendorRegexPresets, REGEX_CHIP_GROUPS } from '@shared/regex-builder'
+import { composeMixedRegex, buildVendorRegexPresets, REGEX_CHIP_GROUPS } from '@shared/regex-builder'
 import { solveSocketGaps } from '@shared/craft-advisor'
 import { DEFAULT_CHARACTER } from '@shared/types'
 import type { RuneCatalogEntry } from '@shared/reference-types'
 
 it('keeps wildcards when customizing presets, and treats manual terms as literals', () => {
   for (const p of buildVendorRegexPresets(null)) {
-    expect(composeSelectedRegex(p.includeTerms, p.excludeTerms, [], []).pattern).toBe(p.pattern)
+    expect(composeMixedRegex(p.id==='bases'?{literalInclude:p.includeTerms}:{rawInclude:p.includeTerms,rawExclude:p.excludeTerms}).pattern).toBe(p.pattern)
   }
   const electrical = REGEX_CHIP_GROUPS.flatMap((g) => g.chips).find((chip) => chip.id === 'ex-ele-ref')!
-  const result = composeSelectedRegex([], [electrical.term], ['(test)'], ['cold.*'])
+  const result = composeMixedRegex({rawExclude:[electrical.term],literalInclude:['(test)'],literalExclude:['cold.*']})
   expect(result.pattern).toBe('"\\(test\\)" "!reflect.*elemental|cold\\.\\*"')
 })
 

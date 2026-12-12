@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { createGameDataLookup } from '../src/main/gamedata/lookup'
 import { buildReferenceCatalog } from '../src/main/gamedata/reference-data'
+import { matchesOwnedEmotions } from '@shared/reference-types'
 
 function makeSampleGameData() {
   const data = {
+    soul_core_limits: {
+      GenericLimit1: { limit: 1 },
+      AbyssalEyeLimit1: { limit: 1 }
+    },
     icons: {
       'currency/distilledemotions': [
         'diluteddistilledire',
@@ -141,11 +146,27 @@ function makeSampleGameData() {
         visual_identity: { dds_file: 'currency/soulcores/newsoulcoreice' },
         soul_core: {
           type: 'SoulCore',
+          limit: 'GenericLimit1',
           stats: {
             Helmet: {
               stats: {
                 'base_armour_%_applies_to_cold_damage': 40
               },
+              bondedStats: {}
+            }
+          }
+        }
+      },
+      'Metadata/Items/SoulCores/AmanamusGaze': {
+        name: "Amanamu's Gaze",
+        item_class: 'SoulCore',
+        drop_level: 65,
+        soul_core: {
+          type: 'AbyssalEye',
+          limit: 'AbyssalEyeLimit1',
+          stats: {
+            Helmet: {
+              stats: { 'base_maximum_life': 30 },
               bondedStats: {}
             }
           }
@@ -173,6 +194,18 @@ function makeSampleGameData() {
         name: 'Lesser Essence of the Body',
         item_class: 'StackableCurrency',
         visual_identity: { dds_file: 'currency/essence/lifeessencelesser' }
+      },
+      'Metadata/Items/Currency/CurrencyLesserEssenceDefences': {
+        name: 'Lesser Essence of Enhancement',
+        item_class: 'StackableCurrency'
+      },
+      'Metadata/Items/Currency/CurrencyPerfectEssenceLife': {
+        name: 'Perfect Essence of the Body',
+        item_class: 'StackableCurrency'
+      },
+      'Metadata/Items/Currency/CurrencyEssenceAbyss': {
+        name: 'Essence of the Abyss',
+        item_class: 'StackableCurrency'
       },
       'Metadata/Items/Currency/OmenOnChaosLowestLevelMod': {
         name: 'Omen of Whittling',
@@ -225,6 +258,30 @@ function makeSampleGameData() {
           { type: 'ArmourBelt', mod: 'IncreasedLife3' },
           { type: 'AmuletRing', mod: 'IncreasedLife2' }
         ]
+      },
+      'Metadata/Items/Currency/CurrencyLesserEssenceDefences': {
+        tier: 0,
+        mods: [
+          {
+            type: 'ArmourBelt',
+            display_mod: 'EssenceDisplayDefences1',
+            random_mods: ['LocalArmour1', 'LocalEvasion1']
+          }
+        ]
+      },
+      'Metadata/Items/Currency/CurrencyPerfectEssenceLife': {
+        tier: 1,
+        mods: [{ type: 'ArmourBelt', mod: 'IncreasedLife3' }]
+      },
+      'Metadata/Items/Currency/CurrencyEssenceAbyss': {
+        tier: 1,
+        mods: [
+          {
+            type: 'ArmourBelt',
+            text: '[MarkofAbyssalLord|Mark of the Abyssal Lord]',
+            random_mods: ['EssenceAbyssPrefix', 'EssenceAbyssSuffix']
+          }
+        ]
       }
     },
     essence_categories: {
@@ -243,6 +300,9 @@ function makeSampleGameData() {
       },
       IncreasedLife2: {
         stats: [{ id: 'base_maximum_life', min: 20, max: 29 }]
+      },
+      EssenceDisplayDefences1: {
+        stats: [{ id: 'essence_grants_armour_evasion_energy_shield_+%_', min: 27, max: 42 }]
       }
     }
   }
@@ -309,11 +369,12 @@ describe('buildReferenceCatalog — real data.min.json & tree405.json indexing',
     const catalog = buildReferenceCatalog(data, tree, lookup)
 
     expect(catalog.runes.map((r) => r.name)).not.toContain('Blank Rune')
-    expect(catalog.runes).toHaveLength(3)
+    expect(catalog.runes).toHaveLength(4)
 
     const desertRune = catalog.runes.find((r) => r.id === 'Metadata/Items/SoulCores/RuneFire')
     expect(desertRune).toBeDefined()
     expect(desertRune!.kind).toBe('Rune')
+    expect(desertRune!.limit).toBeUndefined()
     expect(desertRune!.dropLevel).toBe(31)
     expect(desertRune!.icon).toContain('#tile=0')
 
@@ -327,11 +388,18 @@ describe('buildReferenceCatalog — real data.min.json & tree405.json indexing',
 
     const soulCore = catalog.runes.find((r) => r.id === 'Metadata/Items/SoulCores/SoulCoreSpecial1')
     expect(soulCore?.kind).toBe('SoulCore')
+    expect(soulCore?.limit).toEqual({ group: 'GenericLimit1', count: 1 })
     expect(soulCore?.effects[0].slot).toBe('Helmet')
     expect(soulCore?.effects[0].stats[0]).toContain('40')
 
     const idol = catalog.runes.find((r) => r.id === 'Metadata/Items/SoulCores/TalismanSpecial1')
     expect(idol?.kind).toBe('Idol')
+    expect(idol?.kindLabel).toBe('Idol')
+
+    const gaze = catalog.runes.find((r) => r.id === 'Metadata/Items/SoulCores/AmanamusGaze')
+    expect(gaze?.kind).toBe('AbyssalEye')
+    expect(gaze?.kindLabel).toBe('Abyssal Eye')
+    expect(gaze?.limit).toEqual({ group: 'AbyssalEyeLimit1', count: 1 })
   })
 
   it('resolves item types and shared socket limits without treating unknown types as idols', () => {
@@ -381,15 +449,15 @@ describe('buildReferenceCatalog — real data.min.json & tree405.json indexing',
     expect(catalog.runes).toEqual([])
   })
 
-  it('indexes Essences with category itemClasses and formatted mod stat summaries', () => {
+  it('indexes Essences including multi-option display_mod/text/random_mods and sets targetRarity accurately', () => {
     const { data, tree } = makeSampleGameData()
     const lookup = createGameDataLookup({ data, tree })
     const catalog = buildReferenceCatalog(data, tree, lookup)
 
-    expect(catalog.essences).toHaveLength(1)
-    const body = catalog.essences[0]
-    expect(body.name).toBe('Lesser Essence of the Body')
+    expect(catalog.essences).toHaveLength(4)
+    const body = catalog.essences.find((e) => e.name === 'Lesser Essence of the Body')!
     expect(body.tier).toBe(0)
+    expect(body.targetRarity).toBe('magic')
     expect(body.icon).toContain('#tile=0')
     expect(body.modEffects).toHaveLength(2)
     expect(body.modEffects[0].category).toBe('Armour or Belt')
@@ -397,6 +465,75 @@ describe('buildReferenceCatalog — real data.min.json & tree405.json indexing',
     expect(body.modEffects[0].statSummary).toContain('30')
     expect(body.modEffects[0].statSummary).toContain('39')
     expect(body.modEffects[0].statSummary.toLowerCase()).toContain('life')
+    expect(body.modEffects[0].statIds).toEqual(['base_maximum_life'])
+
+    const enhancement = catalog.essences.find((e) => e.name === 'Lesser Essence of Enhancement')!
+    expect(enhancement.targetRarity).toBe('magic')
+    expect(enhancement.modEffects).toHaveLength(1)
+    expect(enhancement.modEffects[0].statSummary).toContain('27')
+    expect(enhancement.modEffects[0].statIds).toEqual([])
+
+    const perfectBody = catalog.essences.find((e) => e.name === 'Perfect Essence of the Body')!
+    expect(perfectBody.tier).toBe(1)
+    expect(perfectBody.targetRarity).toBe('rare')
+
+    const abyss = catalog.essences.find((e) => e.name === 'Essence of the Abyss')!
+    expect(abyss.targetRarity).toBe('rare')
+    expect(abyss.modEffects).toHaveLength(1)
+    expect(abyss.modEffects[0].statSummary).toBe('Mark of the Abyssal Lord')
+    expect(abyss.modEffects[0].statIds).toEqual([])
+  })
+
+  it('keeps random, text-only and unresolved effects available as reference without guaranteeing them', () => {
+    const { data, tree } = makeSampleGameData()
+    const id = 'Metadata/Items/Currency/CurrencyLesserEssenceLife'
+    const possible = { type: 'ArmourBelt', mod: 'IncreasedLife3' }
+    const indexed = {
+      ...data,
+      essences: {
+        [id]: { tier: 0, mods: [
+          { type: 'ArmourBelt', display_mod: 'IncreasedLife3' },
+          { type: 'ArmourBelt', random_mods: ['IncreasedLife3', 'IncreasedLife2'] },
+          { ...possible, random_mods: ['IncreasedLife2'] },
+          { ...possible, text: 'Allocates a random Notable Passive Skill' },
+          { ...possible, mod: 'AbsentFromTheCache' }
+        ] }
+      }
+    }
+    const [entry] = buildReferenceCatalog(indexed, tree, createGameDataLookup({ data: indexed, tree })).essences
+    expect(entry.modEffects).toHaveLength(5)
+    expect(entry.modEffects[1].statSummary).toContain('30')
+    expect(entry.modEffects[1].statSummary).toContain('20')
+    expect(entry.modEffects.every((effect) => effect.statIds?.length === 0)).toBe(true)
+  })
+
+  it('uses the item description over tier, and leaves unrelated or ambiguous item rarities unknown', () => {
+    const { data, tree } = makeSampleGameData()
+    const effect = { type: 'ArmourBelt', mod: 'IncreasedLife3' }
+    const indexed = {
+      ...data,
+      items: {
+        alloy: { name: 'Celestial Alloy', properties: { description:
+          'Removes a random modifier and augments a [ItemRarity|Rare] item with a new guaranteed modifier'
+        } },
+        magic: { name: 'Upgrade', properties: { description:
+          'Upgrades a [ItemRarity|Magic] item to a [ItemRarity|Rare] item, adding a guaranteed modifier'
+        } },
+        other: { name: 'Unknown', properties: { description: 'Use on an item' } }
+      },
+      essences: {
+        alloy: { tier: 0, mods: [effect] },
+        magic: { tier: 1, mods: [effect] },
+        other: { tier: 0, mods: [effect] },
+        missing: { mods: [effect] }
+      }
+    }
+    const entries = buildReferenceCatalog(indexed, tree, createGameDataLookup({ data: indexed, tree })).essences
+    const byId = new Map(entries.map((e) => [e.id, e]))
+    expect(byId.get('alloy')?.targetRarity).toBe('rare')
+    expect(byId.get('magic')?.targetRarity).toBe('magic')
+    expect(byId.get('other')?.targetRarity).toBeUndefined()
+    expect(byId.get('missing')?.targetRarity).toBeUndefined()
   })
 
   it('indexes crafting & survival Omens with clean summaries and excludes non-Omen Sagas', () => {
@@ -440,8 +577,31 @@ describe('buildReferenceCatalog — graceful fallback without cached game data',
     expect(runeNames).toContain('Soul Core of Tacati')
 
     expect(catalog.essences.length).toBeGreaterThanOrEqual(8)
+    expect(catalog.essences.every((e) => e.targetRarity && e.modEffects.every((m) => m.statIds?.length))).toBe(true)
     expect(catalog.omens.length).toBeGreaterThanOrEqual(8)
     expect(catalog.omens.some((o) => o.name === 'Omen of Whittling')).toBe(true)
     expect(catalog.omens.some((o) => o.name === 'Omen of Sinistral Exaltation')).toBe(true)
+  })
+})
+
+describe('matchesOwnedEmotions — multiset duplicate-emotion recipe matching', () => {
+  const ire = { id: 'ire', name: 'Diluted Liquid Ire', tier: 1 }
+  const greed = { id: 'greed', name: 'Diluted Liquid Greed', tier: 3 }
+  const ireIreGreed = { emotions: [ire, ire, greed] }
+  const tripleIre = { emotions: [ire, ire, ire] }
+
+  it('rejects duplicate-emotion recipes when owned count is insufficient and matches when counts cover multiplicity', () => {
+    expect(matchesOwnedEmotions(ireIreGreed, {})).toBe(false)
+    expect(matchesOwnedEmotions(ireIreGreed, { ire: 1, greed: 1 })).toBe(false)
+    expect(matchesOwnedEmotions(ireIreGreed, { ire: 2, greed: 1 })).toBe(true)
+    expect(matchesOwnedEmotions(tripleIre, { ire: 2 })).toBe(false)
+    expect(matchesOwnedEmotions(tripleIre, { ire: 3 })).toBe(true)
+  })
+
+  it('requires a complete recipe and whole quantities for each ingredient', () => {
+    expect(matchesOwnedEmotions({ emotions: [ire] }, { ire: 1 })).toBe(false)
+    expect(matchesOwnedEmotions(ireIreGreed, { ire: Number.NaN, greed: 1 })).toBe(false)
+    expect(matchesOwnedEmotions(ireIreGreed, { ire: 2.1, greed: 1 })).toBe(false)
+    expect(matchesOwnedEmotions(ireIreGreed, { ire: 2, greed: Infinity })).toBe(false)
   })
 })

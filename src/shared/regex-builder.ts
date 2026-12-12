@@ -101,20 +101,6 @@ function sanitizeRawToken(raw: string): string {
   return raw.replace(/"/g, '').trim()
 }
 
-function dedupeTerms(terms: string[], rawMode = false): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const raw of terms) {
-    const cleaned = rawMode ? sanitizeRawToken(raw) : escapeLiteralTerm(raw)
-    if (!cleaned) continue
-    const key = cleaned.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push(cleaned)
-  }
-  return out
-}
-
 function joinBudgetedGroup(terms: string[], prefix: string, budget: number): { token: string; truncated: boolean } {
   if (terms.length === 0 || budget < prefix.length + 3) {
     return { token: '', truncated: terms.length > 0 }
@@ -147,15 +133,30 @@ function joinBudgetedGroup(terms: string[], prefix: string, budget: number): { t
   return { token: `"${prefix}${kept.join('|')}"`, truncated }
 }
 
-function composeInternal(
-  includeTerms: string[],
-  excludeTerms: string[],
-  maxLen: number,
-  rawTokens: boolean
-): ComposedRegex {
+function dedupeCombinedTerms(rawTerms: string[], literalTerms: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of rawTerms) {
+    const cleaned = sanitizeRawToken(raw)
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(cleaned)
+  }
+  for (const lit of literalTerms) {
+    const cleaned = escapeLiteralTerm(lit)
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(cleaned)
+  }
+  return out
+}
+
+function composeTokens(inc: string[], exc: string[], maxLen: number): ComposedRegex {
   const limit = Math.max(10, Math.min(POE2_REGEX_MAX_LEN, Math.trunc(maxLen)))
-  const inc = dedupeTerms(includeTerms, rawTokens)
-  const exc = dedupeTerms(excludeTerms, rawTokens)
 
   if (inc.length === 0 && exc.length === 0) {
     return { pattern: '', length: 0, maxLen: limit, truncated: false }
@@ -196,6 +197,24 @@ function composeInternal(
   }
 }
 
+export interface MixedRegexInput {
+  rawInclude?: string[]
+  literalInclude?: string[]
+  rawExclude?: string[]
+  literalExclude?: string[]
+  maxLen?: number
+}
+
+/**
+ * Compose a valid PoE 2 search regex mixing intentional raw regex tokens (from preset/danger chips)
+ * with escaped free-text literal terms, strictly enforcing PoE 2's 250-character search box cap.
+ */
+export function composeMixedRegex(input: MixedRegexInput): ComposedRegex {
+  const inc = dedupeCombinedTerms(input.rawInclude ?? [], input.literalInclude ?? [])
+  const exc = dedupeCombinedTerms(input.rawExclude ?? [], input.literalExclude ?? [])
+  return composeTokens(inc, exc, input.maxLen ?? POE2_REGEX_MAX_LEN)
+}
+
 /**
  * Compose a valid PoE 2 search regex (`"a|b" "!c|d"`), escaping unsafe regex metacharacters
  * and strictly enforcing the 250-character PoE 2 search box cap.
@@ -205,15 +224,10 @@ export function composeCustomRegex(
   excludeTerms: string[],
   maxLen = POE2_REGEX_MAX_LEN
 ): ComposedRegex {
-  return composeInternal(includeTerms, excludeTerms, maxLen, false)
+  return composeMixedRegex({ literalInclude: includeTerms, literalExclude: excludeTerms, maxLen })
 }
 
-/** Presets and chips contain prebuilt patterns. Only text typed in the
- * additional inputs needs to be escaped for this pass. */
-export function composeSelectedRegex(included:string[],excluded:string[],extraInclude:string[],extraExclude:string[],maxLen=POE2_REGEX_MAX_LEN):ComposedRegex {
-  return composeInternal([...included,...extraInclude.map(escapeLiteralTerm)],
-    [...excluded,...extraExclude.map(escapeLiteralTerm)],maxLen,true)
-}
+
 
 /* ------------------------------------------------------------------ */
 /* Build-Tailored Presets                                              */
@@ -236,7 +250,7 @@ function extractEe2DangerToken(matcher: string): string | undefined {
   if (/reflect.*elemental/.test(cleaned)) return 'reflect.*elemental'
   if (/reflect.*physical/.test(cleaned)) return 'reflect.*physical'
   if (/cannot.*leech/.test(cleaned)) return 'cannot.*leech'
-  if (/maximum.*resistance/.test(cleaned)) return 'max.*res'
+  if (/maximum.*resistance/.test(cleaned)) return 'maximum.*res'
   if (/penetrat/.test(cleaned)) return 'penetrates'
   const words = cleaned.split(' ').filter((w) => w.length >= 4)
   if (words.length === 0) return undefined
@@ -283,7 +297,7 @@ function buildSafeWaystoneExclusions(
 ): string[] {
   const excludes: string[] = []
   if (!sheet) {
-    excludes.push('reflect', 'cannot reg', 'less rec', 'max.*res', 'penetrates')
+    excludes.push('reflect', 'cannot reg', 'less rec', 'maximum.*res', 'penetrates')
   } else {
     const traits = deriveBuildTraits(sheet)
     if (traits.damageTypes.elemental) excludes.push('reflect.*elemental')
@@ -298,7 +312,7 @@ function buildSafeWaystoneExclusions(
       excludes.push('cannot reg', 'less rec')
     }
     if (traits.usesLeech) excludes.push('cannot.*leech')
-    excludes.push('max.*res', 'penetrates')
+    excludes.push('maximum.*res', 'penetrates')
     if (traits.usesEnergyShield) excludes.push('less.*energy shield')
     if (traits.usesEvasion) excludes.push('less evasion')
     if (traits.usesArmour) excludes.push('less armour')
@@ -325,7 +339,7 @@ function buildCraftBaseTokens(sheet: Poe2BuildSheet | null): string[] {
       .filter((b): b is string => Boolean(b))
     const uniqueBases = [...new Set(bases)]
     if (uniqueBases.length > 0) {
-      return uniqueBases.map(escapeLiteralTerm)
+      return uniqueBases
     }
   }
   return [
@@ -346,16 +360,16 @@ export function buildVendorRegexPresets(
   const buildLabel = sheet ? `${sheet.title}` : 'General PoE 2'
 
   const vendorTerms = buildVendorTokens(sheet)
-  const vendorComposed = composeInternal(vendorTerms, [], POE2_REGEX_MAX_LEN, true)
+  const vendorComposed = composeMixedRegex({ rawInclude: vendorTerms })
 
   const waystoneExcludes = buildSafeWaystoneExclusions(sheet, ee2MapRules)
-  const waystoneComposed = composeInternal([], waystoneExcludes, POE2_REGEX_MAX_LEN, true)
+  const waystoneComposed = composeMixedRegex({ rawExclude: waystoneExcludes })
 
   const salvageTerms = ['superior', 'sockets', 'quality']
-  const salvageComposed = composeInternal(salvageTerms, [], POE2_REGEX_MAX_LEN, true)
+  const salvageComposed = composeMixedRegex({ rawInclude: salvageTerms })
 
   const baseTerms = buildCraftBaseTokens(sheet)
-  const basesComposed = composeInternal(baseTerms, [], POE2_REGEX_MAX_LEN, true)
+  const basesComposed = composeMixedRegex({ literalInclude: baseTerms })
 
   return [
     {

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   POE2_REGEX_MAX_LEN,
+  REGEX_CHIP_GROUPS,
   buildVendorRegexPresets,
-  composeCustomRegex
+  composeCustomRegex,
+  composeMixedRegex
 } from '@shared/regex-builder'
 import type { Ee2MapStat, Poe2BuildSheet } from '@shared/poe2-types'
 
@@ -152,6 +154,23 @@ describe('composeCustomRegex — PoE 2 250-char search box formatter', () => {
     const res = composeCustomRegex(['  ', ''], [''])
     expect(res).toEqual({ pattern: '', length: 0, maxLen: 250, truncated: false })
   })
+
+  it('preserves raw wildcards in danger chips via composeMixedRegex while escaping free-text literals', () => {
+    const dangerChips = REGEX_CHIP_GROUPS.find((g) => g.id === 'waystone-danger')!.chips
+    const eleRef = dangerChips.find((c) => c.id === 'ex-ele-ref')!.term
+    const maxRes = dangerChips.find((c) => c.id === 'ex-max-res')!.term
+
+    const mixed = composeMixedRegex({
+      rawInclude: ['movement speed'],
+      literalInclude: ['+2 to Level'],
+      rawExclude: [eleRef, maxRes],
+      literalExclude: ['cannot reg[en]']
+    })
+
+    expect(mixed.pattern).toBe('"movement speed|\\+2 to Level" "!reflect.*elemental|maximum.*res|cannot reg\\[en\\]"')
+    expect(mixed.pattern).not.toContain('reflect\\.\\*elemental')
+    expect(mixed.pattern).not.toContain('maximum\\.\\*res')
+  })
 })
 
 describe('buildVendorRegexPresets — build-tailored PoE 2 presets', () => {
@@ -176,10 +195,12 @@ describe('buildVendorRegexPresets — build-tailored PoE 2 presets', () => {
     expect(vendor.pattern.toLowerCase()).toContain('spirit')
     expect(vendor.pattern.toLowerCase()).toContain('energy shield')
 
-    // 2. Waystones preset excludes elemental reflect, no regen, less recovery, max res, and EE2 danger rule
+    // 2. Waystones preset excludes elemental reflect, no regen, less recovery, maximum.*res, and EE2 danger rule
     const waystones = presets.find((p) => p.id === 'waystones')!
     expect(waystones.pattern).toContain('!')
-    expect(waystones.pattern.toLowerCase()).toContain('reflect')
+    expect(waystones.pattern.toLowerCase()).toContain('reflect.*elemental')
+    expect(waystones.pattern.toLowerCase()).toContain('maximum.*res')
+    expect(waystones.excludeTerms).toContain('maximum.*res')
     expect(waystones.pattern.toLowerCase()).toContain('cannot reg')
     expect(waystones.pattern.toLowerCase()).toContain('less rec')
     expect(waystones.pattern.toLowerCase()).toContain('temporal chains')

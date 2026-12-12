@@ -431,7 +431,7 @@ export class PoE2GrimoireApp {
     const loadedStatus = this.gamedata.status()
     if (Object.values(loadedStatus).some(Boolean)) {
       this.gameDataSource = 'cache'
-      this.gameDataUpdatedAt = Date.now()
+      this.gameDataUpdatedAt = Math.max(Date.now(), (this.gameDataUpdatedAt ?? 0) + 1)
     }
 
     this.registerIpc()
@@ -1529,7 +1529,7 @@ export class PoE2GrimoireApp {
     p.on('state', (st: WebState) => this.push('web', st))
     p.on('gamedata', (kind: Poe2GameDataKind, json: unknown) => {
       this.gamedata.ingest(kind, json)
-      this.gameDataUpdatedAt = Date.now()
+      this.gameDataUpdatedAt = Math.max(Date.now(), (this.gameDataUpdatedAt ?? 0) + 1)
       this.gameDataSource = 'page'
       this.sheetCache.clear()
       this.treeCache.clear()
@@ -1757,7 +1757,7 @@ export class PoE2GrimoireApp {
           count++
         }
       }
-      this.gameDataUpdatedAt = Date.now()
+      this.gameDataUpdatedAt = Math.max(Date.now(), (this.gameDataUpdatedAt ?? 0) + 1)
       this.gameDataSource = 'import'
       this.sheetCache.clear()
       this.treeCache.clear()

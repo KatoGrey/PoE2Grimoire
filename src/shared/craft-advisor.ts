@@ -95,7 +95,16 @@ function buildRateMap(rates?: Record<string, number>): Map<string, number> {
   return map
 }
 
-function lookupCost(rateMap: Map<string, number>, ...names: Array<string | undefined>): number | undefined {
+/**
+ * Sum live prices across ALL non-empty ingredients. Returns `undefined` if ANY
+ * ingredient is unpriced so a step never displays a misleadingly cheap partial total.
+ */
+function lookupCost(
+  rateMap: Map<string, number>,
+  ...names: Array<string | undefined>
+): number | undefined {
+  const active = names.filter((n): n is string => Boolean(n && n.trim()))
+  if (active.length === 0) return undefined
   let total = 0
   for (const name of names) {
     if (name === undefined) continue // A plain Regal has no optional omen.
@@ -104,6 +113,11 @@ function lookupCost(rateMap: Map<string, number>, ...names: Array<string | undef
     total += val
   }
   return Number.isFinite(total) && total > 0 ? total : undefined
+}
+function scaleCost(cost:number|undefined,count:number) {
+  if(cost===undefined)return
+  const total=cost*count
+  return Number.isFinite(total)&&total>0?total:undefined
 }
 
 function collectAllMods(item: ParsedEquipment): string[] {
@@ -173,6 +187,15 @@ function qualityCurrencyForClass(itemClass: string): string | undefined {
   return undefined
 }
 
+function defaultAffixCapForItem(itemClass: string, rarity: ParsedEquipment['rarity']): number {
+  if (rarity === 'normal' || rarity === 'unique') return 0
+  if (rarity === 'magic') return 1
+  const c = itemClass.toLowerCase()
+  if (/\bjewels?\b/.test(c)) return 2
+  if (/\b(?:flasks?|charms?)\b/.test(c)) return 1
+  return 3
+}
+
 function findOmenName(omens: OmenCatalogEntry[], matcher: RegExp, fallback: string): string {
   return omens.find((o) => matcher.test(o.name) || matcher.test(o.id))?.name ?? fallback
 }
@@ -225,21 +248,39 @@ function selectBestBuildSlot(
   }
 }
 
+function splitModLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+}
+
+function hasModInSet(text: string, set: Set<string>): boolean {
+  if (set.size === 0) return false
+  if (set.has(text.toLowerCase())) return true
+  return splitModLines(text).some((line) => set.has(line.toLowerCase()))
+}
+
 function modMatchesAnyPriority(text: string, item: ParsedEquipment, priorities: PriorityStat[]): boolean {
   if (priorities.length === 0) return false
+  const lines = splitModLines(text)
+  if (lines.length === 0) return false
   const singleModItem: ParsedEquipment = {
     ...item,
+    sockets: 0,
     implicits: [],
-    explicits: [text],
+    explicits: lines,
     fractured: [],
     desecrated: [],
     enchants: [],
     runes: [],
+    defences: undefined,
+    weaponDps: undefined,
     resistances: undefined,
     attributes: undefined,
     spirit: undefined
   }
-  return priorities.some((p) => matchesPriorityStat(p, singleModItem, [text]))
+  return priorities.some((p) => matchesPriorityStat(p, singleModItem, lines))
 }
 
 /* ------------------------------------------------------------------ */
@@ -263,9 +304,10 @@ export function analyzeCraftItem(
   const isMagic = item.rarity === 'magic'
   const isNormal = item.rarity === 'normal'
   const isUnique = item.rarity === 'unique'
-  const maxPrefixes = isMagic ? 1 : isNormal ? 0 : 3
-  const maxSuffixes = isMagic ? 1 : isNormal ? 0 : 3
+  const defaultCap = defaultAffixCapForItem(item.itemClass, item.rarity)
 
+  let maxPrefixes = defaultCap
+  let maxSuffixes = defaultCap
   let affixPrecision: 'exact' | 'estimated' = 'estimated'
   let tip: string | undefined
   let prefixes: CraftAffixSlot[] = []
@@ -273,15 +315,23 @@ export function analyzeCraftItem(
   let openPrefixes = maxPrefixes
   let openSuffixes = maxSuffixes
 
-  if (item.advancedAffixes) {
+  if (isUnique || isNormal) {
+    maxPrefixes = 0
+    maxSuffixes = 0
+    openPrefixes = 0
+    openSuffixes = 0
     affixPrecision = 'exact'
+  } else if (item.advancedAffixes) {
+    affixPrecision = 'exact'
+    maxPrefixes = item.advancedAffixes.maxPrefixes
+    maxSuffixes = item.advancedAffixes.maxSuffixes
     prefixes = item.advancedAffixes.prefixes.map((p) => ({
       side: 'prefix',
       name: p.name,
       tier: p.tier,
       text: p.text,
-      fractured: fracturedSet.has(p.text.toLowerCase()),
-      desecrated: desecratedSet.has(p.text.toLowerCase()),
+      fractured: hasModInSet(p.text, fracturedSet),
+      desecrated: hasModInSet(p.text, desecratedSet),
       matchesPriority: modMatchesAnyPriority(p.text, item, allPrios)
     }))
     suffixes = item.advancedAffixes.suffixes.map((s) => ({
@@ -289,24 +339,22 @@ export function analyzeCraftItem(
       name: s.name,
       tier: s.tier,
       text: s.text,
-      fractured: fracturedSet.has(s.text.toLowerCase()),
-      desecrated: desecratedSet.has(s.text.toLowerCase()),
+      fractured: hasModInSet(s.text, fracturedSet),
+      desecrated: hasModInSet(s.text, desecratedSet),
       matchesPriority: modMatchesAnyPriority(s.text, item, allPrios)
     }))
     openPrefixes = Math.max(0, item.advancedAffixes.openPrefixes)
     openSuffixes = Math.max(0, item.advancedAffixes.openSuffixes)
   } else {
-    if (!isNormal && !isUnique) {
-      tip = 'Tip: Use Ctrl+Alt+C in PoE 2 for exact Prefix/Suffix tiers'
-    }
+    tip = 'Tip: Use Ctrl+Alt+C in PoE 2 for exact Prefix/Suffix tiers'
     const explicitPool = [...item.explicits, ...item.fractured, ...item.desecrated]
     for (const mod of explicitPool) {
       const sideGuess = classifyStatSide(mod)
       const slot: CraftAffixSlot = {
         side: sideGuess === 'suffix' ? 'suffix' : 'prefix',
         text: mod,
-        fractured: fracturedSet.has(mod.toLowerCase()),
-        desecrated: desecratedSet.has(mod.toLowerCase()),
+        fractured: hasModInSet(mod, fracturedSet),
+        desecrated: hasModInSet(mod, desecratedSet),
         matchesPriority: modMatchesAnyPriority(mod, item, allPrios)
       }
       if (sideGuess === 'suffix' && suffixes.length < maxSuffixes) {
@@ -347,7 +395,7 @@ export function analyzeCraftItem(
         id: 'unique-sockets',
         title: `Add ${needed} Socket${needed === 1 ? '' : 's'}`,
         currency: "Artificer's Orb",
-        estimatedCost: lookupCost(rateMap, "Artificer's Orb"),
+        estimatedCost: scaleCost(lookupCost(rateMap, "Artificer's Orb"), needed),
         risk: 'safe',
         reason: `Open ${needed} Rune/Soul Core socket${needed === 1 ? '' : 's'} before corrupting or socketing.`
       })
@@ -404,7 +452,7 @@ export function analyzeCraftItem(
         : `Fills the suffix side. Individual modifiers are random.`
     })
   } else if (isMagic) {
-    // 4. Magic item crafting path
+    // 4. Magic item crafting path (PoE 2: tier-0 Lesser/Normal/Greater Essences upgrade Magic -> Rare!)
     const modCount = prefixes.length + suffixes.length
     if (modCount < 2) {
       steps.push({
@@ -456,9 +504,10 @@ export function analyzeCraftItem(
   } else {
     // 5. Rare item crafting path
     const totalOpen = openPrefixes + openSuffixes
+    const bothSidesOpen = openPrefixes > 0 && openSuffixes > 0
 
-    // Targeted Prefix / Suffix Exaltation Omens
-    if (openPrefixes > 0 && (missingPrefix || openSuffixes === 0)) {
+    // Targeted Prefix / Suffix Exaltation Omens ONLY make sense when BOTH sides have open slots!
+    if (bothSidesOpen && missingPrefix) {
       const sinExalt = findOmenName(catalog.omens, /Sinistral Exaltation/i, 'Omen of Sinistral Exaltation')
       steps.push({
         id: 'rare-sinistral-exalt',
@@ -467,13 +516,11 @@ export function analyzeCraftItem(
         omen: sinExalt,
         estimatedCost: lookupCost(rateMap, 'Exalted Orb', sinExalt),
         risk: 'medium',
-        reason: missingPrefix
-          ? `${openPrefixes} open Prefix slot${openPrefixes === 1 ? '' : 's'} — forces Exalt to roll a Prefix while chasing ${missingPrefix.label}.`
-          : `${openPrefixes} open Prefix slot${openPrefixes === 1 ? '' : 's'} — forces Exalted Orb onto Prefix.`
+        reason: `${openPrefixes} open Prefix & ${openSuffixes} open Suffix slots — forces Exalt to roll a Prefix while chasing ${missingPrefix.label}.`
       })
     }
 
-    if (openSuffixes > 0 && (missingSuffix || openPrefixes === 0)) {
+    if (bothSidesOpen && missingSuffix) {
       const dexExalt = findOmenName(catalog.omens, /Dextral Exaltation/i, 'Omen of Dextral Exaltation')
       steps.push({
         id: 'rare-dextral-exalt',
@@ -482,9 +529,7 @@ export function analyzeCraftItem(
         omen: dexExalt,
         estimatedCost: lookupCost(rateMap, 'Exalted Orb', dexExalt),
         risk: 'medium',
-        reason: missingSuffix
-          ? `${openSuffixes} open Suffix slot${openSuffixes === 1 ? '' : 's'} — forces Exalt to roll a Suffix while chasing ${missingSuffix.label}.`
-          : `${openSuffixes} open Suffix slot${openSuffixes === 1 ? '' : 's'} — forces Exalted Orb onto Suffix.`
+        reason: `${openPrefixes} open Prefix & ${openSuffixes} open Suffix slots — forces Exalt to roll a Suffix while chasing ${missingSuffix.label}.`
       })
     }
 
@@ -502,13 +547,40 @@ export function analyzeCraftItem(
     }
 
     if (totalOpen > 0) {
+      const singleSideNote =
+        openPrefixes > 0 && openSuffixes === 0
+          ? 'Suffixes are already full — a plain Exalted Orb is guaranteed to roll a Prefix (no Omen needed).'
+          : openSuffixes > 0 && openPrefixes === 0
+            ? 'Prefixes are already full — a plain Exalted Orb is guaranteed to roll a Suffix (no Omen needed).'
+            : 'Adds one random modifier. This uses an open slot and can block a later craft.'
       steps.push({
         id: 'rare-exalt',
         title: `Exalt Open Affix (${openPrefixes}P / ${openSuffixes}S open)`,
         currency: 'Exalted Orb',
         estimatedCost: lookupCost(rateMap, 'Exalted Orb'),
         risk: 'safe',
-        reason: 'Adds one random modifier. This uses an open slot and can block a later craft.'
+        reason: singleSideNote
+      })
+    }
+
+    // Rare-tier Perfect Essence deterministic mod replacement (tier >= 1, targetRarity === 'rare')
+    const rareEss = matchEssence(item, missingPriorities, catalog.essences)
+    if (rareEss && [...prefixes,...suffixes].some(m=>!m.fractured)) {
+      const matchedPrefixCount = prefixes.filter((p) => p.matchesPriority).length
+      const matchedSuffixCount = suffixes.filter((s) => s.matchesPriority).length
+      const protectPrefixes = suffixes.some(s=>!s.fractured) && (!prefixes.some(p=>!p.fractured) || matchedPrefixCount>matchedSuffixCount)
+      const crystOmen = protectPrefixes
+        ? findOmenName(catalog.omens, /Dextral Crystallisation/i, 'Omen of Dextral Crystallisation')
+        : findOmenName(catalog.omens, /Sinistral Crystallisation/i, 'Omen of Sinistral Crystallisation')
+      steps.push({
+        id: 'rare-perfect-essence',
+        title: `Replace a modifier for ${rareEss.targetLabel}`,
+        currency: rareEss.essence.name,
+        essence: rareEss.essence.name,
+        omen: crystOmen,
+        estimatedCost: lookupCost(rateMap, rareEss.essence.name, crystOmen),
+        risk: 'high',
+        reason: `Risks losing a random ${protectPrefixes ? 'suffix' : 'prefix'} for ${rareEss.statSummary}. Confirm the item and modifier are eligible first.`
       })
     }
 
@@ -551,7 +623,7 @@ export function analyzeCraftItem(
         id: 'rare-sockets',
         title: `Add ${needed} Rune Socket${needed === 1 ? '' : 's'}`,
         currency: "Artificer's Orb",
-        estimatedCost: lookupCost(rateMap, "Artificer's Orb"),
+        estimatedCost: scaleCost(lookupCost(rateMap, "Artificer's Orb"), needed),
         risk: 'safe',
         reason: `Item has ${item.sockets}/${maxSock} sockets — add Rune/Soul Core slots for instant build power.`
       })
@@ -626,43 +698,57 @@ interface RuneMatch {
   value: number
 }
 
+function runeTierBonus(name: string): number {
+  if (/^Perfect\b/i.test(name)) return 40
+  if (/^Greater\b/i.test(name)) return 30
+  if (/^Lesser\b/i.test(name)) return 10
+  return 20
+}
+
 function findBestRuneForStat(
   runes: RuneCatalogEntry[],
   statRe: RegExp,
   preferredSlots: string[],
   charLevel: number
 ): RuneMatch | undefined {
-  const candidates: Array<RuneMatch & { score: number }> = []
+  const maxLevel = charLevel + 5
 
-  for (const rune of runes) {
-    for (const effect of rune.effects) {
-      // An independent amount must cover the full line. Additional lines can
-      // reduce the same stat, e.g. Spirit lost per two character levels.
-      if (effect.stats.length !== 1) continue
-      const slotIdx = preferredSlots.findIndex((s) => effect.slot.toLowerCase() === s.toLowerCase())
-      const slotScore = slotIdx >= 0 ? 100 - slotIdx * 20 : 10
-      for (const line of effect.stats) {
-        const m = statRe.exec(line.trim())
-        if (!m || m.index !== 0 || m[0].length !== line.trim().length) continue
-        const val = Number.parseFloat(m[1])
-        if (!Number.isFinite(val) || val <= 0) continue
+  const search = (allowLimited: boolean, enforceLevel: boolean): RuneMatch | undefined => {
+    const candidates: Array<RuneMatch & { score: number }> = []
+    for (const rune of runes) {
+      if (!allowLimited && rune.limit) continue
+      const dropLvl = rune.dropLevel ?? 1
+      if (enforceLevel && dropLvl > maxLevel) continue
 
-        // Prefer level-appropriate tiers (Greater runes at 50+, normal runes earlier)
-        const levelOk = !rune.dropLevel || rune.dropLevel <= Math.max(charLevel + 5, 35)
-        const isGreater = /\bGreater\b/i.test(rune.name)
-        const tierPref = charLevel >= 50 ? (isGreater ? 25 : 15) : isGreater ? 5 : 20
-        const kindPref = rune.kind === 'Rune' ? 10 : 8
-        const score = slotScore + tierPref + kindPref + (levelOk ? 15 : 0) + Math.min(val, 40) * 0.25
+      for (const effect of rune.effects) {
+        // Other lines can reduce this bonus, e.g. Spirit lost per two levels.
+        if(effect.stats.length!==1)continue
+        const slotIdx = preferredSlots.findIndex((s) => effect.slot.toLowerCase() === s.toLowerCase())
+        const slotScore = slotIdx >= 0 ? 120 - slotIdx * 15 : 10
+        for (const line of effect.stats) {
+          const m=statRe.exec(line.trim())
+          if(!m||m.index!==0||m[0].length!==line.trim().length)continue
+          const val = Number.parseFloat(m[1])
+          if (!Number.isFinite(val) || val <= 0) continue
 
-        candidates.push({ rune, slot: effect.slot, line, value: val, score })
+          const kindPref = rune.kind === 'Rune' ? 20 : 12
+          const tierPref = runeTierBonus(rune.name)
+          const levelPenalty = dropLvl > maxLevel ? -200 - (dropLvl - maxLevel) : 0
+          const score = slotScore + kindPref + tierPref + levelPenalty + Math.min(val, 40) * 0.5
+          candidates.push({ rune, slot: effect.slot, line, value: val, score })
+        }
       }
     }
+    if (candidates.length === 0) return undefined
+    candidates.sort((a, b) => b.score - a.score || b.value - a.value || a.rune.name.localeCompare(b.rune.name))
+    const best = candidates[0]
+    return { rune: best.rune, slot: best.slot, line: best.line, value: best.value }
   }
 
-  if (candidates.length === 0) return undefined
-  candidates.sort((a, b) => b.score - a.score || b.value - a.value || a.rune.name.localeCompare(b.rune.name))
-  const best = candidates[0]
-  return { rune: best.rune, slot: best.slot, line: best.line, value: best.value }
+  // 1. Unrestricted + level-eligible (standard path)
+  // 2. Unrestricted ignoring dropLevel (e.g. Soul Core of Tacati / Azcapa for low-level character)
+  // 3. Only if zero unrestricted socketables exist for this stat, allow limit-restricted
+  return search(false, true) ?? search(false, false) ?? search(true, true) ?? search(true, false)
 }
 
 export function solveSocketGaps(
@@ -700,8 +786,14 @@ export function solveSocketGaps(
   for (const elem of eleTargets) {
     if (elem.current >= 75) continue
     const deficit = 75 - elem.current
-    const match = findBestRuneForStat(runes, elem.re, ['Armour', 'Body Armour', 'Helmet', 'Boots', 'Gloves'], character.level)
+    const match = findBestRuneForStat(
+      runes,
+      elem.re,
+      ['All', 'Armour', 'Body Armour', 'Helmet', 'Boots', 'Gloves'],
+      character.level
+    )
     if (!match) continue
+    const needed = Math.max(1, Math.ceil(deficit / match.value))
     recs.push({
       stat: elem.stat,
       current: elem.current,
@@ -712,7 +804,7 @@ export function solveSocketGaps(
       rune: match.rune,
       effectLine: match.line,
       perSocket: match.value,
-      socketsNeeded: Math.max(1, Math.ceil(deficit / match.value))
+      socketsNeeded: needed
     })
   }
 
@@ -724,10 +816,11 @@ export function solveSocketGaps(
       const match = findBestRuneForStat(
         runes,
         /\+?(\d+(?:\.\d+)?)%\s+to\s+Chaos\s+Resistance/i,
-        ['Armour', 'Body Armour', 'Helmet', 'Boots', 'Gloves'],
+        ['All', 'Armour', 'Body Armour', 'Helmet', 'Boots', 'Gloves'],
         character.level
       )
       if (match) {
+        const needed = Math.max(1, Math.ceil(deficit / match.value))
         recs.push({
           stat: 'Chaos Resistance',
           current: character.resistances.chaos,
@@ -738,7 +831,7 @@ export function solveSocketGaps(
           rune: match.rune,
           effectLine: match.line,
           perSocket: match.value,
-          socketsNeeded: Math.max(1, Math.ceil(deficit / match.value))
+          socketsNeeded: needed
         })
       }
     }
@@ -782,10 +875,11 @@ export function solveSocketGaps(
     const match = findBestRuneForStat(
       runes,
       attr.re,
-      ['Armour', 'Body Armour', 'Helmet', 'Gloves', 'Boots', 'Martial Weapon'],
+      ['All', 'Armour', 'Body Armour', 'Helmet', 'Gloves', 'Boots', 'Martial Weapon'],
       character.level
     )
     if (!match) continue
+    const needed = Math.max(1, Math.ceil(deficit / match.value))
     recs.push({
       stat: attr.stat,
       current: attr.current,
@@ -796,7 +890,7 @@ export function solveSocketGaps(
       rune: match.rune,
       effectLine: match.line,
       perSocket: match.value,
-      socketsNeeded: Math.max(1, Math.ceil(deficit / match.value))
+      socketsNeeded: needed
     })
   }
 
@@ -807,10 +901,11 @@ export function solveSocketGaps(
     const match = findBestRuneForStat(
       runes,
       /\+?(\d+)\s+to\s+(?:maximum\s+)?Spirit\b/i,
-      ['Martial Weapon', 'Armour', 'Body Armour', 'Sceptre', 'Wand or Staff'],
+      ['All', 'Martial Weapon', 'Armour', 'Body Armour', 'Sceptre', 'Wand or Staff'],
       character.level
     )
     if (match) {
+      const needed = Math.max(1, Math.ceil(deficit / match.value))
       recs.push({
         stat: 'Spirit',
         current: character.spirit.total,
@@ -821,7 +916,7 @@ export function solveSocketGaps(
         rune: match.rune,
         effectLine: match.line,
         perSocket: match.value,
-        socketsNeeded: Math.max(1, Math.ceil(deficit / match.value))
+        socketsNeeded: needed
       })
     }
   }

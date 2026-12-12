@@ -54,6 +54,7 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
         const hay = [
           rune.name,
           kindLabel[rune.kind],
+          rune.kindLabel,
           rune.limit && runeLimitLabel(rune.limit),
           ...matchingEffects.flatMap((e) => [e.slot, ...e.stats, ...(e.bondedStats?.length ? ['Bonded', ...e.bondedStats] : [])])
         ]
@@ -170,7 +171,7 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
                 <div className="tl-row" style={{ gap: 6 }}>
                   <strong style={{ color: 'var(--bronze-sheen)', fontSize: '0.95rem' }}>{rune.name}</strong>
                   <span className={`pill ${rune.kind === 'SoulCore' ? 'pill-spirit' : rune.kind === 'Idol' ? 'pill-anoint' : ''}`}>
-                    {kindLabel[rune.kind]}
+                    {rune.kindLabel || kindLabel[rune.kind]}
                   </span>
                   {rune.dropLevel !== undefined && <span className="tl-muted">Drop level {rune.dropLevel}</span>}
                   {rune.limit && <span className="pill pill-warn">{runeLimitLabel(rune.limit)}</span>}

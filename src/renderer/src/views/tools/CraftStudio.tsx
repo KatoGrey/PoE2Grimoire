@@ -240,8 +240,8 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
 
               {plan.tip && <div className="tl-tip">{plan.tip}</div>}
 
-              {/* Visual 3P / 3S Affix Slot Breakdown */}
-              {plan.maxPrefixes > 0 && (
+              {/* Visual Prefix / Suffix Affix Slot Breakdown (hidden for Normal/Unique) */}
+              {(plan.maxPrefixes > 0 || plan.maxSuffixes > 0) && (
                 <div className="tl-affix-grid">
                   <div className="tl-affix-col">
                     <div className="tl-affix-col-head">

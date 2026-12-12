@@ -57,10 +57,10 @@ export function matchEssence(
   priorities: PriorityStat[],
   catalog: EssenceCatalogEntry[]
 ) {
-  if (item.rarity !== 'magic' || item.corrupted || item.mirrored) return
+  if ((item.rarity !== 'magic' && item.rarity !== 'rare') || item.corrupted || item.mirrored) return
   const target = classKey(item.itemClass)
   if (!target) return
-  const eligible = catalog.filter((e) => e.application === 'magic')
+  const eligible = catalog.filter((e) => e.targetRarity === item.rarity)
   const rank = (candidate: EssenceCatalogEntry) =>
     /^Greater /.test(candidate.name) ? 2 : /^Lesser /.test(candidate.name) ? 0 : 1
   eligible.sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name))

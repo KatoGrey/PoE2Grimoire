@@ -150,6 +150,27 @@ describe('gradeTrialsForBuild — build-aware Sekhemas & Trial of Chaos grading'
     expect(byId.get('sek-reduced-evasion')?.grade).toBe('safe')
     // Chaos Inoculation makes Chaos Clouds in Trial of Chaos completely safe!
     expect(byId.get('chaos-clouds')?.grade).toBe('safe')
+    // CI + MoM/Mana caster still needs Mana Flasks -> Unquenchable Thirst must stay caution!
+    expect(byId.get('sek-unquenchable-thirst')?.grade).toBe('caution')
+  })
+
+  it('marks Unquenchable Thirst safe only for CI builds that do not rely on Mana / MoM', () => {
+    const ciBloodMagic = makeSheet({
+      title: 'CI Blood Magic',
+      className: 'Witch',
+      passivesSummary: {
+        totalPoints: 90,
+        ascendancyPoints: 8,
+        weaponSet1Points: 0,
+        weaponSet2Points: 0,
+        keystones: ['Chaos Inoculation', 'Blood Magic'],
+        notables: [],
+        attributePicks: { str: 0, dex: 0, int: 20 }
+      }
+    })
+    const entries = gradeTrialsForBuild(ciBloodMagic)
+    const byId = new Map(entries.map((e) => [e.id, e]))
+    expect(byId.get('sek-unquenchable-thirst')?.grade).toBe('safe')
   })
 
   it('grades Reduced Evasion / Blind as Run-Killer for Evasion builds while Hollow Effigy & Reduced Armour are safe', () => {
@@ -182,6 +203,12 @@ describe('gradeTrialsForBuild — build-aware Sekhemas & Trial of Chaos grading'
     expect(sekhemas.some((e) => e.grade === 'boon')).toBe(true)
     expect(sekhemas.some((e) => e.category === 'Room Priority')).toBe(true)
     expect(sekhemas.some((e) => e.category === 'Relic Priority')).toBe(true)
+
+    const byId = new Map(entries.map((e) => [e.id, e]))
+    expect(byId.get('chaos-armour-break')?.grade).toBe('caution')
+    expect(byId.get('chaos-armour-break')?.buildNote.toLowerCase()).not.toContain('your build relies')
+    expect(byId.get('chaos-resistant-monsters')?.grade).toBe('caution')
+    expect(byId.get('chaos-resistant-monsters')?.buildNote.toLowerCase()).not.toContain('free modifier for physical')
   })
 })
 

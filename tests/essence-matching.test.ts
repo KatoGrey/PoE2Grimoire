@@ -28,7 +28,7 @@ it('does not alias different classes or apply essences to incompatible rarity', 
   const bowOnly = [
     {
       ...fallback[0],
-      application: 'magic' as const,
+      targetRarity: 'magic' as const,
       modEffects: [
         {
           category: 'Bow',

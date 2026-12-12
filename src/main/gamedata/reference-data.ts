@@ -114,6 +114,24 @@ function mapSoulCoreKind(rawType: unknown, id: string): RuneCatalogEntry['kind']
   return 'Other'
 }
 
+function essenceTarget(id: string, item: Obj | undefined, tier: number | undefined): EssenceCatalogEntry['targetRarity'] {
+  if (!item) return
+  const text = isObj(item.properties) ? nonEmpty(item.properties.description) : undefined
+  if (text) {
+    const description = stripMarkup(text)
+    if (/upgrades? a magic item to a rare item/i.test(description)) return 'magic'
+    if (/removes a random modifier and augments a rare item/i.test(description)) return 'rare'
+    return
+  }
+  // Older item records sometimes lack descriptions. Only infer from a known
+  // Essence family with an explicit, compatible tier. Alloys need their text.
+  if (!nonEmpty(item.name)) return
+  const family = /^Metadata\/Items\/Currency\/Currency(Lesser|Greater|Perfect|Corrupted)?Essence[A-Za-z0-9]+$/.exec(id)
+  if (!family) return
+  if (tier === 0 && family[1] !== 'Perfect' && family[1] !== 'Corrupted') return 'magic'
+  if ((tier === 1 || tier === 2) && family[1] !== 'Lesser' && family[1] !== 'Greater') return 'rare'
+}
+
 // Small offline subset verified against the 405 catalog. Only base effects
 // are included. Anoint recipes require a matching item and passive catalog.
 function coreSocketable(
@@ -127,6 +145,7 @@ function coreSocketable(
     name,
     dropLevel: level,
     kind: key.startsWith('Rune') ? 'Rune' : 'SoulCore',
+    kindLabel: key.startsWith('Rune') ? 'Rune' : 'Soul Core',
     effects: Object.entries(effects).map(([slot, stat]) => ({ slot, stats: [stat] }))
   }
 }
@@ -177,7 +196,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
 // Offline mode keeps only class and stat facts. Ranges are version-dependent.
 const resistClasses = ['Helmet','Body Armour','Gloves','Boots','TowerShield','Ring','Amulet','Belt','Buckler','Focus','Targe','CrestShield']
 function basicEssence(id:string,name:string,itemClasses:string[],stat:string,statSummary:string):EssenceCatalogEntry{
-  return {id:'Metadata/Items/Currency/CurrencyEssence'+id,name:'Essence of '+name,tier:0,application:'magic',
+  return {id:'Metadata/Items/Currency/CurrencyEssence'+id,name:'Essence of '+name,tier:0,targetRarity:'magic',
     modEffects:[{category:'Equipment',itemClasses,statSummary,statIds:[stat]}]}
 }
 const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
@@ -455,6 +474,7 @@ export function buildReferenceCatalog(
   /* 2. Runes & Soul Cores (Metadata/Items/SoulCores/*) */
   const runes: RuneCatalogEntry[] = []
   const limits = isObj(data.soul_core_limits) ? data.soul_core_limits : {}
+  const types = isObj(data.soul_core_types) ? data.soul_core_types : {}
   for (const [id, rawItem] of Object.entries(items)) {
     if (!isObj(rawItem)) continue
     if (!id.startsWith('Metadata/Items/SoulCores/')) continue
@@ -464,6 +484,8 @@ export function buildReferenceCatalog(
 
     const name = nonEmpty(rawItem.name) ?? lookup.itemBase(id).name
     const kind = mapSoulCoreKind(soulCore.type, id)
+    const type = types[kind]
+    const label = isObj(type) ? nonEmpty(type.text) : undefined
     const group = nonEmpty(soulCore.limit)
     const rawLimit = group ? limits[group] : undefined
     const count = isObj(rawLimit) ? finiteNum(rawLimit.limit) : undefined
@@ -489,6 +511,7 @@ export function buildReferenceCatalog(
       id,
       name,
       kind,
+      kindLabel: label ? stripMarkup(label) : kind.replace(/([a-z])([A-Z])/g, '$1 $2'),
       ...(limit ? { limit } : {}),
       ...(icon ? { icon } : {}),
       ...(dropLevel !== undefined ? { dropLevel } : {}),
@@ -505,10 +528,9 @@ export function buildReferenceCatalog(
       if (!isObj(rawEss)) continue
       const itemEntry = isObj(items[id]) ? (items[id] as Obj) : undefined
       const name = (itemEntry ? nonEmpty(itemEntry.name) : undefined) ?? lookup.itemBase(id).name
-      const tier = finiteNum(rawEss.tier) ?? 0
-      const description = itemEntry && isObj(itemEntry.properties) ? stripMarkup(nonEmpty(itemEntry.properties.description) ?? '') : ''
-      const application = /upgrades? a magic item to a rare item/i.test(description) ? 'magic'
-        : /removes a random modifier/i.test(description) ? 'rare' : undefined
+      const rawTier = finiteNum(rawEss.tier)
+      const tier = rawTier ?? 0
+      const targetRarity = essenceTarget(id, itemEntry, rawTier)
       const icon = resolveItemIcon(id, itemEntry)
       const modsRaw = Array.isArray(rawEss.mods) ? rawEss.mods : []
       const modEffects: EssenceModEffect[] = []
@@ -516,18 +538,48 @@ export function buildReferenceCatalog(
       for (const m of modsRaw) {
         if (!isObj(m)) continue
         const catKey = nonEmpty(m.type)
+        if (!catKey) continue
+        const explicitText = nonEmpty(m.text)
         const modId = nonEmpty(m.mod)
-        if (!catKey || !modId) continue
+        const displayModId = nonEmpty(m.display_mod)
+        const randomMods = Array.isArray(m.random_mods)
+          ? m.random_mods.filter((rm): rm is string => typeof rm === 'string' && rm.trim() !== '')
+          : []
+        if (!explicitText && !modId && !displayModId && randomMods.length === 0) continue
+
         const catObj = isObj(essenceCategories[catKey]) ? (essenceCategories[catKey] as Obj) : undefined
         const category = catObj && nonEmpty(catObj.text) ? stripMarkup(catObj.text as string) : lookup.humanizeMetadataId(catKey)
         const itemClasses =
           catObj && Array.isArray(catObj.item_classes)
             ? catObj.item_classes.filter((c): c is string => typeof c === 'string')
             : []
-        const statSummary = formatEssenceMod(modId)
-        const mod = isObj(data.mods) ? data.mods[modId] : undefined
+
+        let statSummary: string
+        if (explicitText) {
+          statSummary = stripMarkup(explicitText)
+        } else if (modId) {
+          statSummary = formatEssenceMod(modId)
+        } else if (displayModId) {
+          statSummary = formatEssenceMod(displayModId)
+        } else {
+          statSummary = randomMods
+            .slice(0, 3)
+            .map((rm) => formatEssenceMod(rm))
+            .filter(Boolean)
+            .join(' / ')
+        }
+
+        // Display mods and random pools describe possible outcomes. Only a
+        // resolved fixed mod provides IDs for guaranteed craft suggestions.
+        const fixed = modId && !explicitText && !displayModId &&
+          m.random_mods === undefined && m.random_weights === undefined
+        const mod = fixed && isObj(data.mods) ? data.mods[modId] : undefined
         const statIds = isObj(mod) && Array.isArray(mod.stats)
-          ? mod.stats.flatMap(s => isObj(s) && typeof s.id === 'string' ? [s.id] : [])
+          ? mod.stats.flatMap((s) => {
+              if (!isObj(s) || finiteNum(s.min) === undefined) return []
+              const id = nonEmpty(s.id)
+              return id ? [id] : []
+            })
           : []
         modEffects.push({ category, itemClasses, statSummary, statIds })
       }
@@ -536,7 +588,7 @@ export function buildReferenceCatalog(
         id,
         name,
         tier,
-        application,
+        targetRarity,
         ...(icon ? { icon } : {}),
         modEffects
       })
