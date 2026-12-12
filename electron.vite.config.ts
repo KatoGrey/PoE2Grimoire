@@ -1,6 +1,35 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import type { Plugin } from 'vite'
+
+/**
+ * Relax renderer Content-Security-Policy ONLY in Vite dev server mode so
+ * `@vitejs/plugin-react`'s inline Refresh preamble and the Vite HMR WebSocket
+ * can run. Production builds keep the strict CSP authored in `src/renderer/*.html`.
+ */
+export function relaxDevCsp(html: string): string {
+  return html.replace(
+    /<meta\b[^>]*http-equiv=["']Content-Security-Policy["'][^>]*>/gi,
+    (tag) =>
+      tag.replace(/content=(["'])([\s\S]*?)\1/i, (_match, quote: string, content: string) => {
+        const relaxed = content
+          .replace(/\bscript-src\s+'self'(?!\s+'unsafe-inline')/i, "script-src 'self' 'unsafe-inline'")
+          .replace(/\bconnect-src\s+'self'(?!\s+ws:)/i, "connect-src 'self' ws: http:")
+        return `content=${quote}${relaxed}${quote}`
+      })
+  )
+}
+
+export function devCspPlugin(): Plugin {
+  return {
+    name: 'poe2grimoire-dev-csp',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      return relaxDevCsp(html)
+    }
+  }
+}
 
 export default defineConfig({
   main: {
@@ -23,7 +52,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve('src/renderer'),
-    plugins: [react()],
+    plugins: [react(), devCspPlugin()],
     resolve: { alias: { '@shared': resolve('src/shared'), '@r': resolve('src/renderer/src') } },
     build: {
       rollupOptions: {
