@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { TAB_LABELS, TAB_ORDER, tabForDigit } from '@shared/tabs'
 import type { Tab } from '@shared/types'
 import { Toasts } from '@r/components/Toasts'
@@ -68,6 +68,7 @@ export function App() {
       } else if (cmd.type === 'hide') {
         setPaletteOpen(false)
         setSettingsOpen(false)
+        keyboardHeldRef.current = false
         setExiting(true)
         if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
         const delay = reduceMotionRef.current ? 10 : 185
@@ -99,14 +100,29 @@ export function App() {
     }
   }, [])
 
-  // Report keyboard input focus so PoE 2 keeps keyboard whenever user is not typing
-  useEffect(() => {
-    const setKeyboard = (want: boolean): void => {
-      if (keyboardHeldRef.current === want) return
-      keyboardHeldRef.current = want
-      void poe2.invoke('ui:keyboard', want)
-    }
+  // Single owner of ui:keyboard so PoE 2 keeps keyboard/audio unless typing in a text field or Palette
+  const setKeyboard = useCallback((want: boolean): void => {
+    if (keyboardHeldRef.current === want) return
+    keyboardHeldRef.current = want
+    void poe2.invoke('ui:keyboard', want)
+  }, [])
 
+  // Keep local ref synced with authoritative main-process keyboardHeld state
+  useEffect(() => {
+    if (!state) return
+    keyboardHeldRef.current = state.keyboardHeld === 'ui'
+  }, [state?.keyboardHeld])
+
+  // Drive Palette's keyboard ownership cleanly through App
+  useEffect(() => {
+    if (paletteOpen) {
+      setKeyboard(true)
+    } else if (!isEditableTarget(document.activeElement)) {
+      setKeyboard(false)
+    }
+  }, [paletteOpen, setKeyboard])
+
+  useEffect(() => {
     const onFocusIn = (e: FocusEvent): void => {
       if (isEditableTarget(e.target)) setKeyboard(true)
     }
@@ -121,16 +137,22 @@ export function App() {
       if (isEditableTarget(e.target)) setKeyboard(true)
       else if (keyboardHeldRef.current && !paletteOpen) setKeyboard(false)
     }
+    const onWindowBlur = (): void => {
+      // Main releases keyboard ownership on window blur; mirror immediately to prevent lockout.
+      keyboardHeldRef.current = false
+    }
 
     window.addEventListener('focusin', onFocusIn)
     window.addEventListener('focusout', onFocusOut)
     window.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('blur', onWindowBlur)
     return () => {
       window.removeEventListener('focusin', onFocusIn)
       window.removeEventListener('focusout', onFocusOut)
       window.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('blur', onWindowBlur)
     }
-  }, [paletteOpen])
+  }, [paletteOpen, setKeyboard])
 
   // Global keyboard shortcuts inside the panel (Ctrl+1..4, Ctrl+K, Esc)
   useEffect(() => {

@@ -804,21 +804,24 @@ export function PassiveTreeView({ entry, sheet }: PassiveTreeViewProps) {
         </div>
       )}
 
-      {/* Interactive HTML5 Canvas Viewport */}
-      <div
-        ref={wrapRef}
-        className={`tree-canvas-wrap ${dragging ? 'dragging' : ''}`}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={() => {
-          dragRef.current.active = false
-          setDragging(false)
-          setHoveredNode(null)
-        }}
-        onDoubleClick={fitAllocatedOrTree}
-      >
-        <canvas ref={canvasRef} className="tree-canvas" />
+      {/* Interactive HTML5 Canvas Stage (overlays mounted as siblings outside wrapRef so
+          hovering, clicking, or scrolling .tree-inspector never fires canvas events) */}
+      <div className="tree-stage">
+        <div
+          ref={wrapRef}
+          className={`tree-canvas-wrap ${dragging ? 'dragging' : ''}`}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onMouseLeave={() => {
+            dragRef.current.active = false
+            setDragging(false)
+            setHoveredNode(null)
+          }}
+          onDoubleClick={fitAllocatedOrTree}
+        >
+          <canvas ref={canvasRef} className="tree-canvas" />
+        </div>
 
         {loading && (
           <div
@@ -828,7 +831,8 @@ export function PassiveTreeView({ entry, sheet }: PassiveTreeViewProps) {
               display: 'grid',
               placeItems: 'center',
               background: 'rgba(7, 7, 10, 0.72)',
-              color: 'var(--bronze-sheen)'
+              color: 'var(--bronze-sheen)',
+              zIndex: 12
             }}
           >
             Loading Passive Tree…
@@ -857,7 +861,7 @@ export function PassiveTreeView({ entry, sheet }: PassiveTreeViewProps) {
           </span>
         </div>
 
-        {/* Hover / Click Node Inspector */}
+        {/* Hover / Click Node Inspector (sibling of wrapRef — fully isolated from canvas mouse/wheel) */}
         {inspectedNode && (
           <div className="tree-inspector">
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
@@ -905,7 +909,7 @@ export function PassiveTreeView({ entry, sheet }: PassiveTreeViewProps) {
             )}
 
             {inspectedNode.stats.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <div className="selectable" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 {inspectedNode.stats.map((s, i) => (
                   <div key={i} style={{ fontSize: '0.84em', color: '#9bb1ff', lineHeight: 1.32 }}>
                     {s}

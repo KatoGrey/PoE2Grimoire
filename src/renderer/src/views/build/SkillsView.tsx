@@ -3,12 +3,13 @@ import type { Poe2BuildSheet, SkillGroup } from '@shared/poe2-types'
 import type { Character, LibraryEntry } from '@shared/types'
 import { GemBadge } from '@r/components/GemBadge'
 import {
+  countSupportOccurrencesInStep,
   detectStepDuplicateSupports,
   isGemChecked,
   isGemlingAscendancy,
   poe2,
   selectSkillStepIndexForLevel,
-  toggleGemCheckedSynced
+  toggleGroupGemCheckedSynced
 } from '@r/lib/bridge'
 
 interface SkillsViewProps {
@@ -50,11 +51,20 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
     void poe2.invoke('library:skillStep', entry.key, idx)
   }
 
-  const handleToggleGem = (group: SkillGroup, groupIndex: number, gemId: string, nextChecked: boolean): void => {
+  const handleToggleGem = (
+    group: SkillGroup,
+    groupIndex: number,
+    gemId: string,
+    nextChecked: boolean,
+    isSupport: boolean
+  ): void => {
     if (!activeStep) return
-    toggleGemCheckedSynced(
+    const perGroup =
+      isGemling && isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
+    toggleGroupGemCheckedSynced(
       entry.key,
       entry.checkedGems,
+      sheet,
       {
         variantIndex: sheet.variantIndex,
         stepIndex: activeStep.index,
@@ -63,7 +73,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
         gemId
       },
       nextChecked,
-      isGemling
+      perGroup
     )
   }
 
@@ -219,7 +229,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
                     size="lg"
                     checked={activeChecked}
                     showSpirit
-                    onToggle={(next) => handleToggleGem(group, groupIndex, group.active.id, next)}
+                    onToggle={(next) => handleToggleGem(group, groupIndex, group.active.id, next, false)}
                   />
 
                   {group.supports.length > 0 && (
@@ -254,7 +264,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
                                 checked={supChecked}
                                 duplicate={Boolean(dupRec)}
                                 duplicateSkills={dupRec?.skills}
-                                onToggle={(next) => handleToggleGem(group, groupIndex, sup.id, next)}
+                                onToggle={(next) => handleToggleGem(group, groupIndex, sup.id, next, true)}
                               />
                             </div>
                           )

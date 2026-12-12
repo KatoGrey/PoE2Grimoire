@@ -76,14 +76,15 @@ export function Build({ state }: BuildProps) {
     }
   }, [entry?.key])
 
-  // Widen overlay cleanly on Passive Tree sub-tab, restore when leaving
+  // Widen overlay cleanly on Passive Tree sub-tab while visible, restore when hiding or leaving
   useEffect(() => {
-    const wantWide = buildSubTab === 'tree' && settings.mode === 'overlay'
-    void poe2.invoke('ui:wide', wantWide)
+    const wantWide = buildSubTab === 'tree' && settings.mode === 'overlay' && state.codexVisible
+    if (!wantWide) return
+    void poe2.invoke('ui:wide', true)
     return () => {
       void poe2.invoke('ui:wide', false)
     }
-  }, [buildSubTab, settings.mode])
+  }, [buildSubTab, settings.mode, state.codexVisible])
 
   // Close Pin dropdown on outside click
   useEffect(() => {

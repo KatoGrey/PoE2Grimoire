@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   GEAR_SLOT_KEYS,
   GEAR_SLOT_LABELS,
@@ -18,9 +18,13 @@ interface PaperdollProps {
   character: Character
 }
 
+type InspectRef =
+  | { kind: 'gear'; slot: GearSlotKey }
+  | { kind: 'jewel'; index: number }
+
 type InspectTarget =
   | { kind: 'gear'; item: Poe2GearItem }
-  | { kind: 'jewel'; item: Poe2JewelItem }
+  | { kind: 'jewel'; item: Poe2JewelItem; index: number }
 
 function SocketPips({ total, filled }: { total: number; filled: number }) {
   const count = Math.max(total, filled)
@@ -38,8 +42,14 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
   const [weaponSet, setWeaponSet] = useState<1 | 2>(1)
   const [viewMode, setViewMode] = useState<'paperdoll' | 'list'>('paperdoll')
   const [showJewels, setShowJewels] = useState<boolean>(true)
-  const [pinned, setPinned] = useState<InspectTarget | null>(null)
-  const [hovered, setHovered] = useState<InspectTarget | null>(null)
+  const [pinnedRef, setPinnedRef] = useState<InspectRef | null>(null)
+  const [hoveredRef, setHoveredRef] = useState<InspectRef | null>(null)
+
+  // Clear pinned/hovered inspector state whenever build or variant changes
+  useEffect(() => {
+    setPinnedRef(null)
+    setHoveredRef(null)
+  }, [entry.key, sheet.variantIndex])
 
   const gearBySlot = useMemo(() => {
     const map = new Map<GearSlotKey, Poe2GearItem>()
@@ -63,10 +73,22 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
     [sheet.gear, sheet.variantIndex, entry.checkedGear]
   )
 
-  // Show hovered target if active, else pinned, else first gear item so the inspector feels alive
+  const resolveInspect = (ref: InspectRef | null): InspectTarget | null => {
+    if (!ref) return null
+    if (ref.kind === 'gear') {
+      const item = gearBySlot.get(ref.slot)
+      return item ? { kind: 'gear', item } : null
+    }
+    const jewel = sheet.jewels[ref.index]
+    return jewel ? { kind: 'jewel', item: jewel, index: ref.index } : null
+  }
+
+  // Resolve fresh items from current `sheet` so tooltips never go stale across variant/data updates
+  const resolvedHovered = resolveInspect(hoveredRef)
+  const resolvedPinned = resolveInspect(pinnedRef)
   const activeInspect: InspectTarget | null =
-    hovered ??
-    pinned ??
+    resolvedHovered ??
+    resolvedPinned ??
     (sheet.gear.length > 0 ? { kind: 'gear', item: sheet.gear[0] } : null)
 
   const isSelected = (slot: GearSlotKey): boolean =>
@@ -93,7 +115,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
       )
     }
 
-    const target: InspectTarget = { kind: 'gear', item }
+    const ref: InspectRef = { kind: 'gear', slot }
 
     return (
       <div
@@ -107,9 +129,9 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
         ]
           .filter(Boolean)
           .join(' ')}
-        onMouseEnter={() => setHovered(target)}
-        onMouseLeave={() => setHovered(null)}
-        onClick={() => setPinned((prev) => (prev?.kind === 'gear' && prev.item.slot === slot ? null : target))}
+        onMouseEnter={() => setHoveredRef(ref)}
+        onMouseLeave={() => setHoveredRef(null)}
+        onClick={() => setPinnedRef((prev) => (prev?.kind === 'gear' && prev.slot === slot ? null : ref))}
       >
         <div className="gear-slot-top">
           <span className="gear-slot-label">{label}</span>
@@ -246,16 +268,16 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
                 const item = gearBySlot.get(slot)
                 if (!item) return null
                 const checked = isChecked(slot)
-                const target: InspectTarget = { kind: 'gear', item }
+                const ref: InspectRef = { kind: 'gear', slot }
                 return (
                   <div
                     key={slot}
                     className={`gear-list-row ${isSelected(slot) ? 'selected' : ''}`}
-                    onMouseEnter={() => setHovered(target)}
-                    onMouseLeave={() => setHovered(null)}
+                    onMouseEnter={() => setHoveredRef(ref)}
+                    onMouseLeave={() => setHoveredRef(null)}
                     onClick={() =>
-                      setPinned((prev) =>
-                        prev?.kind === 'gear' && prev.item.slot === slot ? null : target
+                      setPinnedRef((prev) =>
+                        prev?.kind === 'gear' && prev.slot === slot ? null : ref
                       )
                     }
                   >
@@ -319,19 +341,19 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
               {showJewels && (
                 <div className="jewels-grid">
                   {sheet.jewels.map((jewel, idx) => {
-                    const target: InspectTarget = { kind: 'jewel', item: jewel }
+                    const ref: InspectRef = { kind: 'jewel', index: idx }
                     const active =
-                      activeInspect?.kind === 'jewel' && activeInspect.item === jewel
+                      activeInspect?.kind === 'jewel' && activeInspect.index === idx
                     return (
                       <div
                         key={`${jewel.itemId ?? jewel.name}-${idx}`}
                         className={`gear-slot rarity-${jewel.rarity} ${active ? 'selected' : ''}`}
                         style={{ minHeight: 50 }}
-                        onMouseEnter={() => setHovered(target)}
-                        onMouseLeave={() => setHovered(null)}
+                        onMouseEnter={() => setHoveredRef(ref)}
+                        onMouseLeave={() => setHoveredRef(null)}
                         onClick={() =>
-                          setPinned((prev) =>
-                            prev?.kind === 'jewel' && prev.item === jewel ? null : target
+                          setPinnedRef((prev) =>
+                            prev?.kind === 'jewel' && prev.index === idx ? null : ref
                           )
                         }
                       >
@@ -364,15 +386,15 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
                 }}
               >
                 <span>
-                  {pinned && !hovered
+                  {resolvedPinned && !resolvedHovered
                     ? 'Pinned Inspector (click slot to unpin)'
                     : 'Hover or click any slot to inspect'}
                 </span>
-                {pinned && (
+                {resolvedPinned && (
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
-                    onClick={() => setPinned(null)}
+                    onClick={() => setPinnedRef(null)}
                   >
                     Unpin
                   </button>

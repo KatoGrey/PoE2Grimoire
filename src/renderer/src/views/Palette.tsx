@@ -25,10 +25,13 @@ export function Palette({ onClose }: PaletteProps) {
   const inputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
-    void poe2.invoke('ui:keyboard', true)
-    inputRef.current?.focus()
+    const focusInput = (): void => {
+      inputRef.current?.focus()
+    }
+    focusInput()
+    window.addEventListener('focus', focusInput)
     return () => {
-      void poe2.invoke('ui:keyboard', false)
+      window.removeEventListener('focus', focusInput)
     }
   }, [])
 

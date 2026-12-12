@@ -1,19 +1,30 @@
 import { useEffect, useState } from 'react'
 import type { InvokeName, Invokes, Poe2Bridge, Pushes } from '@shared/ipc'
-import type {
-  Poe2Attribute,
-  Poe2BuildSheet,
-  Poe2Rarity,
-  SkillGroup,
-  SkillStep
-} from '@shared/poe2-types'
+import type { Poe2Attribute, Poe2BuildSheet, Poe2Rarity } from '@shared/poe2-types'
+import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type AppState, type Poe2Accent } from '@shared/types'
 import {
-  DEFAULT_CHARACTER,
-  DEFAULT_SETTINGS,
-  type AppState,
-  type LibraryEntry,
-  type Poe2Accent
-} from '@shared/types'
+  planGroupGemToggleOps,
+  planSheetGemToggleOps,
+  type GemCheckRef
+} from './ui-helpers'
+
+export {
+  collectGemCheckRefsInSheet,
+  countEntryChecklist,
+  countSupportOccurrencesInStep,
+  detectStepDuplicateSupports,
+  gemCheckCandidates,
+  getSheetGemCheckStatus,
+  isEditableTarget,
+  isGemChecked,
+  isGemlingAscendancy,
+  planGroupGemToggleOps,
+  planSheetGemToggleOps,
+  selectSkillStepIndexForLevel,
+  type GemCheckRef,
+  type GemToggleOp,
+  type SheetGemCheckStatus
+} from './ui-helpers'
 
 declare global {
   interface Window {
@@ -292,201 +303,29 @@ export function formatRelativeTime(ts?: number): string {
   return new Date(ts).toLocaleDateString()
 }
 
-export function isGemlingAscendancy(ascendancy?: string): boolean {
-  if (!ascendancy) return false
-  return ascendancy.toLowerCase().replace(/[^a-z0-9]+/g, '') === 'gemlinglegionnaire'
-}
-
-export interface GemCheckRef {
-  variantIndex: number
-  stepIndex?: number
-  groupIndex?: number
-  groupId?: string
-  gemId: string
-}
-
-/** Matches the exact candidate chain used by `gem-advisor.ts`. */
-export function gemCheckCandidates(ref: GemCheckRef): string[] {
-  const keys: string[] = []
-  if (ref.stepIndex !== undefined && ref.groupIndex !== undefined) {
-    keys.push(`${ref.variantIndex}:${ref.stepIndex}:${ref.groupIndex}:${ref.gemId}`)
-    keys.push(`${ref.stepIndex}:${ref.groupIndex}:${ref.gemId}`)
-  }
-  if (ref.groupId) {
-    keys.push(`${ref.groupId}:${ref.gemId}`)
-  }
-  keys.push(`${ref.variantIndex}:${ref.gemId}`)
-  keys.push(ref.gemId)
-  return keys
-}
-
-export function isGemChecked(
-  checkedGems: Record<string, boolean> | undefined,
-  ref: GemCheckRef
-): boolean {
-  if (!checkedGems) return false
-  for (const key of gemCheckCandidates(ref)) {
-    if (Object.prototype.hasOwnProperty.call(checkedGems, key)) {
-      return checkedGems[key] === true
-    }
-  }
-  return false
-}
-
-export function toggleGemCheckedSynced(
+export function toggleGroupGemCheckedSynced(
   guideKey: string,
   checkedGems: Record<string, boolean> | undefined,
+  sheet: Poe2BuildSheet,
   ref: GemCheckRef,
   nextChecked: boolean,
   perGroup = false
 ): void {
-  const canonicalKey =
-    perGroup && ref.stepIndex !== undefined && ref.groupIndex !== undefined
-      ? `${ref.variantIndex}:${ref.stepIndex}:${ref.groupIndex}:${ref.gemId}`
-      : `${ref.variantIndex}:${ref.gemId}`
-
-  if (nextChecked) {
-    void poe2.invoke('toggleGemChecked', guideKey, canonicalKey, true)
-    return
-  }
-
-  // Uncheck any matching candidate keys so PlanView, SkillsView, and Companion stay in sync.
-  const candidates = gemCheckCandidates(ref)
-  const matched = candidates.filter((k) => checkedGems?.[k] === true)
-  if (matched.length === 0) {
-    void poe2.invoke('toggleGemChecked', guideKey, canonicalKey, false)
-  } else {
-    for (const k of matched) {
-      void poe2.invoke('toggleGemChecked', guideKey, k, false)
-    }
+  const ops = planGroupGemToggleOps(checkedGems, sheet, ref, nextChecked, perGroup)
+  for (const op of ops) {
+    void poe2.invoke('toggleGemChecked', guideKey, op.key, op.checked)
   }
 }
 
-export function detectStepDuplicateSupports(
-  groups: SkillGroup[],
-  ascendancy?: string
-): Record<string, { name: string; skills: string[] }> {
-  const maxAllowed = isGemlingAscendancy(ascendancy) ? 2 : 1
-  const usage = new Map<string, { name: string; skills: string[] }>()
-
-  for (const group of groups) {
-    if (group.enabled === false) continue
-    const activeName = group.active.name.trim() || group.active.id.trim()
-    if (!activeName) continue
-    const seenInGroup = new Set<string>()
-    for (const sup of group.supports) {
-      const id = sup.id.trim().toLowerCase()
-      if (!id || seenInGroup.has(id)) continue
-      seenInGroup.add(id)
-      let rec = usage.get(id)
-      if (!rec) {
-        rec = { name: sup.name, skills: [] }
-        usage.set(id, rec)
-      }
-      if (!rec.skills.includes(activeName)) rec.skills.push(activeName)
-    }
+export function toggleSheetGemCheckedSynced(
+  guideKey: string,
+  checkedGems: Record<string, boolean> | undefined,
+  sheet: Poe2BuildSheet,
+  gemId: string,
+  nextChecked: boolean
+): void {
+  const ops = planSheetGemToggleOps(checkedGems, sheet, gemId, nextChecked)
+  for (const op of ops) {
+    void poe2.invoke('toggleGemChecked', guideKey, op.key, op.checked)
   }
-
-  const out: Record<string, { name: string; skills: string[] }> = {}
-  for (const [id, rec] of usage.entries()) {
-    if (rec.skills.length > maxAllowed) out[id] = rec
-  }
-  return out
-}
-
-export function selectSkillStepIndexForLevel(steps: SkillStep[], level: number): number {
-  if (steps.length === 0) return 0
-  let bestIndex = -1
-  let bestMin = -Infinity
-  for (let i = 0; i < steps.length; i++) {
-    const s = steps[i]
-    let min = s.minLevel
-    if (min === undefined) {
-      const m = /\b(?:level|lvl|lv)\.?\s*(\d+)/i.exec(s.name)
-      if (m) min = Number(m[1])
-      else {
-        const lower = s.name.toLowerCase()
-        if (/\b(?:aspirational|min[\s-]?max|pinnacle|uber)\b/.test(lower)) min = 90
-        else if (/\b(?:endgame|red\s*maps?|t15)\b/.test(lower)) min = 80
-        else if (/\b(?:yellow\s*maps?|mid\s*maps?)\b/.test(lower)) min = 72
-        else if (/\b(?:maps?|atlas)\b/.test(lower)) min = 65
-        else if (/\b(?:act\s*3|ziggurat)\b/.test(lower)) min = 32
-        else if (/\b(?:act\s*2|vastiri)\b/.test(lower)) min = 16
-        else if (/\b(?:act\s*1|clearfell|campaign|leveling|starter)\b/.test(lower)) min = 1
-      }
-    }
-    if (min !== undefined && min <= level && min >= bestMin) {
-      bestMin = min
-      bestIndex = i
-    }
-  }
-  return bestIndex >= 0 ? bestIndex : 0
-}
-
-export function countEntryChecklist(entry: LibraryEntry, sheet?: Poe2BuildSheet | null): {
-  gearChecked: number
-  gearTotal: number
-  gemsChecked: number
-  gemsTotal: number
-} {
-  const variant = entry.variant
-  const gearPrefix = `${variant}:`
-  const gearCheckedKeys = Object.entries(entry.checkedGear ?? {}).filter(
-    ([k, v]) => v === true && k.startsWith(gearPrefix)
-  )
-
-  if (sheet && sheet.key === entry.key && sheet.variantIndex === variant) {
-    const gearTotal = sheet.gear.length
-    const gearChecked = sheet.gear.filter((g) => entry.checkedGear?.[`${variant}:${g.slot}`] === true).length
-    const uniqueGems = new Map<string, boolean>()
-    const step = sheet.skillSteps[Math.min(entry.skillStep ?? sheet.skillSteps.length - 1, Math.max(0, sheet.skillSteps.length - 1))]
-    if (step) {
-      step.groups.forEach((group, groupIndex) => {
-        uniqueGems.set(
-          group.active.id,
-          isGemChecked(entry.checkedGems, {
-            variantIndex: variant,
-            stepIndex: step.index,
-            groupIndex,
-            groupId: group.id,
-            gemId: group.active.id
-          })
-        )
-        group.supports.forEach((sup) => {
-          const prev = uniqueGems.get(sup.id) ?? false
-          uniqueGems.set(
-            sup.id,
-            prev ||
-              isGemChecked(entry.checkedGems, {
-                variantIndex: variant,
-                stepIndex: step.index,
-                groupIndex,
-                groupId: group.id,
-                gemId: sup.id
-              })
-          )
-        })
-      })
-    }
-    const gemsTotal = uniqueGems.size
-    const gemsChecked = Array.from(uniqueGems.values()).filter(Boolean).length
-    return { gearChecked, gearTotal, gemsChecked, gemsTotal }
-  }
-
-  // Lightweight estimate from persisted LibraryEntry before opening the sheet.
-  const gearChecked = gearCheckedKeys.length
-  const gemsChecked = Object.values(entry.checkedGems ?? {}).filter(Boolean).length
-  return {
-    gearChecked,
-    gearTotal: entry.hasBuild ? Math.max(gearChecked, 13) : 0,
-    gemsChecked,
-    gemsTotal: entry.hasBuild ? Math.max(gemsChecked, 18) : 0
-  }
-}
-
-export function isEditableTarget(el: EventTarget | null): boolean {
-  if (!(el instanceof HTMLElement)) return false
-  const tag = el.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  return el.isContentEditable
 }

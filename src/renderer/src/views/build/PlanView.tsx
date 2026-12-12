@@ -8,11 +8,12 @@ import {
 import type { Character, LibraryEntry } from '@shared/types'
 import {
   attrColor,
-  isGemChecked,
+  getSheetGemCheckStatus,
   poe2,
   rarityColor,
   romanTier,
-  toggleGemCheckedSynced
+  selectSkillStepIndexForLevel,
+  toggleSheetGemCheckedSynced
 } from '@r/lib/bridge'
 
 interface PlanViewProps {
@@ -81,11 +82,20 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
       .filter((x) => Boolean(x.equipped))
   }, [character.equipped, sheet.gear])
 
-  const checkGem = (gemId: string): boolean =>
-    isGemChecked(entry.checkedGems, { variantIndex: sheet.variantIndex, gemId })
+  const preferredStepIndex = useMemo(() => {
+    if (sheet.skillSteps.length === 0) return undefined
+    const idx =
+      entry.skillStep !== undefined && entry.skillStep >= 0 && entry.skillStep < sheet.skillSteps.length
+        ? entry.skillStep
+        : selectSkillStepIndexForLevel(sheet.skillSteps, character.level)
+    return sheet.skillSteps[idx]?.index
+  }, [sheet.skillSteps, entry.skillStep, character.level])
+
+  const gemStatus = (gemId: string) =>
+    getSheetGemCheckStatus(entry.checkedGems, sheet, gemId, preferredStepIndex)
 
   const toggleGem = (gemId: string, next: boolean): void => {
-    toggleGemCheckedSynced(entry.key, entry.checkedGems, { variantIndex: sheet.variantIndex, gemId }, next)
+    toggleSheetGemCheckedSynced(entry.key, entry.checkedGems, sheet, gemId, next)
   }
 
   return (
@@ -116,7 +126,8 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
             ) : (
               <div className="shop-list">
                 {shop.uncutSkillGems.map((g) => {
-                  const done = checkGem(g.gemId)
+                  const status = gemStatus(g.gemId)
+                  const done = status.checked
                   if (hideChecked && done) return null
                   return (
                     <label key={g.gemId} className={`shop-row ${done ? 'done' : ''}`} style={{ cursor: 'pointer' }}>
@@ -159,7 +170,8 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
               </div>
               <div className="shop-list">
                 {shop.uncutSpiritGems.map((g) => {
-                  const done = checkGem(g.gemId)
+                  const status = gemStatus(g.gemId)
+                  const done = status.checked
                   if (hideChecked && done) return null
                   return (
                     <label key={g.gemId} className={`shop-row ${done ? 'done' : ''}`} style={{ cursor: 'pointer' }}>
@@ -207,7 +219,8 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
                 </div>
                 <div className="shop-list">
                   {list.map((g) => {
-                    const done = checkGem(g.gemId)
+                    const status = gemStatus(g.gemId)
+                    const done = status.checked
                     if (hideChecked && done) return null
                     return (
                       <label key={g.gemId} className={`shop-row ${done ? 'done' : ''}`} style={{ cursor: 'pointer' }}>
@@ -231,6 +244,14 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
                           <span className="shop-row-name" style={{ color: 'var(--ink-bright)', fontWeight: 500 }}>
                             {g.name}
                           </span>
+                          {status.totalCount > 1 && (
+                            <span
+                              className={`pill num ${done ? 'pill-good' : status.checkedCount > 0 ? 'pill-warn' : ''}`}
+                              title={`${status.checkedCount} of ${status.totalCount} linked copies checked`}
+                            >
+                              {status.checkedCount}/{status.totalCount}
+                            </span>
+                          )}
                         </span>
                         <span style={{ fontSize: '0.78em', color: 'var(--ink-dim)', textAlign: 'right' }}>
                           {g.forSkills.join(', ')}
