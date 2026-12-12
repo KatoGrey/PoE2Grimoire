@@ -1,6 +1,8 @@
 import { useId, useState } from 'react'
 import { convertPrice, type EconomyResponse, type EconomyRow } from '@shared/economy'
-import { readCount } from '@shared/deal-math'
+import { HistoryPlot, RateBar, useMarketHistory } from './MarketSignals'
+import { useExchange } from './Exchange'
+import { readCount, unitName, recent, observed } from '@shared/deal-math'
 import { describeGoal, threshold, type Goal } from '@shared/price-goals'
 import { type ExchangeSeed } from './Exchange'
 import { Art } from './Art'
@@ -176,13 +178,21 @@ interface DetailProps {
   save?: (goal?: Goal) => void
 }
 export function MarketDetail({ data, row, exchange, goal, save }: DetailProps) {
+  const log = useMarketHistory(data)
+  const unit = unitName(data.unit)
+  const reference = useExchange(
+    data.league,
+    row.name,
+    exchange && unit !== row.name && !row.variant && !row.corrupted ? unit : row.name
+  )
   const [quantity, setQuantity] = useState('1')
   const [currency, setCurrency] = useState(data.unit)
   const [show, setShow] = useState(false)
   const count = readCount(quantity)
   const rates = Object.entries(data.rates)
   const chosen = rates.find(([key]) => key === currency) ?? [data.unit, 1]
-  const value = convertPrice(row.price, count ?? 0, chosen[1])
+  const active = observed(row)
+  const value = active ? convertPrice(row.price, count ?? 0, chosen[1]) : undefined
   return (
     <aside className="mk-detail" data-open={show}>
       <div className="mk-crest">
@@ -190,7 +200,7 @@ export function MarketDetail({ data, row, exchange, goal, save }: DetailProps) {
         <div>
           <h3>{row.name}</h3>
           <small>
-            {detail(row) || 'Per item'} · {fmt(row.price)} {data.unit}
+            {detail(row) || 'Per item'} · {active ? fmt(row.price) + ' ' + data.unit : 'No recent volume'}
           </small>
         </div>
         <button aria-expanded={show} className="mk-reveal ex-text" onClick={() => setShow(!show)}>
@@ -243,6 +253,33 @@ export function MarketDetail({ data, row, exchange, goal, save }: DetailProps) {
         </div>
       </div>
       <div className="mk-extra">
+        {reference?.rate && reference.hour && (
+          <section className="sg-reference">
+            <header>
+              <h3>Completed trades</h3>
+              <small>GGG</small>
+            </header>
+            <p>
+              <strong>
+                {fmt(reference.rate.average)} {data.unit}
+              </strong>{' '}
+              per item · {reference.rate.volume.toLocaleString()} traded
+            </p>
+            <RateBar
+              rate={reference.rate}
+              index={active && recent(data, data.league) ? row.price : undefined}
+            />
+            <small>
+              {fmt(reference.rate.low)} – {fmt(reference.rate.high)} {data.unit} ·{' '}
+              {new Date(reference.hour).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} –{' '}
+              {new Date(reference.hour + 3600000).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit'
+              })}
+            </small>
+          </section>
+        )}
+        <HistoryPlot key={'history' + row.id} data={data} row={row} samples={log} />
         <Trend row={row} key={row.id} />
         {row.pair && row.pairRate != null && (
           <small className="mk-pair">

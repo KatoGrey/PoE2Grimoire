@@ -1,3 +1,4 @@
+import { RateBar } from './MarketSignals'
 import { useEffect, useState } from 'react'
 import { exchangeCurrencies, type EconomyResponse, type ExchangeResponse } from '@shared/economy'
 import {
@@ -333,6 +334,7 @@ export function Exchange({
                 <div>
                   per {from} · {fmt(direct.low)} – {fmt(direct.high)}
                 </div>
+                <RateBar rate={direct} index={base?.index} offer={quote?.offer} />
                 <p>
                   {exact(direct.volume)} × {from} traded for {exact(response.reciprocal!.volume)} × {to}.
                 </p>
