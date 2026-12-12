@@ -1,34 +1,53 @@
-# PoE2Grimoire 0.5 • Windows quick start
+# PoE2Grimoire • Windows quick start
 
-This is an independent companion for Path of Exile 2. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+PoE2Grimoire is an independent companion for Path of Exile 2. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 
-## Start playing
+## Your first five minutes
 
 1. Install on a 64-bit Windows 10 or 11 PC. This private build is unsigned. Use a copy from someone you trust and compare the installer’s SHA-256 with the supplied checksum.
-2. Start **PoE2Grimoire** from the Start menu. Look for its tray icon. Use windowed or borderless fullscreen in PoE 2. Right-click the tray icon for settings if a key conflicts with another app.
-3. Press **F6** to open the dock, or **Ctrl+F6** for fullscreen. Open **Library**, paste a Maxroll PoE 2 link and choose your variant. If the guide has no data yet, open its embedded planner. Select **Follow** for the build you want to play.
-4. Already have a game plan? Open **Build code / file** in Library and choose your installed plan or browse to a `.build` file. Review it, add it to Library and select **Follow**.
-5. Set your level in Home and choose **Match my level**. Check that the price league in the top strip matches the game.
+2. Start **PoE2Grimoire** from Start. Look for its tray icon. Use windowed or borderless fullscreen in PoE 2. Press **F6** for the dock or **Ctrl+F6** for fullscreen. Choose your client, display and league in Setup. To return later, press **Shift+F6** and search for **Setup**.
+3. In **Library**, paste a Maxroll PoE 2 guide URL or short planner ID. If a guide has several builds, open its embedded planner. Choose a profile and use **Follow in Grimoire**. Already have a plan? Use **Build code / file** to preview a local `.build` or paste native JSON.
+4. Set your level in **Home** and choose **Match my level**. Manual choices are remembered per profile. In **Build → Skills**, select **Set current Spirit** and enter your total including gear, before reservation. A tilde marks an estimate. Update the saved total after gear or campaign changes.
+5. On a guide or planner, open **PoE 2 Planner** and review the node and gem counts. **Save to PoE 2** creates a new file in the game's BuildPlanner folder. Select it inside PoE 2. **Copy code** copies the native plan. Use [the cloud instructions](geforce-now.md) if the game runs remotely.
 
 ## While playing
 
-| Shortcut | What you get |
+| Shortcut | Action |
 | --- | --- |
-| **G** | Suggested skills and linked supports for your current stage |
-| **P** | Nearby nodes, the next point and a button to mark it taken |
-| **Ctrl+C** | Local item comparison, build fit and supported market estimates |
-| **Ctrl+D** | Exiled Exchange 2 price check plus the Grimoire verdict if EE2 is installed |
-| **Shift+F8** | One local scan of visible English labels and the hovered tooltip with Inspect enabled |
-| **F7** | Toggle the HUD pins you saved |
+| **G** | Check off skills and linked supports for the current stage. Choose **Missing** for your next cuts. |
+| **P** | Review nearby nodes, the next point and any refunds. |
+| **Ctrl+C** | Check a local item, see craft and price information or find a gem in the open Skills drawer. |
+| **Ctrl+D** | Keep your Exiled Exchange 2 price check alongside the Grimoire verdict when EE2 is installed. |
+| **Shift+F8** | Inspect visible English labels and the hovered tooltip once with inspection enabled. |
+| **F7** | Show or hide your HUD pins. |
+| **Shift+F6** or **Ctrl+K** inside Grimoire | Search a skill, open a gear slot, pin the passive route or calculate `2 div to ex`. |
 
-On **Build → Passive Tree**, choose **Find me**. The gold line is your estimate or saved progress. The blue line shows where the guide goes next. Select a planned node and click **I’m here** to align Grimoire with the game. Keep Ascendancy progress separately under your Ascendancy name. A marker records progress through the selected step and never changes the character.
+Use the pause button in the title bar or the tray menu if you need a completely clear screen. Reopen the panel or use the tray to resume. Change shortcuts in Settings if another app uses them.
 
-## Hover assistance
+## Where am I on the tree?
 
-Enable **Inspect** in **Settings → Hover**. After **Shift+F8**, move between recognized names for instant hints. Turn on **Smart hover** for a single scan when opening Skills or Passives. The **Quick inspect** option reads a nearby tooltip when you tap Left Alt. These options are off on a new installation.
+Open **Build → Passive Tree → Find me**. Gold shows saved progress or a level estimate. Blue shows the planned route. Select a planned node and choose **I’m here** to align the route with your character. Mark trials separately under your Ascendancy. Preview allocations and refunds with the history slider. Choose **Return** to resume your marker. **Use level** clears it.
 
-The reader uses English Windows OCR on visible pixels. Scans stay local. Close sensitive windows before scanning. A cached label can move after the camera moves or you scroll. Refresh with **Shift+F8** or clear with **Esc**. Keep clipboard checks on for local items with precise rolls. Market estimates are indicative and may be missing or stale.
+Pin **Home → Passive route** for a small map in game. With the HUD unlocked, **Mark taken** advances one step and **Undo** reverses it. Progress is local. Grimoire never allocates points in game. To compare a saved plan against the guide, import it separately in Library and select **Compare builds** on the tree.
 
-## Cloud play
+## Price a drop
 
-For the Windows GeForce NOW app, see [the streaming guide](geforce-now.md). Enable **GeForce NOW** and **Inspect** in Settings. Use **Shift+F8** and the **Market** page in the stream. Build Planner → **GeForce NOW · Export** saves a local copy and opens the official site. Review and upload the file yourself, then subscribe to the plan. Keep your account sign-in on the official site.
+Check the league at the top of the panel. With Prices and clipboard checks enabled, copy a drop. Hover the card to keep it open. You can also try **Trade → Paste item** with a sample or English item text without changing My Gear.
+
+- **poe.ninja** estimates show the price per item and for the copied stack when available. Unidentified, ambiguous or unsupported items can have no estimate.
+- **GGG trades** show supported currency pairs from the last completed hour. An extreme can be an outlier. A price index or a historical trade does not promise a buyer at that price.
+- Choose **Compare player listings** to review the base, rolls and requirements. Enter comparable asks on separate lines such as `8 ex`, `18 ex / 2` and `0.5 div`. A median needs three usable asks. Rare items need actual comparisons. Grimoire never messages a seller.
+- **Save to My Gear** sets your local comparison item. Check the selected ring or equipment set. A build fit score describes the guide’s priorities and says nothing about market value.
+- In **Market**, watch currencies, set thresholds, check observed trends or use **Exchange** to compare bulk and mixed offers. **Tools** includes the crafting workbench, ordered anoint recipes, searchable socketable effects, a search pattern builder and trial notes.
+
+## Inspection and streaming
+
+In **Settings → Hover**, turn on **Tooltip inspection**. Press **Shift+F8** once, then move between recognized names. **Scan on Skills / Passives** and **Quick inspect** add one scan per panel key or tap of Left Alt when enabled. Keep experimental **Hands-free Auto Hover** off for live play. [GGG’s developer guidelines](https://www.pathofexile.com/developer/docs) limit screen and clipboard reads to one per manual keypress.
+
+The Windows OCR reader works locally on visible English text. Close sensitive windows before scanning. Refresh after scrolling or moving the camera and press **Esc** to clear labels. Prefer copied item text for precise rolls.
+
+For the Windows GeForce NOW app or a dedicated browser stream, use the [streaming guide](geforce-now.md). Enable the relevant client, confirm a generic session only while playing, and use **Shift+F8** and **Market**. **GeForce NOW · Export** saves a local plan and opens the official site. Review, upload and subscribe to the plan there.
+
+## Move to another PC
+
+In Settings, export a private backup. Keep this file private because it can contain your character, gear, notes and saved market records. On the other PC, preview the backup before applying it. Existing guides stay intact. Choose character and appearance explicitly if you want to replace those settings. Hotkeys, paths and inspection permissions stay local to each PC.

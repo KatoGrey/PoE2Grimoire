@@ -6,13 +6,22 @@
 
 ## Features
 
-See the [Windows quick start](docs/quick-start.md) for first launch, shortcuts and cloud play.
+See the [Windows quick start](docs/quick-start.md) for first launch, shortcuts, price checks and cloud play. Press **Shift+F6** to search for **Setup**, **Pin passive route**, a gem, an item or a conversion such as `2 div to ex`. **Ctrl+K** opens the same search inside Grimoire. Pause all overlays from the title bar, search or tray. Resume with the panel shortcut or tray.
+
+### Keep your character in sync
+
+The G companion can focus the exact support you copied, name the skill that uses it or tell you that the gem is outside the current stage. Under **Build → Skills**, set your Spirit total before reservation. A tilde indicates the estimate from the default campaign allowance and your saved gear. A saved total stays fixed until you update it or return to the estimate.
+
+Equipment checkmarks follow the actual target for a slot and profile. A new item reopens the slot, even at the same level. Older checkmarks can only be matched to the saved character’s current target.
+
+Under **Settings → Data**, export a private backup of your guides, character, HUD, appearance and local records. Import previews new builds and keeps duplicates intact. Your character and appearance change only when you select those options. Journey checks merge. Existing ledgers, market preferences, comparisons and price goals take priority. Hotkeys, paths, stream permissions and screen-reading choices stay on each device. A backup can contain personal notes and gear.
 
 ### Navigate a native build or a Maxroll tree
 
 In **Library → Build code / file**, select an installed build, open a file or paste native JSON. Preview it and select **Add to Library & view tree**. The original document stays intact. Grimoire resolves its string IDs against the cached Maxroll tree and retains the original JSON for re-export. An initial import may need a game data download. A warning reports incomplete matches. The authored file order is the suggested order, even when the file has no numbered steps.
 
 - **Find me** centers the map on your saved point or level estimate. Select a planned node and choose **I’m here** to mark the path through its step. **Use level** clears the marker. Mark trials separately under your Ascendancy name.
+- Pin **Home → Passive route** to keep a small map, current position, next node, refund notice and next landmark visible. It follows the active build. With the HUD unlocked, **Mark taken** advances one allocation and **Undo** returns to your previous position. If the same node appears twice, new markers remember which visit you chose. Older markers keep the previous last-visit behavior.
 - The **P** companion shows the nearby route. Hover a row to preview the neighborhood. Click its icon or **Mark taken** to save progress in Grimoire. Click **Auto** to resume using your character level. This never allocates a point in game.
 - Scroll to zoom, drag to pan, click the minimap to recenter and search node names or stats. **Fit route** frames the selected path. **Full tree** frames the surrounding graph. The history slider previews the author’s sequence, including refunds. Choose **Return** to resume your marker.
 - Import a native plan alongside its Maxroll guide to **Compare builds**. Select a difference to see its location. Atlas has a separate map, including when the guide provides no Atlas recommendations.
@@ -25,6 +34,7 @@ With **Prices** and clipboard checks enabled, hover an item in PoE 2 and use **C
 - The [poe.ninja overview](https://poe.ninja/docs/api) provides league estimates, trends, activity and equivalents where available. The card separates one item from the copied stack. It checks base type, corruption and supported variants before quoting a unique. A range can span multiple variants. Old or ambiguous data can leave an item unpriced.
 - For supported direct pairs, a separate line shows [GGG’s public Currency Exchange history](https://www.pathofexile.com/developer/docs/reference#currencyexchange). The average divides the amount received by the quantity traded over the last completed hour. The range includes extremes and can contain outliers. Neither source guarantees a live order or a sale. Only league/category requests and the hourly digest timestamp are needed for market data.
 - A copied stash note such as `~price 3/10 divine` means 3 Divine Orbs for 10 items. The card shows the asking price separately from the index and completed trades. Build fit measures stat priorities, independently of price.
+- **Trade → Paste item** accepts one English item block, from a friend or a saved copy. Preview it and use **Ctrl+Enter**. Try the built-in examples to check the layout. Pasted checks stay in the session and leave your gear and in-game tooltip alone.
 - **Player asks** lets you combine prices from other checks with amounts you enter. For example, enter `8 ex`, `18 ex / 2` and `0.5 div` on separate lines. Mixed prices require conversion rates for that league. Save your sample, notes and an optional official search link to recall them when checking those rolls again. Clearing session checks leaves saved comparisons intact.
 - **Item filters** shows the base, properties and suggested ranges. For rares, use [Shift+Alt+click in the game](https://www.pathofexile.com/forum/view-thread/3932540) to populate the Market from your item. Review the actual modifiers and select comparable listings. Grimoire does not retrieve live seller offers or send whispers. See the [comparison notes](docs/review-comparables.md).
 
@@ -48,25 +58,27 @@ Press **Ctrl+F6** to open Home on the game display. Press it again to hide the c
 
 - **Home** shows your active Maxroll step, linked supports with completion checks, gear goals, upcoming passives and recent item checks.
 - **Market** lets you browse 24 categories of [poe.ninja](https://poe.ninja/docs/api) estimates, compare trends and convert stacks. Star items in one category and select **Pin to HUD** to follow up to six prices while playing. Choose **Shared price league** to override the default from Exiled Exchange 2, your saved character or Standard. Some leagues have no prices. The app caches categories for an hour and labels stale results.
+- **Exchange** compares what you give and receive, supports mixed payments and offers whole-number lots. **Watchlist** groups your favorites across categories. Open Details to set a target for a particular league, item and variant. The local history chart needs two observed hours and keeps up to seven days of currency observations. It has gaps while the app is closed.
 - **Trade** keeps up to 40 recent item checks for the current session. Save upgrade targets, compare prices and open official PoE 2 listings in your browser. Use EE2 for roll-specific price checks.
 - **Journey → Enable tracking** reads zone changes, level notices and deaths from the local English `Client.txt`. Pin your session to see zone reminders. Confirm levels manually because notices can include party members. The 21 campaign reward checks are manual. The tracker keeps chat text and player names out of session history.
 - **Stash** values currency counts you enter, keeps snapshots for each league and provides copyable searches. It does not sign into your account or read stash tabs.
 
 ### Smart hover and tooltip inspection
 
-Turn on **Inspect** in the companion or **F6** panel. Press **Shift+F8** to inspect the current tooltip and scan visible labels once with local Windows OCR. Moving between recognized names reuses their saved locations for up to 45 seconds. Press again after scrolling or moving the camera. Esc, a click or a target change clears the snapshot.
+The **Smart Hover** control in the companion or **F6** panel enables manual inspection. Press **Shift+F8** to inspect the current tooltip and scan visible labels once with local Windows OCR. Moving between recognized names reuses their saved locations for up to 45 seconds. Press again after scrolling or moving the camera. Esc, a click or a target change clears the snapshot.
 
-In **Settings → Hover**, you can enable **Smart hover** to scan once on the Skills and Passives panel keys. Increase the delay if the panel is still opening during the scan. Optional **Quick inspect** reads one nearby tooltip on an isolated Left Alt tap. The game also receives these keys. Chat tracking relies on Enter and Esc and can lose sync. Disable inspection while typing or sharing sensitive information.
+In **Settings → Hover**, you can enable **Scan on Skills / Passives** to scan once on the Skills and Passives panel keys. Increase the delay if the panel is still opening during the scan. Optional **Quick inspect** reads one nearby tooltip on an isolated Left Alt tap. The game also receives these keys. Chat tracking relies on Enter and Esc and can lose sync. Disable inspection while typing or sharing sensitive information.
 
-- Skills and supports show Maxroll artwork and socket order for your current step. Inspect a support for the skills that use it or a piece of gear for slot priorities. For exact modifiers or stack sizes use `Ctrl+C`, which also works with Inspect off when clipboard checks are enabled.
+- Skills and supports show Maxroll artwork and socket order for your current step. Inspect a support for the skills that use it or a piece of gear for slot priorities. For exact modifiers or stack sizes use `Ctrl+C`, which also works with inspection off when clipboard checks are enabled.
 - **Settings → Hover** controls inspection, build hints, adaptive placement and prices. Placement uses game bounds, Windows scaling, nearby text and open Grimoire windows. Drag the companion to override its default position.
-- The reader keeps crops in memory and matches text locally. Hidden or stylized names can be misread. Only the league and category are needed for price requests. In line with [GGG’s overlay policy](https://www.pathofexile.com/developer/docs#policy), screen and clipboard text reads require a manual inspection, copy or price-check keypress.
+- The reader keeps crops in memory and matches text locally. Hidden or stylized names can be misread. Only the league and category are needed for price requests. [GGG’s overlay rules](https://www.pathofexile.com/developer/docs) limit screen or clipboard reads to one per manual keypress. **Hands-free Auto Hover** is experimental and off by default. Leave it off for live play. It takes additional local screen readings when the pointer rests.
 
 ### 1. Live Skills (`G`) & Passives (`P`) Companion Drawer
 - Automatically opens beside Path of Exile 2's in-game Skills (`G`) or Passive Tree (`P`) panel using passive key-edge detection (only while PoE 2 is foreground and chat-safe).
 - **Skills Mode (`G`):**
   - Selects the matching Maxroll leveling skill step for your character level, with `<` / `>` step controls.
   - Displays Active, Spirit, and Meta skills with ordered **Support Gems (1 → 5)**, attribute colors, support tiers, weapon sets and a Spirit budget where available. Check flagged support restrictions in game, especially when the planner lacks gem data.
+  - Select a skill icon to isolate its links. **Missing** filters by unchecked support gems. Copy a gem in game with the drawer open to see matching skills, including the exact socket order. Choose **All** to restore the list.
   - Click a gem in the companion to check it off. When the same support appears on several skills, each link has its own checkbox. The Build Sheet and Plan shopping list stay synchronized.
 - **Passives Mode (`P`):**
   - Highlights your **Next Notable** and **Next Keystone** (`X pts away`).
@@ -103,7 +115,7 @@ PoE2Grimoire never binds or intercepts Exiled Exchange 2's default hotkeys (`Ctr
 | --- | --- |
 | `F6` | Toggle main PoE2Grimoire overlay panel |
 | `Ctrl+F6` | Open fullscreen Home or hide the fullscreen companion |
-| `Shift+F8` | Inspect the visible English tooltip once when Inspect is enabled |
+| `Shift+F8` | Inspect the visible English tooltip once when tooltip inspection is enabled |
 | `F7` | Toggle floating HUD Pins |
 | `Shift+F6` | Open overlay directly into Quick Search (`Ctrl+K`) |
 | `Ctrl+F7` | Toggle Peek click-through mode (hold Peek key to interact) |
@@ -125,7 +137,7 @@ Use Settings to change overlay shortcuts. Inspect and the numbered tab shortcuts
 - **Zero memory reading:** Never reads or inspects Path of Exile 2 process memory.
 - **Zero game injection:** Never injects DLLs or hooks into Path of Exile 2. (`resources/live/noactivate64.dll` only subclasses PoE2Grimoire's own Electron overlay windows to return `MA_NOACTIVATE` on click so PoE 2 keeps focus and audio.)
 - **Zero automated gameplay or synthetic input:** Never sends keystrokes, mouse clicks, or macros into Path of Exile 2.
-- **Screen reads** are optional and local. Panel shortcuts, Shift+F8 and a configured Left Alt tap can each trigger a single read. Moving the pointer alone never captures a frame.
+- **Screen reads** are optional and local. Panel shortcuts, Shift+F8 and a configured Left Alt tap can each trigger a single read. The experimental dwell option also initiates screen reads on pointer rest. Keep it off during live play.
 - **Passive observation only:** Reads PoE 2's native clipboard output (`Ctrl+C` / `Ctrl+Alt+C` / `Ctrl+D`) via `GetClipboardSequenceNumber()`, observes `G`/`P`/`Esc` key state passively via read-only `GetAsyncKeyState`, and reads Exiled Exchange 2's local `config.json` read-only.
 
 ---
@@ -152,7 +164,12 @@ npm run build
 
 # 6. Package Windows NSIS installer (dist/PoE2Grimoire-Setup-<version>.exe)
 npm run dist
+
+# 7. Verify the installer and player guide ZIP for private sharing
+.\scripts\share.ps1
 ```
+
+The share script builds a Windows ZIP from an explicit file list and verifies the checksum of every archived file. See the [offline field guide](docs/start-here.html) and [0.5.1 checks](docs/verification-0.5.1.md).
 
 ### Project Layout
 

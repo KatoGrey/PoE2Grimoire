@@ -4,9 +4,9 @@
 
 ## 1. Goals & Product Philosophy
 
-PoE2Grimoire adapts the battle-tested Electron + React + TypeScript + `koffi` Win32 overlay architecture of `D4Grimoire` (`C:\Dev\D4Grimoire`) into a native **Path of Exile 2** companion built around PoE 2's actual systems and ToS-safe integrations:
+PoE2Grimoire adapts the battle-tested Electron + React + TypeScript + `koffi` Win32 overlay architecture of `D4Grimoire` (`C:\Dev\D4Grimoire`) into a native **Path of Exile 2** companion built around PoE 2's build and trading systems.
 
-1. **Zero game injection / 100% ToS-safe:** Never reads game memory, never injects DLLs into PoE 2, never sends synthetic keyboard/mouse input into the game. All live intelligence comes from:
+1. **Game interaction.** The app runs outside the game process and sends no synthetic input. [GGG’s guidelines](https://www.pathofexile.com/developer/docs) limit screen and clipboard reads to one per manual keypress. Keep experimental hands-free inspection disabled for live play. Inputs include the following.
    - Passive Windows clipboard inspection (`WM_CLIPBOARDUPDATE` / clipboard watcher) on PoE 2's native `Ctrl+C` / `Ctrl+Alt+C` item/gem copy — which automatically rides alongside Exiled Exchange 2's `Ctrl+D`!
    - Passive `GetAsyncKeyState` read-only edge detection for overlay hotkeys, Peek hold key, and optional in-game panel companions (`G` Skills, `P` Passives).
    - Read-only tailing of PoE 2's official `Client.txt` / `LatestClient.txt` log file.
