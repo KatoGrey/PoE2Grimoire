@@ -156,28 +156,27 @@ export class GameWatcher extends EventEmitter {
     return this.current.cloud === 'detected' || this.current.cloud === 'bound'
   }
 
-  /** Pass only the verified window to the reader, even if focus changes between calls. */
-  streamHandle(): bigint {
-    if (!this.streaming || !this.current.foreground) return 0n
+  /** Single verified Win32 check returning both foreground stream handle and browser flag. */
+  streamTarget(): { hwnd: bigint; browser: boolean } {
+    if (!this.streaming || !this.current.foreground) return { hwnd: 0n, browser: false }
     try {
       const active = this.stream?.confirmed(true)
-      return active && sameRect(active.rect, this.current.gameRect) ? active.hwnd : 0n
+      if (!active || !sameRect(active.rect, this.current.gameRect)) return { hwnd: 0n, browser: false }
+      return { hwnd: active.hwnd, browser: Boolean(this.geForceNowBrowser && active.browser) }
     } catch {
       this.stream?.clear()
-      return 0n
+      return { hwnd: 0n, browser: false }
     }
+  }
+
+  /** Pass only the verified window to the reader, even if focus changes between calls. */
+  streamHandle(): bigint {
+    return this.streamTarget().hwnd
   }
 
   /** True only when the confirmed active foreground stream is a linked browser GeForce NOW window. */
   isBrowserStream(): boolean {
-    if (!this.geForceNowBrowser || !this.streaming || !this.current.foreground) return false
-    try {
-      const active = this.stream?.confirmed(true)
-      return Boolean(active?.browser && sameRect(active.rect, this.current.gameRect))
-    } catch {
-      this.stream?.clear()
-      return false
-    }
+    return this.streamTarget().browser
   }
 
   /** Hotkeys and screen reads must not authorize a stale foreground or stream rectangle. */

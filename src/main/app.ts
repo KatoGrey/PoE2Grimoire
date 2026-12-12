@@ -12,6 +12,7 @@ import {
 import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Inlays } from './live/inlays'
+import { buildPassiveRouteProgress } from './live/ocr-intelligence'
 import { Market, type Category } from './live/market'
 import { ExchangeHistory, listedPrice } from './live/exchange-history'
 import { copiedStack } from '@shared/price'
@@ -87,7 +88,7 @@ import { dataPath, ensureDir, isShots, isTest } from './paths'
 import { adviseForGem } from './poe2/gem-advisor'
 import { evaluateItemVerdict } from './poe2/item-verdict'
 import { checkWaystoneDanger } from './poe2/waystone-check'
-import { normalizeSettings, patchSettings } from './settings'
+import { cycleHoverInlay, normalizeSettings, patchSettings } from './settings'
 import { JsonStore } from './store'
 import { createTray, type TrayHandle } from './tray'
 import { installBlocker } from './web/blocker'
@@ -586,6 +587,7 @@ export class PoE2GrimoireApp {
       hwnd:()=>this.watcher?.streamHandle()??0n,
       cloud:()=>this.game.cloud==='bound'||this.game.cloud==='detected',
       cloudBrowser:()=>Boolean(this.settings.geForceNowBrowser && this.watcher?.isBrowserStream()),
+      stream:()=>this.watcher?.streamTarget() ?? { hwnd: 0n, browser: false },
       inspectHeld: () => !!this.win32?.keyDown(0x10) && !!this.win32?.keyDown(0x77),
       busy: () => [0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x5b, 0x5c].some((vk) => !!this.win32?.keyDown(vk)),
       keys:()=>{
@@ -612,7 +614,17 @@ export class PoE2GrimoireApp {
         const ctx = this.currentBuildContext()
         if (!ctx) return { state, gear: [] }
         const { entry, sheet } = ctx
+        const char = this.characterStore.value
         const tree = this.passiveTree(entry.key, sheet.variantIndex)
+        const passiveProgress = tree
+          ? buildPassiveRouteProgress(
+              tree,
+              char.level,
+              entry.passiveBonus,
+              entry.passiveMarkers?.[sheet.variantIndex],
+              entry.ascendancyMarkers?.[sheet.variantIndex]
+            )
+          : undefined
         const anointPassiveName = sheet.gear.find((g) => g.slot === 'Amulet')?.anoint?.passiveName
         return {
           state,
@@ -620,8 +632,9 @@ export class PoE2GrimoireApp {
           sheet,
           tree,
           markerOrder: state.passivePosition?.order ?? 0,
+          passiveProgress,
           anointPassiveName,
-          characterLevel: this.characterStore.value.level,
+          characterLevel: char.level,
           stepIndex: entry.skillStep,
           checkedGems: entry.checkedGems,
           ee2Rules: this.ee2Status.config?.mapStats
@@ -2246,7 +2259,8 @@ export class PoE2GrimoireApp {
     this.handle('inlay:toggle', (feature) => {
       if (feature !== 'hover' && feature !== 'prices') return
       this.settingsStore.update((s) => ({
-        ...s, inlay: { ...s.inlay, [feature]: !s.inlay[feature] }
+        ...s,
+        inlay: feature === 'hover' ? cycleHoverInlay(s.inlay) : { ...s.inlay, prices: !s.inlay.prices }
       }))
       if (this.activeBubble) this.dismissBubble()
       this.configureInlays()

@@ -520,4 +520,205 @@ describe('Hands-free auto smart hover (dwell mode)', () => {
       vi.useRealTimers()
     }
   })
+
+  it('latches fatal helper exit/error and timeout so dwell never respawns in a loop or overwrites error status', async () => {
+    const h = setupDwell({ dwellMs: 200 })
+    try {
+      await vi.advanceTimersByTimeAsync(240)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.readCmd()).toBe('read\n')
+
+      // Simulate TooltipReader.exe exiting with an error (e.g. missing English OCR)
+      h.child.emit('exit', 2)
+      expect(h.status).toHaveBeenLastCalledWith('Reader unavailable · check English OCR')
+
+      // Move cursor and dwell repeatedly — must NEVER respawn or overwrite the error status!
+      h.state.pointer = { x: 600, y: 400 }
+      await vi.advanceTimersByTimeAsync(2000)
+      h.state.pointer = { x: 750, y: 420 }
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.status).toHaveBeenLastCalledWith('Reader unavailable · check English OCR')
+
+      // Even clear() must not overwrite the latched failure status back to Auto hover · Ready
+      h.reader.clear()
+      expect(h.status).toHaveBeenLastCalledWith('Reader unavailable · check English OCR')
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('latches timeout so dwell stops auto-respawning until an explicit manual retry', async () => {
+    const h = setupDwell({ dwellMs: 200 })
+    try {
+      await vi.advanceTimersByTimeAsync(240)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.readCmd()).toBe('read\n')
+
+      // Helper hangs > 6000ms -> timeout kills helper and latches failure
+      await vi.advanceTimersByTimeAsync(6200)
+      expect(h.child.kill).toHaveBeenCalledTimes(1)
+      expect(h.status).toHaveBeenLastCalledWith('Reader timed out')
+
+      // Moving & dwelling must NOT respawn
+      h.state.pointer = { x: 640, y: 420 }
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.status).toHaveBeenLastCalledWith('Reader timed out')
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels in-flight non-viewport dwell reads logically on click without killing helper, and drops busy responses', async () => {
+    const h = setupDwell({ dwellMs: 200 })
+    try {
+      await vi.advanceTimersByTimeAsync(240)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.readCmd()).toBe('read\n')
+
+      // User clicks while dwell OCR is in flight -> keys.cancel = true
+      h.state.keys.cancel = true
+      await vi.advanceTimersByTimeAsync(40)
+      expect(h.child.kill).not.toHaveBeenCalled()
+      h.state.keys.cancel = false
+
+      // Stale stdout arrives -> ignored cleanly; warm process stays alive and lastDwellAnchor preserved
+      h.respond([{ text: 'Divine Orb', x: 460, y: 360, width: 120, height: 18 }])
+      expect(h.accept).not.toHaveBeenCalled()
+
+      // Staying at same spot after click does NOT loop-rescan
+      await vi.advanceTimersByTimeAsync(600)
+      expect(h.readCmd()).toBeUndefined()
+
+      // Moving > 14px away triggers next read on the SAME warm child (no respawn!)
+      h.state.pointer = { x: 580, y: 400 }
+      await vi.advanceTimersByTimeAsync(260)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.readCmd()).toBe('read\n')
+
+      // If user becomes busy (modifier/click held) before OCR returns, drop the stale dwell result
+      h.state.busy = true
+      h.respond([{ text: 'Chaos Orb', x: 540, y: 360, width: 120, height: 18 }])
+      expect(h.accept).not.toHaveBeenCalled()
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not let a distant Uncut Gem or Waystone hijack a closer hovered item under cursor', async () => {
+    vi.useFakeTimers()
+    env.spawn.mockReset()
+    const input = new PassThrough()
+    const output = new PassThrough()
+    env.spawn.mockReturnValue(
+      Object.assign(new EventEmitter(), {
+        stdin: input,
+        stdout: output,
+        stderr: new PassThrough(),
+        kill: vi.fn()
+      })
+    )
+    const show = vi.fn()
+    const data = new GameDataStore('unused')
+    const sheet = {
+      key: 'guide:arc',
+      title: 'Arc',
+      className: 'Sorceress',
+      level: 80,
+      variantIndex: 0,
+      variantName: 'Endgame',
+      variants: [{ index: 0, name: 'Endgame' }],
+      lootfilterLinks: [],
+      skillSteps: [
+        {
+          index: 0,
+          name: 'Act 3',
+          totalSpirit: 0,
+          groups: [
+            {
+              id: '0:0:arc',
+              weaponSet: 'both' as const,
+              active: { id: 'arc', name: 'Arc', kind: 'active' as const, attribute: 'int' as const },
+              supports: []
+            }
+          ]
+        }
+      ],
+      duplicateSupports: {},
+      rotations: [],
+      gear: [],
+      jewels: [],
+      spiritBudget: { total: 100, reserved: 0 },
+      passivesSummary: {
+        totalPoints: 10,
+        ascendancyPoints: 0,
+        weaponSet1Points: 0,
+        weaponSet2Points: 0,
+        keystones: [],
+        notables: [],
+        attributePicks: { str: 0, dex: 0, int: 0 }
+      },
+      atlasNodes: [],
+      questRewards: [],
+      shoppingList: {
+        uncutSkillGems: [],
+        uncutSpiritGems: [],
+        uncutSupportGems: [],
+        uniques: [],
+        runes: [],
+        emotions: [],
+        rareBases: []
+      },
+      notes: {},
+      warnings: []
+    }
+    const runner = new Inlays('fixture', data, {
+      game: () => ({ x: 0, y: 0, width: 1600, height: 900 }),
+      available: () => true,
+      inspectHeld: () => false,
+      busy: () => false,
+      cloud: () => false,
+      hwnd: () => 0n,
+      keys: () => ({ skills: false, cancel: false }),
+      avoid: () => [],
+      current: () => null,
+      build: () => ({ state: {} as CompanionState, gear: [], sheet }),
+      show,
+      hide: vi.fn(),
+      changed: vi.fn()
+    })
+    vi.spyOn(runner.market, 'leagues').mockResolvedValue(['Standard'])
+    vi.spyOn(runner.market, 'load').mockImplementation(async (_, category) => {
+      if (category === 'Currency') {
+        return new Map([['divineorb', { name: 'Divine Orb', unit: 'exalted', low: 80, high: 80 }]])
+      }
+      return new Map()
+    })
+    try {
+      env.pointer = { x: 500, y: 400 }
+      runner.configure(
+        normalizeSettings({ inlay: { hover: true, autoHover: true, dwellMs: 200, prices: true } }).inlay,
+        'Standard'
+      )
+      await vi.advanceTimersByTimeAsync(900)
+      expect(input.read()?.toString()).toBe('read\n')
+      // Divine Orb is right under cursor (500, 400); Uncut Support Gem is 320px away at (120, 120)
+      output.write(
+        JSON.stringify([
+          { x: 100, y: 120, width: 170, height: 20, text: 'Uncut Support Gem' },
+          { x: 120, y: 146, width: 80, height: 16, text: 'Tier: 2' },
+          { x: 450, y: 390, width: 120, height: 20, text: 'Divine Orb' }
+        ]) + '\n'
+      )
+      expect(show).toHaveBeenCalledTimes(1)
+      expect(show.mock.calls[0][2].name).toBe('Divine Orb')
+    } finally {
+      runner.stop()
+      vi.useRealTimers()
+    }
+  })
 })

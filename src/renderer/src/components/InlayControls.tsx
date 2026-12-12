@@ -5,13 +5,13 @@ export function InlayControls({ state, openSettings }: { state: AppState; openSe
   const { settings, ee2 } = state
   const league = state.inlayStatus?.league || settings.inlay.league || ee2.config?.leagueId || 'Standard'
   const hoverOn = settings.inlay.hover
-  const autoOn = hoverOn && settings.inlay.autoHover !== false
+  const autoOn = hoverOn && Boolean(settings.inlay.autoHover)
   const hoverModeLabel = !hoverOn ? 'Off' : autoOn ? 'Auto' : 'Shift+F8'
   const hoverTooltip = autoOn
-    ? 'Hands-free Auto Smart Hover is active. Rest cursor on items, gems, waystones, or passive nodes for instant hints. Click to pause.'
+    ? 'Hands-free Auto Smart Hover is active. Click to switch to Shift+F8 hotkey mode (cycles Auto → Shift+F8 → Off).'
     : hoverOn
-      ? 'Shift+F8 reads the game once. Hover visible names for hints. Switch to Hands-free Auto Hover in Settings.'
-      : 'Smart Hover is off. Click to enable on-hover tooltip hints and prices.'
+      ? 'Shift+F8 hotkey mode is active. Click to turn Smart Hover off (cycles Auto → Shift+F8 → Off).'
+      : 'Smart Hover is off. Click to enable Hands-free Auto Smart Hover (cycles Auto → Shift+F8 → Off).'
   return (
     <div className="inlay-strip">
       <button

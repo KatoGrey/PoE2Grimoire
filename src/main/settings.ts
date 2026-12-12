@@ -172,3 +172,14 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
     ee2: { ...current.ee2, ...(patch.ee2 ?? {}) }
   })
 }
+
+/** Cycle Smart Hover cleanly: Off -> Auto -> Shift+F8 -> Off. */
+export function cycleHoverInlay(inlay: Settings['inlay']): Settings['inlay'] {
+  if (!inlay.hover) {
+    return { ...inlay, hover: true, autoHover: true }
+  }
+  if (inlay.autoHover === true) {
+    return { ...inlay, hover: true, autoHover: false }
+  }
+  return { ...inlay, hover: false }
+}

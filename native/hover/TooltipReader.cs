@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
@@ -22,7 +23,39 @@ class TooltipReader {
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr mode);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder s, int n);
     static readonly JavaScriptSerializer JSON = new JavaScriptSerializer();
+    static readonly Regex BrowserSuffixRx = new Regex(
+        @"(?: and \d+ more pages?)?(?: [-|–—] (?:Personal|Work|Profile \d+|InPrivate|Guest))? [-|–—] (?:Google Chrome(?: (?:Beta|Dev|Canary))?|Microsoft Edge(?: (?:Beta|Dev|Canary))?|Brave|Opera(?: GX)?|Mozilla Firefox|Firefox)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex BrandRx = new Regex(
+        @"^(?:nvidia )?geforce ?now(?: streaming)?$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex BrandMentionRx = new Regex(
+        @"geforce ?now",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex GameRx = new Regex(
+        @"^path of exile 2(?: \((?:steam|epic games|grinding gear games)\))?$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex CaptionSplitRx = new Regex(
+        @" (?:on|sur|auf|en|su|via|[-|–—]) ",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex MultiSpaceRx = new Regex(@"\s+", RegexOptions.Compiled);
     static OcrEngine engine;
+
+    static string NormalizeCaption(string raw) {
+        string cleaned = raw.Replace("\u2122", "").Replace("\u00ae", "").Replace("\u200b", "").Trim();
+        return MultiSpaceRx.Replace(cleaned, " ");
+    }
+
+    static bool IsValidStreamCaption(string rawTitle, bool allowBrowser) {
+        string norm = NormalizeCaption(rawTitle);
+        string check = allowBrowser ? BrowserSuffixRx.Replace(norm, "").Trim() : norm;
+        if (allowBrowser && !BrandMentionRx.IsMatch(check)) return false;
+        if (BrandRx.IsMatch(check) || GameRx.IsMatch(check)) return true;
+        string[] parts = CaptionSplitRx.Split(check);
+        if (parts.Length != 2) return false;
+        return (GameRx.IsMatch(parts[0]) && BrandRx.IsMatch(parts[1])) ||
+               (BrandRx.IsMatch(parts[0]) && GameRx.IsMatch(parts[1]));
+    }
 
     static bool IsBrowserProcess(string exe) {
         return exe.Equals("chrome",StringComparison.OrdinalIgnoreCase) ||
@@ -37,27 +70,28 @@ class TooltipReader {
         if (GetWindowThreadProcessId(window,out pid) == 0 || pid <= 0) return false;
         using (var process = System.Diagnostics.Process.GetProcessById(pid)) {
             string exe = process.ProcessName;
-            if (exe.Equals("GeForceNOW",StringComparison.OrdinalIgnoreCase) ||
-                exe.Equals("GeForceNOWStreamer",StringComparison.OrdinalIgnoreCase)) return true;
-            return allowBrowser && IsBrowserProcess(exe);
+            // stream-browser strictly allows browser processes only; stream strictly allows native GFN only.
+            if (allowBrowser) return IsBrowserProcess(exe);
+            return exe.Equals("GeForceNOW",StringComparison.OrdinalIgnoreCase) ||
+                exe.Equals("GeForceNOWStreamer",StringComparison.OrdinalIgnoreCase);
         }
     }
 
     static Rectangle GameBounds(IntPtr window, IntPtr stream, bool allowBrowser, ref string expectedTitle) {
         if (window == IntPtr.Zero || GetForegroundWindow() != window) return Rectangle.Empty;
         // The main process authorizes a specific streaming window. Browser windows are
-        // accepted only when explicitly requested via stream-browser and titled GeForce NOW.
+        // accepted only when explicitly requested via stream-browser with a valid whole GeForce NOW caption.
         if (stream != IntPtr.Zero && (window != stream || !IsStreamClient(window,allowBrowser))) return Rectangle.Empty;
         var title = new StringBuilder(256);
-        GetWindowText(window,title,title.Capacity);
+        int len = GetWindowText(window,title,title.Capacity);
+        if (len <= 0 || len >= title.Capacity - 1) return Rectangle.Empty;
         string titleText = title.ToString();
-        if (stream != IntPtr.Zero && allowBrowser &&
-            titleText.IndexOf("GeForce NOW",StringComparison.OrdinalIgnoreCase) < 0) return Rectangle.Empty;
+        if (stream != IntPtr.Zero && !IsValidStreamCaption(titleText,allowBrowser)) return Rectangle.Empty;
         if (expectedTitle == null) expectedTitle = titleText;
         Rect client;
         Point origin = Point.Empty;
         if(titleText != expectedTitle || !GetClientRect(window,out client) ||
-            !ClientToScreen(window,ref origin) || client.B < 270) return Rectangle.Empty;
+            !ClientToScreen(window,ref origin) || client.R < 480 || client.B < 270) return Rectangle.Empty;
         return new Rectangle(origin.X,origin.Y,client.R,client.B);
     }
 

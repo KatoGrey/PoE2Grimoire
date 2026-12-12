@@ -1,6 +1,7 @@
 // Pure OCR tooltip intelligence for Path of Exile 2 (Uncut Gems, Waystones, Passive Tree, Rare Gear).
 // Zero Electron or Node runtime imports so it can be shared and tested anywhere.
 
+import { passiveRoute } from '@shared/passive-route'
 import type {
   Ee2MapStat,
   InlayHint,
@@ -20,7 +21,7 @@ import { checkWaystoneDanger } from '../poe2/waystone-check'
 import { stackLabel, type Box, type Point, type TextLine } from './hover'
 import { marketKey } from './market'
 
-const MAX_TOOLTIP_CURSOR_DIST = 650
+const MAX_SPECIALIZED_CURSOR_DIST = 220
 
 const ROMAN_LEVEL: Record<string, number> = {
   i: 1,
@@ -34,15 +35,69 @@ const TRAILING_MOD_TAG_RE =
   /\s*\((?:augmented|implicit|enchant|rune|fractured|desecrated|crafted|unmet|scourged|unscalable|fire|cold|lightning|chaos|physical)\)\s*$/i
 
 const NON_MOD_METADATA_RE =
-  /^(?:(?:item\s+class|rarity|item\s+level|requirements?|quality(?:\s*\([^)]+\))?|sockets?|stack\s+size|waystone\s+tier|waystone\s+drop\s+chance|monster\s+level|revives?\s+available|item\s+quantity|item\s+rarity|monster\s+pack\s+size|physical\s+damage|elemental\s+damage|chaos\s+damage|armour|evasion(?:\s+rating)?|energy\s+shield|block\s+chance|chance\s+to\s+block|attacks\s+per\s+second|critical\s+(?:hit|strike)\s+chance|weapon\s+range|spirit|reservation|cost(?:\s+multiplier)?|charm\s+slots)\s*:|(?:requires?\s+level|requires?\s*:|recovers\s+|consumes\s+|lasts\s+|can\s+be\s+used\s+in|right\s+click|left\s+click|shift\s+click|place\s+into|travel\s+to|cannot\s+use\s+this\s+item|hold\s+alt|click\s+to)|(?:corrupted|unidentified|mirrored)$)/i
+  /^(?:(?:item\s+class|rarity|item\s+level|requirements?|quality(?:\s*\([^)]+\))?|sockets?|stack\s+size|waystone\s+tier|waystone\s+drop\s+chance|monster\s+level|area\s+level|revives?\s+available|item\s+quantity|item\s+rarity|monster\s+pack\s+size|magic\s+monsters|rare\s+monsters|delirium|physical\s+damage|elemental\s+damage|fire\s+damage|cold\s+damage|lightning\s+damage|chaos\s+damage|armour|evasion(?:\s+rating)?|energy\s+shield|block\s+chance|chance\s+to\s+block|attacks\s+per\s+second|critical\s+(?:hit|strike)\s+chance|weapon\s+range|reload\s+time|spirit|reservation|cost(?:\s+multiplier)?|cast\s+time|attack\s+time|charm\s+slots|note)\s*:|(?:requires?\s+level|requires?\s*:|recovers\s+|consumes\s+|lasts\s+|can\s+be\s+used\s+in|waystones?\s+can\s+only\s+be\s+used\s+once|right\s+click|left\s+click|shift\s+click|place\s+into|travel\s+to|cannot\s+use\s+this\s+item|hold\s+alt|click\s+to)|(?:corrupted|unidentified|mirrored)$)/i
+
+const WAYSTONE_BODY_EVIDENCE_RE =
+  /^(?:(?:waystone\s+tier|waystone\s+drop\s+chance|item\s+level|area\s+level|monster\s+level|revives?\s+available|item\s+quantity|item\s+rarity|monster\s+pack\s+size|magic\s+monsters|rare\s+monsters|delirium)\s*:|waystones?\s+can\s+only\s+be\s+used\s+once|(?:corrupted|unidentified|mirrored)$)/i
+
+const ITEM_OR_GEM_TOOLTIP_RE =
+  /^(?:item\s+level|item\s+class|rarity|quality(?:\s*\([^)]+\))?|cost(?:\s+multiplier)?|cast\s+time|attack\s+time|stack\s+size|waystone\s+tier|waystone\s+drop\s+chance|area\s+level|physical\s+damage|elemental\s+damage|fire\s+damage|cold\s+damage|lightning\s+damage|chaos\s+damage|armour|evasion(?:\s+rating)?|energy\s+shield|attacks\s+per\s+second|critical\s+(?:hit|strike)\s+chance|reload\s+time|sockets?|requirements?)\s*:|^requires?\s+level\b/i
 
 const PASSIVE_STAT_HINT_RE =
-  /(?:[+-]?\d+%?.*\b(?:increased|more|reduced|less|to\b|chance|gain|damage|life|mana|energy\s+shield|armour|evasion|resistance|speed|critical|spirit|skill|ailment|block|stun|leech|recoup|regenerat|curse|minion|aura|flask|charm|attribute|strength|dexterity|intelligence|accuracy|range|area|radius|projectile|duration|cooldown|effect|penetration|armour\s+break|exposure|shock|ignite|chill|freeze|bleed|poison|electrocute)|\b(?:notable|keystone|ascendancy|allocated|unallocated|distilled|anoint|cannot\s+be|always|instead|ignore|taken\s+from|counts?\s+as|converted\s+to)\b)/i
+  /(?:[+-]?\d+%?.*\b(?:increased|more|reduced|less|to\b|chance|gain|damage|life|mana|energy\s+shield|armour|evasion|resistance|speed|critical|spirit|skill|ailment|block|stun|leech|recoup|regenerat|curse|minion|aura|flask|charm|attribute|strength|dexterity|intelligence|accuracy|range|area|radius|projectile|duration|cooldown|effect|penetration|armour\s+break|exposure|shock|ignite|chill|freeze|bleed|poison|electrocute)|\b(?:notable|keystone|ascendancy|allocated|unallocated|distilled|anoint|cannot\s+be|always|instead|ignore|taken\s+from|counts?\s+as|converted\s+to|arcane\s+surge|onslaught|tailwind|rage)\b)/i
+
+const PASSIVE_STOPWORDS = new Set([
+  'with',
+  'from',
+  'your',
+  'that',
+  'this',
+  'have',
+  'more',
+  'less',
+  'when',
+  'while',
+  'into',
+  'over',
+  'than',
+  'also',
+  'each',
+  'only',
+  'been',
+  'they',
+  'them',
+  'their',
+  'will'
+])
+
+const DANGLING_MOD_END_RE =
+  /\b(?:of|as|to|cannot|have|with|from|and|or|by|in|on|per|deal|gain|less|more|increased|reduced|extra|all|maximum|minimum|additional|fire|cold|lightning|chaos|physical|elemental|non-chaos|attack|spell|minion|melee|projectile|critical|chance)$/i
+
+const NUMERIC_ALLOW_END_RE = /\b(?:deal|gain|reflect|penetrates|have|are|with|of|to|for|by)$/i
+
+export interface PassiveLaneProgress {
+  doneIds: Set<number>
+  orderById: Map<number, number>
+  stepsAwayById: Map<number, number>
+  currentOrder: number
+}
+
+export interface PassiveRouteProgress {
+  main: PassiveLaneProgress
+  ascendancy: PassiveLaneProgress
+}
+
+export interface MatchPassiveNodeOptions {
+  progress?: PassiveRouteProgress
+  cachedLabelOnly?: boolean
+}
 
 export interface OcrUncutGemMatch {
   entry: ParsedUncutGem
+  levelKnown: boolean
   title: TextLine
   bodyLines: TextLine[]
+  distance: number
 }
 
 export interface OcrWaystoneResult {
@@ -50,12 +105,14 @@ export interface OcrWaystoneResult {
   verdict: WaystoneVerdict
   waystone: ParsedWaystone
   title: TextLine
+  distance: number
 }
 
 export interface OcrPassiveNodeResult {
   hint: InlayHint
   node: PassiveNodeView
   title: TextLine
+  distance: number
 }
 
 export interface OcrGearModEvaluation {
@@ -73,12 +130,31 @@ function distToBox(cursor: Point, box: Box): number {
   return Math.hypot(dx, dy)
 }
 
-/** Collect OCR lines that sit inside the tooltip column below a detected header line. */
+function unionBoxes(title: TextLine, bodyLines: TextLine[]): Box {
+  let minX = title.x
+  let minY = title.y
+  let maxX = title.x + title.width
+  let maxY = title.y + title.height
+  for (const l of bodyLines) {
+    if (l.x < minX) minX = l.x
+    if (l.y < minY) minY = l.y
+    if (l.x + l.width > maxX) maxX = l.x + l.width
+    if (l.y + l.height > maxY) maxY = l.y + l.height
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+}
+
+/**
+ * Collect OCR lines that sit inside the tooltip column below a detected header line.
+ * Stops at a large vertical gap so stray UI or ground labels below a short tooltip never leak in.
+ */
 export function collectTooltipBodyLines(title: TextLine, lines: TextLine[]): TextLine[] {
   const cx = title.x + title.width / 2
   const halfW = Math.max(title.width * 1.45, title.height * 16, 260)
   const maxDown = Math.max(title.height * 30, 560)
-  return lines
+  const maxGap = Math.max(48, title.height * 2.6)
+
+  const candidates = lines
     .filter((l) => {
       if (l === title) return false
       if (l.y < title.y + title.height * 0.25 || l.y > title.y + maxDown) return false
@@ -86,6 +162,15 @@ export function collectTooltipBodyLines(title: TextLine, lines: TextLine[]): Tex
       return Math.abs(lcx - cx) <= halfW
     })
     .sort((a, b) => a.y - b.y || a.x - b.x)
+
+  const collected: TextLine[] = []
+  let prevBottom = title.y + title.height
+  for (const l of candidates) {
+    if (l.y - prevBottom > maxGap) break
+    collected.push(l)
+    prevBottom = Math.max(prevBottom, l.y + l.height)
+  }
+  return collected
 }
 
 function parseTierOrLevelNumber(raw: string): number | undefined {
@@ -120,46 +205,70 @@ function shortPriorityLabel(stat: PriorityStat): string {
   return cleaned || stat.label.trim()
 }
 
+function shouldJoinWrappedLine(prevText: string, currText: string, prevBox?: Box, currBox?: Box): boolean {
+  if (prevBox && currBox) {
+    const gap = currBox.y - (prevBox.y + prevBox.height)
+    if (gap > Math.max(prevBox.height, currBox.height) * 1.45) return false
+  }
+  if (/^[a-z]/.test(currText)) return true
+  if (!DANGLING_MOD_END_RE.test(prevText)) return false
+  if (/^[+-]\d/.test(currText)) return false
+  if (/^\d/.test(currText) && !NUMERIC_ALLOW_END_RE.test(prevText)) return false
+  return true
+}
+
 /* ------------------------------------------------------------------ */
 /* 1. Uncut Gem OCR Parser & Hint Builder                              */
 /* ------------------------------------------------------------------ */
 
 const UNCUT_TITLE_RE =
-  /^uncut\s+(skill|support|spirit)\s+gem(?:\s+(?:\(?(?:level|lv\.?|tier)\s*:?\s*(\d{1,2}|i{1,3})\)?|(i{1,3})))?$/i
+  /^uncut\s+(skill|support|spirit)\s+gem(?:\s+(?:\(?(?:level|lv\.?|tier)\s*:?\s*(\d{1,2}|iv|i{1,3}|v)\)?|(iv|i{1,3}|v)))?$/i
 
 const UNCUT_BODY_LEVEL_RE =
-  /^(?:(?:gem|support)\s+)?(?:level|lv\.?|tier)\s*:?\s*(\d{1,2}|i{1,3})(?:\s*\([^)]*\))?$|^\(\s*(?:level|lv\.?|tier)\s*:?\s*(\d{1,2}|i{1,3})\s*\)$/i
+  /^(?:(?:gem|support)\s+)?(?:level|lv\.?|tier)\s*:?\s*(\d{1,2}|iv|i{1,3}|v)(?:\s*\([^)]*\))?$|^\(\s*(?:level|lv\.?|tier)\s*:?\s*(\d{1,2}|iv|i{1,3}|v)\s*\)$/i
 
 /**
  * Detect an Uncut Skill / Support / Spirit Gem tooltip near the cursor and extract
- * its gem level (1..20) or support tier (1..3) without confusing it with Item Level.
+ * its gem level (1..20) or support tier (1..3) without confusing it with Item Level
+ * or Requirements Level lines.
  */
 export function parseOcrUncutGem(lines: TextLine[], cursor: Point): OcrUncutGemMatch | null {
-  let best: { title: TextLine; uncutKind: ParsedUncutGem['uncutKind']; inlineLevel?: number; dist: number } | undefined
+  let best:
+    | {
+        title: TextLine
+        bodyLines: TextLine[]
+        uncutKind: ParsedUncutGem['uncutKind']
+        inlineLevel?: number
+        distance: number
+      }
+    | undefined
 
   for (const l of lines) {
     const stripped = stackLabel(l.text)?.name ?? l.text.trim()
     const normalized = stripped.replace(/\s+/g, ' ').trim()
     const m = UNCUT_TITLE_RE.exec(normalized)
     if (!m) continue
-    const dist = distToBox(cursor, l)
-    if (dist > MAX_TOOLTIP_CURSOR_DIST) continue
+    const bodyLines = collectTooltipBodyLines(l, lines)
+    const distance = distToBox(cursor, unionBoxes(l, bodyLines))
+    if (distance > MAX_SPECIALIZED_CURSOR_DIST) continue
     const uncutKind = m[1].toLowerCase() as ParsedUncutGem['uncutKind']
     const inlineLevel = parseTierOrLevelNumber(m[2] ?? m[3] ?? '')
-    if (!best || dist < best.dist) {
-      best = { title: l, uncutKind, inlineLevel, dist }
+    if (!best || distance < best.distance) {
+      best = { title: l, bodyLines, uncutKind, inlineLevel, distance }
     }
   }
 
   if (!best) return null
 
-  const bodyLines = collectTooltipBodyLines(best.title, lines)
+  const { title, bodyLines } = best
   let extractedLevel = best.inlineLevel
 
   if (extractedLevel === undefined) {
     for (const body of bodyLines) {
       const text = body.text.trim().replace(/\s+/g, ' ')
-      if (/^item\s+level\b/i.test(text) || /^requires?\s+level\b/i.test(text)) continue
+      // Stop before Requirements block so character Level requirements are never read as gem level.
+      if (/^requirements?\b/i.test(text) || /^requires?\s+level\b/i.test(text)) break
+      if (/^item\s+level\b/i.test(text)) continue
       const lm = UNCUT_BODY_LEVEL_RE.exec(text)
       if (!lm) continue
       const parsed = parseTierOrLevelNumber(lm[1] ?? lm[2] ?? '')
@@ -170,6 +279,7 @@ export function parseOcrUncutGem(lines: TextLine[], cursor: Point): OcrUncutGemM
     }
   }
 
+  const levelKnown = extractedLevel !== undefined
   const level = clampUncutLevel(best.uncutKind, extractedLevel)
   const displayKind =
     best.uncutKind === 'support' ? 'Support' : best.uncutKind === 'spirit' ? 'Spirit' : 'Skill'
@@ -177,13 +287,13 @@ export function parseOcrUncutGem(lines: TextLine[], cursor: Point): OcrUncutGemM
 
   const entry: ParsedUncutGem = {
     kind: 'uncut_gem',
-    raw: [best.title.text, ...bodyLines.map((b) => b.text)].join('\n'),
+    raw: [title.text, ...bodyLines.map((b) => b.text)].join('\n'),
     name,
     uncutKind: best.uncutKind,
     level
   }
 
-  return { entry, title: best.title, bodyLines }
+  return { entry, levelKnown, title, bodyLines, distance: best.distance }
 }
 
 /** Turn a parsed OCR Uncut Gem match into an InlayHint backed by `adviseForGem`. */
@@ -192,7 +302,18 @@ export function buildOcrUncutGemHint(
   sheet: Poe2BuildSheet,
   opts: GemAdvisorOptions
 ): InlayHint {
-  const { entry } = match
+  const { entry, levelKnown } = match
+  const icon = opts.lookup.itemBase(entry.name).icon
+
+  if (!levelKnown) {
+    return {
+      name: entry.name,
+      caption: `${entry.name} · Hover tooltip for level`,
+      ...(icon ? { icon } : {}),
+      detail: 'Hover the full tooltip so the gem level or tier is visible.'
+    }
+  }
+
   const advice = adviseForGem(entry, sheet, opts)
   const title =
     entry.uncutKind === 'support'
@@ -229,12 +350,12 @@ export function buildOcrUncutGemHint(
     socket: i + 1
   }))
 
-  const icon = opts.lookup.itemBase(entry.name).icon ?? top[0]?.icon
+  const resolvedIcon = icon ?? top[0]?.icon
 
   return {
     name: title,
     caption,
-    ...(icon ? { icon } : {}),
+    ...(resolvedIcon ? { icon: resolvedIcon } : {}),
     ...(tone ? { tone } : {}),
     ...(links.length > 0 ? { links } : {}),
     ...(detail ? { detail } : {})
@@ -258,7 +379,9 @@ export function parseOcrWaystone(
   sheet: Poe2BuildSheet,
   ee2Rules?: Ee2MapStat[]
 ): OcrWaystoneResult | null {
-  let best: { title: TextLine; tier: number; dist: number; isHeader: boolean } | undefined
+  let best:
+    | { title: TextLine; bodyLines: TextLine[]; tier: number; distance: number; isHeader: boolean }
+    | undefined
 
   for (const l of lines) {
     const text = l.text.trim().replace(/\s+/g, ' ')
@@ -268,43 +391,77 @@ export function parseOcrWaystone(
     if (!m) continue
     const tier = Number.parseInt(m[1], 10)
     if (!Number.isFinite(tier) || tier < 1 || tier > 30) continue
-    const dist = distToBox(cursor, l)
-    if (dist > MAX_TOOLTIP_CURSOR_DIST) continue
+    const bodyLines = collectTooltipBodyLines(l, lines)
+    const distance = distToBox(cursor, unionBoxes(l, bodyLines))
+    if (distance > MAX_SPECIALIZED_CURSOR_DIST) continue
     const isHeader = Boolean(headerMatch)
-    // Prefer the Waystone (Tier N) header line over the Waystone Tier: N property line
-    // when both belong to the same tooltip.
     if (
       !best ||
-      (isHeader && !best.isHeader && Math.abs(dist - best.dist) < 120) ||
-      (isHeader === best.isHeader && dist < best.dist) ||
-      dist + 120 < best.dist
+      (isHeader && !best.isHeader && Math.abs(distance - best.distance) < 120) ||
+      (isHeader === best.isHeader && distance < best.distance) ||
+      distance + 120 < best.distance
     ) {
-      best = { title: l, tier, dist, isHeader }
+      best = { title: l, bodyLines, tier, distance, isHeader }
     }
   }
 
   if (!best) return null
 
-  const bodyLines = collectTooltipBodyLines(best.title, lines)
+  const { title, bodyLines, tier, distance, isHeader } = best
+  const name = `Waystone (Tier ${tier})`
+  const unidentified = bodyLines.some((b) => /^unidentified$/i.test(b.text.trim()))
+
+  if (unidentified) {
+    const waystone: ParsedWaystone = {
+      kind: 'waystone',
+      raw: [title.text, ...bodyLines.map((b) => b.text)].join('\n'),
+      name,
+      baseType: name,
+      rarity: 'rare',
+      tier,
+      corrupted: bodyLines.some((b) => /^corrupted$/i.test(b.text.trim())),
+      mods: []
+    }
+    const verdict = checkWaystoneDanger(waystone, sheet, ee2Rules)
+    return {
+      hint: {
+        name,
+        caption: `UNIDENTIFIED · Tier ${tier}`,
+        tone: 'warn',
+        detail: 'Identify this Waystone before checking danger mods'
+      },
+      verdict,
+      waystone,
+      title,
+      distance
+    }
+  }
+
+  let hasBodyEvidence = !isHeader
   const mods: string[] = []
   let prevLine: TextLine | undefined
 
   for (const bl of bodyLines) {
     const cleaned = cleanOcrModLine(bl.text)
-    if (cleaned.length < 6) continue
-    if (WAYSTONE_TITLE_RE.test(cleaned) || WAYSTONE_TIER_LINE_RE.test(cleaned)) continue
+    if (cleaned.length < 4) continue
+    if (WAYSTONE_BODY_EVIDENCE_RE.test(cleaned)) {
+      hasBodyEvidence = true
+      prevLine = undefined
+      continue
+    }
+    if (WAYSTONE_TITLE_RE.test(cleaned) || WAYSTONE_TIER_LINE_RE.test(cleaned)) {
+      hasBodyEvidence = true
+      prevLine = undefined
+      continue
+    }
     if (NON_MOD_METADATA_RE.test(cleaned)) {
       prevLine = undefined
       continue
     }
-    if (/^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
-    // Join wrapped continuation lines that begin with a lowercase letter directly below the previous line.
-    if (
-      prevLine &&
-      mods.length > 0 &&
-      /^[a-z]/.test(cleaned) &&
-      bl.y - (prevLine.y + prevLine.height) <= Math.max(prevLine.height, bl.height) * 1.4
-    ) {
+    if (cleaned.length < 6 || /^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
+
+    hasBodyEvidence = true
+    if (prevLine && mods.length > 0 && shouldJoinWrappedLine(mods[mods.length - 1], cleaned, prevLine, bl)) {
       mods[mods.length - 1] = `${mods[mods.length - 1]} ${cleaned}`
     } else {
       mods.push(cleaned)
@@ -312,14 +469,16 @@ export function parseOcrWaystone(
     prevLine = bl
   }
 
-  const name = `Waystone (Tier ${best.tier})`
+  // Never emit SAFE TO RUN on a bare ground "Waystone (Tier N)" label with no tooltip body.
+  if (!hasBodyEvidence) return null
+
   const waystone: ParsedWaystone = {
     kind: 'waystone',
-    raw: [best.title.text, ...bodyLines.map((b) => b.text)].join('\n'),
+    raw: [title.text, ...bodyLines.map((b) => b.text)].join('\n'),
     name,
     baseType: name,
     rarity: mods.length >= 3 ? 'rare' : mods.length > 0 ? 'magic' : 'normal',
-    tier: best.tier,
+    tier,
     corrupted: bodyLines.some((b) => /^corrupted$/i.test(b.text.trim())),
     mods
   }
@@ -348,7 +507,7 @@ export function parseOcrWaystone(
       .join(' · ')
   } else {
     tone = 'good'
-    caption = `SAFE TO RUN · Tier ${best.tier}`
+    caption = `SAFE TO RUN · Tier ${tier}`
     detail =
       verdict.safeCount > 0
         ? `${verdict.safeCount} safe ${verdict.safeCount === 1 ? 'mod' : 'mods'} · No build dangers detected`
@@ -359,55 +518,105 @@ export function parseOcrWaystone(
     hint: { name, caption, tone, detail },
     verdict,
     waystone,
-    title: best.title
+    title,
+    distance
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* 3. Passive Tree Node OCR Matcher                                    */
+/* 3. Passive Tree Route Progress & Node OCR Matcher                   */
 /* ------------------------------------------------------------------ */
 
+function buildLaneProgress(
+  tree: PassiveTreeViewModel,
+  level: number,
+  bonus: number,
+  marker: number | undefined,
+  lane: 'main' | 'ascendancy'
+): PassiveLaneProgress {
+  const route = passiveRoute(tree, Number.isFinite(level) ? Math.trunc(level) : 1, bonus, marker, undefined, lane)
+  const orderById = new Map<number, number>()
+  for (const p of route.points) orderById.set(p.id, p.order)
+  const stepsAwayById = new Map<number, number>()
+  route.upcoming.forEach((p, idx) => stepsAwayById.set(p.id, idx + 1))
+  return {
+    doneIds: route.done,
+    orderById,
+    stepsAwayById,
+    currentOrder: route.current?.order ?? 0
+  }
+}
+
+/**
+ * Compute main + ascendancy passive route progress 1:1 with the Passive Companion
+ * (honoring respecs, refunds, and separate main/ascendancy checkpoints).
+ */
+export function buildPassiveRouteProgress(
+  tree: PassiveTreeViewModel,
+  level: number,
+  bonus = 0,
+  mainMarker?: number,
+  ascMarker?: number
+): PassiveRouteProgress {
+  return {
+    main: buildLaneProgress(tree, level, bonus, mainMarker, 'main'),
+    ascendancy: buildLaneProgress(tree, level, bonus, ascMarker, 'ascendancy')
+  }
+}
+
 function isEligiblePassiveNode(node: PassiveNodeView): boolean {
-  if (node.kind === 'notable' || node.kind === 'keystone') return true
-  if (node.kind === 'ascendancy') return true
-  return false
+  // Ascendancy notables have kind === 'notable' (with ascendancyName set).
+  // kind === 'ascendancy' represents small ascendancy travel nodes and must be excluded.
+  return node.kind === 'notable' || node.kind === 'keystone'
+}
+
+function significantKeywords(text: string): Set<string> {
+  const out = new Set<string>()
+  for (const w of text.toLowerCase().split(/[^a-z]+/)) {
+    if (w.length >= 4 && !PASSIVE_STOPWORDS.has(w)) out.add(w)
+  }
+  return out
 }
 
 function hasPassiveTooltipStatLines(node: PassiveNodeView, bodyLines: TextLine[]): boolean {
   if (bodyLines.length === 0) return false
-  const nodeWords = new Set(
-    node.stats
-      .join(' ')
-      .toLowerCase()
-      .split(/[^a-z]+/)
-      .filter((w) => w.length >= 4)
-  )
+  // Reject tooltips containing item/gem-exclusive metadata.
+  for (const bl of bodyLines) {
+    if (ITEM_OR_GEM_TOOLTIP_RE.test(bl.text.trim())) return false
+  }
+
+  let hasStatLikeLine = false
+  const nodeWords = significantKeywords(node.stats.join(' '))
+  let matchedNodeKeyword = nodeWords.size === 0
+
   for (const bl of bodyLines) {
     const text = bl.text.trim()
     if (text.length < 5) continue
-    if (PASSIVE_STAT_HINT_RE.test(text)) return true
-    if (nodeWords.size >= 2) {
-      const words = text.toLowerCase().split(/[^a-z]+/)
-      let shared = 0
-      for (const w of words) {
-        if (w.length >= 4 && nodeWords.has(w)) shared++
+    if (PASSIVE_STAT_HINT_RE.test(text)) hasStatLikeLine = true
+    if (!matchedNodeKeyword) {
+      for (const w of significantKeywords(text)) {
+        if (nodeWords.has(w)) {
+          matchedNodeKeyword = true
+          break
+        }
       }
-      if (shared >= 2) return true
     }
   }
-  return false
+
+  return hasStatLikeLine && matchedNodeKeyword
 }
 
 /**
- * Match a hovered Notable, Keystone, or Ascendancy node in PoE 2's passive tree
- * against the active build's `PassiveTreeViewModel` (works even after panning/scrolling).
+ * Match a hovered Notable or Keystone (including Ascendancy notables) in PoE 2's
+ * passive tree against the active build's `PassiveTreeViewModel`.
  */
 export function matchOcrPassiveNode(
   lines: TextLine[],
   cursor: Point,
   tree: PassiveTreeViewModel | null,
   currentMarkerOrder: number,
-  anointPassiveName?: string
+  anointPassiveName?: string,
+  opts?: MatchPassiveNodeOptions
 ): OcrPassiveNodeResult | null {
   if (!tree || tree.nodes.length === 0) return null
 
@@ -424,38 +633,65 @@ export function matchOcrPassiveNode(
   if (byKey.size === 0) return null
 
   const anointKey = anointPassiveName ? marketKey(anointPassiveName) : ''
-  let best: { node: PassiveNodeView; title: TextLine; dist: number; isAnoint: boolean } | undefined
+  const cachedLabelOnly = opts?.cachedLabelOnly === true
+  let best:
+    | { node: PassiveNodeView; title: TextLine; bodyLines: TextLine[]; distance: number; isAnoint: boolean }
+    | undefined
 
   for (const l of lines) {
     const key = marketKey(l.text)
     if (key.length < 4) continue
     const node = byKey.get(key)
     if (!node) continue
-    const dist = distToBox(cursor, l)
-    if (dist > MAX_TOOLTIP_CURSOR_DIST) continue
+    const bodyLines = collectTooltipBodyLines(l, lines)
+    const distance = distToBox(cursor, unionBoxes(l, bodyLines))
+    if (distance > MAX_SPECIALIZED_CURSOR_DIST) continue
     const isAnoint = Boolean(anointKey && key === anointKey)
-    if (!best || dist < best.dist) {
-      best = { node, title: l, dist, isAnoint }
+
+    if (cachedLabelOnly) {
+      if (!node.taken && !isAnoint) continue
+    } else {
+      // Full-frame OCR always requires passive stat-line confirmation + zero item/gem metadata.
+      if (!hasPassiveTooltipStatLines(node, bodyLines)) continue
+    }
+
+    if (!best || distance < best.distance) {
+      best = { node, title: l, bodyLines, distance, isAnoint }
     }
   }
 
   if (!best) return null
 
-  const { node, title, isAnoint } = best
-  const bodyLines = collectTooltipBodyLines(title, lines)
-
-  // Guard unallocated nodes so generic UI text never false-triggers "NOT IN ACTIVE BUILD".
-  if (!node.taken && !isAnoint) {
-    if (node.kind !== 'notable' && node.kind !== 'keystone') return null
-    if (!hasPassiveTooltipStatLines(node, bodyLines)) return null
-  }
-
+  const { node, title, distance, isAnoint } = best
   let caption: string
   let tone: InlayHint['tone']
 
   if (isAnoint) {
     caption = 'AMULET ANOINT TARGET'
     tone = 'good'
+  } else if (opts?.progress) {
+    const lane = node.ascendancyName ? opts.progress.ascendancy : opts.progress.main
+    const routeOrder = lane.orderById.get(node.id)
+    const isDone = lane.doneIds.has(node.id)
+    const stepsAway = lane.stepsAwayById.get(node.id)
+
+    if (isDone && routeOrder !== undefined) {
+      caption = `ALREADY TAKEN · #${routeOrder}`
+      tone = 'good'
+    } else if (stepsAway !== undefined && routeOrder !== undefined) {
+      if (stepsAway <= 8) {
+        caption = `UP NEXT · #${routeOrder} (+${stepsAway} pts)`
+        tone = 'good'
+      } else {
+        caption = `IN BUILD · #${routeOrder}`
+        tone = 'warn'
+      }
+    } else if (node.taken) {
+      caption = routeOrder !== undefined ? `IN BUILD · #${routeOrder}` : 'IN BUILD'
+      tone = 'warn'
+    } else {
+      caption = 'NOT IN ACTIVE BUILD'
+    }
   } else if (node.taken) {
     const order = node.order
     if (order !== undefined && currentMarkerOrder > 0 && order <= currentMarkerOrder) {
@@ -489,13 +725,16 @@ export function matchOcrPassiveNode(
       ...(detail ? { detail } : {})
     },
     node,
-    title
+    title,
+    distance
   }
 }
 
 /* ------------------------------------------------------------------ */
 /* 4. Rare / Magic Gear OCR Mod Priority Matcher                       */
 /* ------------------------------------------------------------------ */
+
+const SPIRIT_HEADER_RE = /^spirit\s*:\s*(\d+)\b/i
 
 /**
  * Evaluate visible OCR tooltip modifier lines for a hovered equipment base against
@@ -510,16 +749,32 @@ export function evaluateOcrGearMods(
   const optional = target.priority.optional ?? []
   if (required.length === 0 && optional.length === 0) return null
 
+  let headerSpirit: number | undefined
   const modLines: string[] = []
+
   for (const raw of tooltipBodyLines) {
     const cleaned = cleanOcrModLine(raw)
-    if (cleaned.length < 5) continue
+    if (cleaned.length < 4) continue
+
+    // Parse Sceptre/base Spirit header (e.g. "Spirit: 100") before filtering metadata.
+    const spiritMatch = SPIRIT_HEADER_RE.exec(cleaned)
+    if (spiritMatch) {
+      const val = Number.parseInt(spiritMatch[1], 10)
+      if (Number.isFinite(val) && val > 0) headerSpirit = (headerSpirit ?? 0) + val
+      continue
+    }
+
     if (NON_MOD_METADATA_RE.test(cleaned)) continue
-    if (/^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
-    modLines.push(cleaned)
+    if (cleaned.length < 5 || /^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
+
+    if (modLines.length > 0 && shouldJoinWrappedLine(modLines[modLines.length - 1], cleaned)) {
+      modLines[modLines.length - 1] = `${modLines[modLines.length - 1]} ${cleaned}`
+    } else {
+      modLines.push(cleaned)
+    }
   }
 
-  if (modLines.length === 0) return null
+  if (modLines.length === 0 && !headerSpirit) return null
 
   const syntheticItem: ParsedEquipment = {
     kind: 'equipment',
@@ -537,7 +792,8 @@ export function evaluateOcrGearMods(
     explicits: modLines,
     fractured: [],
     desecrated: [],
-    corrupted: false
+    corrupted: false,
+    ...(headerSpirit !== undefined ? { spirit: headerSpirit } : {})
   }
 
   const matchedRequired: PriorityStat[] = []

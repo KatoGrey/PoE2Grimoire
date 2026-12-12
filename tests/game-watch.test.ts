@@ -404,4 +404,70 @@ describe('Opt-in Browser GeForce NOW targeting', () => {
     expect(watcher.status().cloud).toBeUndefined()
     expect(watcher.isBrowserStream()).toBe(false)
   })
+
+  it('keeps a bound GeForce NOW session alive when Alt+Tabbing to an unrelated browser window', () => {
+    const edgeHwnd = stream
+    const youtubeHwnd = second
+    const edgePid = 10
+    const chromePid = 20
+    const state = {
+      fg: edgeHwnd,
+      edgeTitle: 'Path of Exile 2 on GeForce NOW - Microsoft Edge',
+      chromeTitle: 'YouTube - Google Chrome',
+      edgeClient: { x: 0, y: 0, width: 1920, height: 1080 } as Rect | null
+    }
+    const api = {
+      foregroundWindow: () => state.fg,
+      windowPid: (hwnd: bigint) => {
+        if (hwnd === own) return ownPid
+        if (hwnd === edgeHwnd) return edgePid
+        if (hwnd === youtubeHwnd) return chromePid
+        return Number(hwnd)
+      },
+      findGameWindow: () => 0n,
+      processImage: (pid: number) => {
+        if (pid === ownPid) return 'PoE2Grimoire.exe'
+        if (pid === edgePid) return 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+        if (pid === chromePid) return 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+        return null
+      },
+      windowTitle: vi.fn((hwnd: bigint) => (hwnd === edgeHwnd ? state.edgeTitle : state.chromeTitle)),
+      clientRect: vi.fn((hwnd: bigint) => (hwnd === edgeHwnd ? state.edgeClient : { x: 0, y: 0, width: 1280, height: 720 })),
+      windowRect: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
+      isIconic: () => false,
+      setForeground: vi.fn(() => true),
+      keyDown: () => false,
+      clipboardSequenceNumber: () => 0,
+      readClipboardText: () => ''
+    } satisfies Win32
+
+    const watcher = new GameWatcher(api, { ownPid, geForceNow: true, geForceNowBrowser: true })
+    watcher.poll()
+    expect(watcher.status().cloud).toBe('candidate')
+
+    // Bind Edge GeForce NOW window
+    state.fg = own
+    watcher.poll()
+    expect(watcher.bindGeForceNow()).toBe(true)
+    expect(watcher.status().cloud).toBe('bound')
+
+    // Alt+Tab to unrelated Chrome YouTube window — binding MUST survive!
+    state.fg = youtubeHwnd
+    watcher.poll()
+    expect(watcher.status()).toMatchObject({ running: true, foreground: false, cloud: 'bound' })
+    expect(watcher.isGameForeground()).toBe(false)
+
+    // Alt+Tab back to Edge GeForce NOW — immediately active again without re-linking
+    state.fg = edgeHwnd
+    watcher.poll()
+    expect(watcher.status()).toMatchObject({ running: true, foreground: true, cloud: 'bound' })
+    expect(watcher.isGameForeground()).toBe(true)
+    expect(watcher.isBrowserStream()).toBe(true)
+
+    // Switching tab on the SAME Edge HWND MUST still revoke immediately
+    state.edgeTitle = 'Maxroll PoE 2 - Microsoft Edge'
+    watcher.poll()
+    expect(watcher.status().running).toBe(false)
+    expect(watcher.status().cloud).toBeUndefined()
+  })
 })
