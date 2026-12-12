@@ -325,11 +325,12 @@ export function planStepGemToggleOps(
     const keyGemLower = (lastColon >= 0 ? key.slice(lastColon + 1) : key).trim().toLowerCase()
     if (keyGemLower !== targetLower) continue
 
-    // Clear keys for this variant or un-prefixed legacy/groupId keys; never disturb another variant.
+    // Clear keys for this variant or un-prefixed legacy/groupId keys (`step:group:activeId:gemId`);
+    // never disturb another variant's 2-part (`variant:gemId`) or 4-part (`variant:step:group:gemId`) keys.
     const colonCount = key.split(':').length - 1
-    const firstPart = lastColon >= 0 ? key.slice(0, key.indexOf(':')) : ''
-    const hasVariantPrefix = colonCount === 1 || colonCount === 3
-    if (hasVariantPrefix && /^\d+$/.test(firstPart) && !key.startsWith(variantPrefix)) {
+    const isVariantScoped =
+      /^\d+:\d+:\d+:/.test(key) || (colonCount === 1 && /^\d+:/.test(key))
+    if (isVariantScoped && !key.startsWith(variantPrefix)) {
       continue
     }
 

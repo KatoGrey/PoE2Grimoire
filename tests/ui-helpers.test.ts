@@ -216,10 +216,13 @@ describe('gem check-off sync across SkillsView, PlanView, and Companion', () => 
     const stormSheet = makeSheet('Stormweaver')
     const step = stormSheet.skillSteps[0]
 
-    // Suppose an older step stored a per-group key plus another variant has a key that must stay untouched
+    // Suppose an older step stored a per-group key and a legacy groupId key (`step:group:activeId:gemId`)
+    // alongside variant 1 keys (both 2-part and 4-part) that must stay untouched
     let checkedGems: Record<string, boolean> = {
       '0:2:0:Pierce': true,
-      '1:Pierce': true
+      '2:0:Spark:Pierce': true,
+      '1:Pierce': true,
+      '1:2:0:Pierce': true
     }
 
     const uncheckOps = planStepGemToggleOps(
@@ -231,8 +234,8 @@ describe('gem check-off sync across SkillsView, PlanView, and Companion', () => 
     )
     checkedGems = applyOps(checkedGems, uncheckOps)
 
-    // Variant 0 key cleared, Variant 1 untouched
-    expect(checkedGems).toEqual({ '1:Pierce': true })
+    // Variant 0 & legacy groupId keys cleared; Variant 1 (2-part and 4-part) untouched
+    expect(checkedGems).toEqual({ '1:Pierce': true, '1:2:0:Pierce': true })
 
     // Checking from Companion/Bubble sets variant-level key so PlanView & SkillsView reflect checked
     const checkOps = planStepGemToggleOps(

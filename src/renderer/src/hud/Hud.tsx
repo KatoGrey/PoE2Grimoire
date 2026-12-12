@@ -168,7 +168,9 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
             : selectSkillStepIndexForLevel(steps, charLevel)
         : -1
     const step = stepIdx >= 0 ? steps[stepIdx] : undefined
-    const enabledGroups = (step?.groups ?? []).filter((g) => g.enabled !== false)
+    const enabledGroups = (step?.groups ?? [])
+      .map((group, groupIndex) => ({ group, groupIndex }))
+      .filter(({ group }) => group.enabled !== false)
     const buildLabel = entry?.customName?.trim() || sheet?.title || 'Active Skills'
 
     return (
@@ -208,7 +210,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
             <div className="hud-muted">Follow this build in PoE2Grimoire to display active skill links.</div>
           ) : (
             <div className="hud-skill-rows">
-              {enabledGroups.slice(0, 7).map((group, groupIndex) => (
+              {enabledGroups.slice(0, 7).map(({ group, groupIndex }) => (
                 <div key={group.id} className="hud-skill-row">
                   <div className="hud-skill-top">
                     <span

@@ -1710,7 +1710,6 @@ html.overlay-page #root {
   width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px;
 }
 
 .hud-stack-inner {
@@ -1718,6 +1717,7 @@ html.overlay-page #root {
   flex-direction: column;
   gap: 7px;
   width: 100%;
+  padding: 2px;
 }
 
 .hud-drag-bar {
