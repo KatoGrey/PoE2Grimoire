@@ -8,6 +8,8 @@ export interface SnapshotPort {
   /** Only true when the confirmed stream is an explicitly linked browser GeForce NOW window. */
   cloudBrowser?: () => boolean
   hwnd?: () => bigint
+  /** Combined single-call stream handle + browser flag to avoid redundant Win32 FFI checks. */
+  stream?: () => { hwnd: bigint; browser: boolean }
   keys: () => {
     skills: boolean
     passives?: boolean
@@ -23,6 +25,8 @@ export interface SnapshotPort {
   avoid?: () => Box[]
   /** Both arguments use DIPs. Legacy accept() receives physical OCR rectangles. */
   onLabel?: (cursor: Point, line: TextLine) => void
+  /** Receives the cached physical OCR rectangle so callers know it is a cached single-line hover. */
+  onCachedHit?: (cursor: Point, line: TextLine) => void
   /** Time for a manually opened game panel to appear, in milliseconds. */
   delay?: number
 }

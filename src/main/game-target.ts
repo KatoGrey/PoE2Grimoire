@@ -62,26 +62,19 @@ export class StreamTarget {
     this.session = undefined
   }
 
-  /** Discovery is limited to polling. With no foreground arguments, only revalidate the known window. */
-  observe(fg = 0n, pid = 0): Session | undefined {
-    const w = this.windows
-    const prior = this.session
-    const fgImage = pid !== 0 ? (w.processImage(pid) ?? '') : ''
-    const isNative = pid !== 0 && nativeClient.test(fgImage)
-    const isBrowser = !isNative && this.allowBrowser && pid !== 0 && browserClient.test(fgImage)
-    const matchedFg = isNative || isBrowser
-    const hwnd = matchedFg ? fg : prior?.hwnd
-    const owner = matchedFg ? pid : prior?.pid
-    const browser = matchedFg ? isBrowser : (prior?.browser ?? false)
+  /** Validate a single candidate/prior HWND without mutating `this.session`. */
+  private inspectWindow(
+    hwnd: bigint,
+    owner: number,
+    browser: boolean,
+    prior: Session | undefined,
+    fromForeground: boolean
+  ): Session | undefined {
     if (!hwnd || !owner) return
-    if (browser && !this.allowBrowser) {
-      this.session = undefined
-      return
-    }
-    // A replaced or closed HWND cannot inherit a binding.
-    this.session = undefined
+    if (browser && !this.allowBrowser) return
+    const w = this.windows
     if (w.windowPid(hwnd) !== owner) return
-    if (!matchedFg) {
+    if (!fromForeground) {
       const ownerImg = w.processImage(owner) ?? ''
       if (browser ? !browserClient.test(ownerImg) : !nativeClient.test(ownerImg)) return
     }
@@ -95,7 +88,7 @@ export class StreamTarget {
     if (!kind) return
     const same =
       prior && prior.hwnd === hwnd && prior.pid === owner && prior.title === title && prior.browser === browser
-    if (!matchedFg && !same) return
+    if (!fromForeground && !same) return
     const minimized = w.isIconic(hwnd)
     const rect = minimized ? undefined : (w.clientRect?.(hwnd) ?? undefined)
     if (minimized ? !same : !rect || rect.width < 480 || rect.height < 270) return
@@ -111,10 +104,38 @@ export class StreamTarget {
           ? 'bound'
           : 'candidate'
     const now = Date.now()
-    const seenAt = matchedFg && rect ? now : (prior?.seenAt ?? 0)
+    const seenAt = fromForeground && rect ? now : (prior?.seenAt ?? 0)
     if (state === 'candidate' && now - seenAt > CANDIDATE_MS) return
-    this.session = { hwnd, pid: owner, title, kind: state, browser, seenAt, rect }
-    return this.session
+    return { hwnd, pid: owner, title, kind: state, browser, seenAt, rect }
+  }
+
+  /** Discovery is limited to polling. With no foreground arguments, only revalidate the known window. */
+  observe(fg = 0n, pid = 0): Session | undefined {
+    const w = this.windows
+    const prior = this.session
+    this.session = undefined
+
+    if (fg !== 0n && pid !== 0) {
+      const fgImage = w.processImage(pid) ?? ''
+      const isNative = nativeClient.test(fgImage)
+      const isBrowser = !isNative && this.allowBrowser && browserClient.test(fgImage)
+      if (isNative || isBrowser) {
+        const next = this.inspectWindow(fg, pid, isBrowser, prior, true)
+        if (next) {
+          this.session = next
+          return next
+        }
+        // If the foreground window WAS our tracked HWND (e.g., same-window tab switch or title
+        // change to another game), revoke immediately instead of retaining the stale session.
+        if (prior && fg === prior.hwnd) return
+      }
+    }
+
+    // Revalidate the prior window (e.g., while Grimoire or an unrelated browser window is focused).
+    if (!prior) return
+    const revalidated = this.inspectWindow(prior.hwnd, prior.pid, prior.browser, prior, false)
+    if (revalidated) this.session = revalidated
+    return revalidated
   }
 
   /** A click can approve only the original, recently presented candidate. */

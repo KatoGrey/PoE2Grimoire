@@ -30,7 +30,8 @@ import {
   evaluateOcrGearMods,
   matchOcrPassiveNode,
   parseOcrUncutGem,
-  parseOcrWaystone
+  parseOcrWaystone,
+  type PassiveRouteProgress
 } from './ocr-intelligence'
 import { HoverReader } from './reader'
 
@@ -40,6 +41,7 @@ export interface InlayBuildContext {
   sheet?: Poe2BuildSheet
   tree?: PassiveTreeViewModel | null
   markerOrder?: number
+  passiveProgress?: PassiveRouteProgress
   anointPassiveName?: string
   characterLevel?: number
   stepIndex?: number
@@ -55,6 +57,7 @@ interface InlayPort {
   cloud: () => boolean
   cloudBrowser?: () => boolean
   hwnd: () => bigint
+  stream?: () => { hwnd: bigint; browser: boolean }
   keys: import('./snapshot').SnapshotPort['keys']
   avoid: () => Box[]
   current: () => BubblePayload | null
@@ -100,7 +103,7 @@ export class Inlays {
       }
       const treeKeys = new Set<string>()
       for (const node of ctx.tree?.nodes ?? []) {
-        if (node.taken && (node.kind === 'notable' || node.kind === 'keystone' || node.kind === 'ascendancy')) {
+        if (node.taken && (node.kind === 'notable' || node.kind === 'keystone')) {
           const k = marketKey(node.name)
           if (k.length >= 4) treeKeys.add(k)
         }
@@ -183,16 +186,18 @@ export class Inlays {
         cloud: this.port.cloud,
         cloudBrowser: this.port.cloudBrowser,
         hwnd: this.port.hwnd,
+        stream: this.port.stream,
         delay: options.delay,
         avoid: () => this.port.avoid(),
         known: (text) => this.known(text),
+        onCachedHit: (cursor, line) => this.recognize(cursor, [line], true),
         toDip: (r) => screen.screenToDipRect(null, r),
         toPhysical: (r) => screen.dipToScreenRect(null, r)
       },
       () => ({
         enabled: this.options?.autoHover === true,
         dwellMs: this.options?.dwellMs ?? 260,
-        busy: this.port.busy?.() ?? false
+        busy: () => this.port.busy?.() ?? false
       })
     )
     this.reader.start()
@@ -278,7 +283,7 @@ export class Inlays {
     this.port.show(cursor, tooltipBounds(title, area, lines), hint, type, stack)
   }
 
-  private recognize(cursor: Point, raw: TextLine[]) {
+  private recognize(cursor: Point, raw: TextLine[], cached = false) {
     const area = this.port.game()
     if (!area || !this.options) return
     this.index()
@@ -293,11 +298,19 @@ export class Inlays {
       )
 
     const advice = this.options.guide ? this.buildAdvice() : undefined
+    const match = nearestTitle(
+      cursor,
+      lines.filter((l) => readableTitle(area, l)),
+      (key) => this.classify(key)
+    )
+    const matchDist = match ? Math.sqrt(match.distance) : Infinity
 
-    // 1. Specialized OCR intelligence: Uncut Gems & Waystones
-    if (advice?.ctx.sheet) {
+    // 1. Specialized OCR intelligence: Uncut Gems & Waystones (only when at least as close as nearestTitle!)
+    if (!cached && advice?.ctx.sheet) {
       const uncut = parseOcrUncutGem(lines, cursor)
-      if (uncut) {
+      const waystone = parseOcrWaystone(lines, cursor, advice.ctx.sheet, advice.ctx.ee2Rules)
+
+      if (uncut && uncut.distance <= matchDist && (!waystone || uncut.distance <= waystone.distance)) {
         const hint = buildOcrUncutGemHint(uncut, advice.ctx.sheet, {
           characterLevel: advice.ctx.characterLevel,
           stepIndex: advice.ctx.stepIndex,
@@ -309,25 +322,20 @@ export class Inlays {
         return
       }
 
-      const waystone = parseOcrWaystone(lines, cursor, advice.ctx.sheet, advice.ctx.ee2Rules)
-      if (waystone) {
+      if (waystone && waystone.distance <= matchDist) {
         this.presentHint(cursor, area, lines, waystone.title, waystone.hint)
         return
       }
     }
 
-    const match = nearestTitle(
-      cursor,
-      lines.filter((l) => readableTitle(area, l)),
-      (key) => this.classify(key)
-    )
     const passive = advice?.ctx.tree
       ? matchOcrPassiveNode(
           lines,
           cursor,
           advice.ctx.tree,
           advice.ctx.markerOrder ?? 0,
-          advice.ctx.anointPassiveName
+          advice.ctx.anointPassiveName,
+          { progress: advice.ctx.passiveProgress, cachedLabelOnly: cached }
         )
       : null
 
@@ -345,8 +353,9 @@ export class Inlays {
     const price = this.prices.get(key)
     const type = this.options.prices ? (price?.type ?? base?.type) : undefined
 
-    // Upgrade passive notable/keystone matches to full route-aware passive intelligence.
-    if (passive && !type && !base?.itemClass && !advice?.gemKeys.has(key)) {
+    // Upgrade passive notable/keystone matches only when passive is at least as close as nearestTitle
+    // and nearestTitle is not a currency, unique, equipment base, or skill/support gem.
+    if (passive && passive.distance <= matchDist && !type && !base?.itemClass && !advice?.gemKeys.has(key)) {
       this.presentHint(cursor, area, lines, passive.title, passive.hint)
       return
     }

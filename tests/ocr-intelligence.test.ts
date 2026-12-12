@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildOcrUncutGemHint,
+  buildPassiveRouteProgress,
+  collectTooltipBodyLines,
   evaluateOcrGearMods,
   matchOcrPassiveNode,
   parseOcrUncutGem,
@@ -204,6 +206,36 @@ describe('parseOcrUncutGem & buildOcrUncutGemHint', () => {
     const lines = [line('Divine Orb', 400, 260, 140, 20), line('Stack Size: 5 / 20', 400, 290, 160, 16)]
     expect(parseOcrUncutGem(lines, { x: 450, y: 280 })).toBeNull()
   })
+
+  it('does not fake Level 1 on a bare Uncut Skill Gem ground label or Requirements Level line', () => {
+    const bare = parseOcrUncutGem([line('Uncut Skill Gem', 400, 260, 160, 20)], { x: 450, y: 270 })
+    expect(bare).not.toBeNull()
+    expect(bare!.levelKnown).toBe(false)
+    const bareHint = buildOcrUncutGemHint(bare!, sheet, { characterLevel: 40, lookup })
+    expect(bareHint.name).toBe('Uncut Skill Gem')
+    expect(bareHint.caption).toContain('Hover tooltip for level')
+    expect(bareHint.tone).toBeUndefined()
+    expect(bareHint.links).toBeUndefined()
+
+    // A Level: 42 line under Requirements: must NOT be treated as gem level
+    const reqOnly = parseOcrUncutGem(
+      [
+        line('Uncut Skill Gem', 400, 260, 160, 20),
+        line('Requirements:', 410, 290, 120, 16),
+        line('Level: 42', 410, 312, 90, 16)
+      ],
+      { x: 450, y: 290 }
+    )
+    expect(reqOnly?.levelKnown).toBe(false)
+
+    // Roman numeral support tier III (and I..V) parsed cleanly
+    const roman = parseOcrUncutGem(
+      [line('Uncut Support Gem', 400, 260, 170, 20), line('Tier: III', 420, 290, 90, 16)],
+      { x: 460, y: 280 }
+    )
+    expect(roman?.levelKnown).toBe(true)
+    expect(roman?.entry.level).toBe(3)
+  })
 })
 
 describe('parseOcrWaystone', () => {
@@ -256,6 +288,44 @@ describe('parseOcrWaystone', () => {
     expect(res!.hint.tone).toBe('good')
     expect(res!.hint.caption).toBe('SAFE TO RUN · Tier 14')
     expect(res!.hint.detail).toContain('safe mod')
+  })
+
+  it('warns UNIDENTIFIED instead of SAFE TO RUN and ignores bare ground Waystone labels', () => {
+    const unidLines = [
+      line('Waystone (Tier 15)', 500, 240, 180, 20),
+      line('Waystone Tier: 15', 520, 270, 140, 16),
+      line('Unidentified', 530, 298, 120, 16)
+    ]
+    const unid = parseOcrWaystone(unidLines, { x: 560, y: 290 }, sheet)
+    expect(unid).not.toBeNull()
+    expect(unid!.hint.caption).toBe('UNIDENTIFIED · Tier 15')
+    expect(unid!.hint.tone).toBe('warn')
+
+    // Bare ground label with no tooltip body must return null
+    const groundOnly = parseOcrWaystone([line('Waystone (Tier 15)', 500, 240, 180, 20)], { x: 560, y: 250 }, sheet)
+    expect(groundOnly).toBeNull()
+  })
+
+  it('joins tightly-spaced wrapped capitalized Waystone danger mods and strips Area/Delirium/Note metadata', () => {
+    const lines = [
+      line('Waystone (Tier 15)', 500, 200, 180, 20),
+      line('Waystone Tier: 15', 520, 226, 140, 16),
+      line('Area Level: 79', 520, 248, 120, 16),
+      line('Magic Monsters: +25%', 500, 270, 180, 16),
+      line('Rare Monsters: +30%', 500, 292, 180, 16),
+      line('Delirium: 40%', 520, 314, 120, 16),
+      line('Players cannot', 510, 342, 140, 16),
+      line('Regenerate Life, Mana or Energy Shield', 450, 362, 280, 16),
+      line('Monsters reflect 18% of', 490, 386, 190, 16),
+      line('Elemental Damage', 510, 406, 150, 16),
+      line('Waystones can only be used once.', 460, 434, 240, 16),
+      line('Note: ~price 10 exalted', 490, 456, 180, 16)
+    ]
+    const res = parseOcrWaystone(lines, { x: 560, y: 360 }, sheet)
+    expect(res).not.toBeNull()
+    expect(res!.hint.tone).toBe('bad')
+    expect(res!.hint.caption).toBe('AVOID WAYSTONE · 2 danger mods')
+    expect(res!.waystone.mods).toHaveLength(2)
   })
 })
 
@@ -318,7 +388,7 @@ describe('matchOcrPassiveNode', () => {
       {
         id: 6,
         name: 'Constant Gale',
-        kind: 'ascendancy',
+        kind: 'notable',
         ascendancyName: 'Stormweaver',
         x: 50,
         y: 0,
@@ -326,23 +396,43 @@ describe('matchOcrPassiveNode', () => {
         icon: 'https://assets-ng.maxroll.gg/poe2/icons/gale.webp#tile=5',
         taken: true,
         order: 22
+      },
+      {
+        id: 7,
+        name: 'Spell Damage',
+        kind: 'ascendancy',
+        ascendancyName: 'Stormweaver',
+        x: 60,
+        y: 0,
+        stats: ['10% increased Spell Damage'],
+        taken: true,
+        order: 21
       }
     ],
     edges: [],
-    bounds: { minX: 0, maxX: 50, minY: 0, maxY: 0 },
-    steps: [],
-    activeStepIndex: 0,
-    allocatedIds: [1, 2, 3, 6],
-    allocationOrder: [1, 6, 2, 3],
+    bounds: { minX: 0, maxX: 60, minY: 0, maxY: 0 },
+    steps: [
+      { index: 0, name: 'Early', addedCount: 2, removedCount: 0, cumulativePoints: 2, keyNodes: ['Wild Storm'], additions: [{ id: 1 }, { id: 7 }] },
+      { index: 1, name: 'Mid', addedCount: 2, removedCount: 0, cumulativePoints: 4, keyNodes: ['Constant Gale', 'Pure Power'], additions: [{ id: 6 }, { id: 2 }] },
+      { index: 2, name: 'Late', addedCount: 1, removedCount: 0, cumulativePoints: 5, keyNodes: ['Mind Over Matter'], additions: [{ id: 3 }] }
+    ],
+    activeStepIndex: 2,
+    allocatedIds: [1, 7, 6, 2, 3],
+    allocationOrder: [1, 7, 6, 2, 3],
     weaponSet1Ids: [],
     weaponSet2Ids: [],
-    totalPoints: 4,
-    ascendancyPoints: 1,
+    totalPoints: 5,
+    ascendancyPoints: 2,
     attributeTotals: { str: 0, dex: 0, int: 0 }
   }
 
-  it('classifies ALREADY TAKEN, UP NEXT, IN BUILD, Ascendancy, and AMULET ANOINT TARGET', () => {
-    const taken = matchOcrPassiveNode([line('Wild Storm', 500, 300, 140, 20)], { x: 540, y: 315 }, tree, 20)
+  it('classifies ALREADY TAKEN, UP NEXT, IN BUILD, Ascendancy notable, and AMULET ANOINT TARGET', () => {
+    const taken = matchOcrPassiveNode(
+      [line('Wild Storm', 500, 300, 140, 20), line('15% more Maximum Lightning Damage', 460, 326, 240, 16)],
+      { x: 540, y: 315 },
+      tree,
+      20
+    )
     expect(taken?.hint).toMatchObject({
       name: 'Wild Storm',
       caption: 'ALREADY TAKEN · #12',
@@ -350,21 +440,36 @@ describe('matchOcrPassiveNode', () => {
       icon: 'https://assets-ng.maxroll.gg/poe2/icons/wildstorm.webp#tile=0'
     })
 
-    const upNext = matchOcrPassiveNode([line('Pure Power', 500, 300, 140, 20)], { x: 540, y: 315 }, tree, 20)
+    const upNext = matchOcrPassiveNode(
+      [line('Pure Power', 500, 300, 140, 20), line('2% increased Lightning Damage per 10 Intelligence', 430, 326, 300, 16)],
+      { x: 540, y: 315 },
+      tree,
+      20
+    )
     expect(upNext?.hint).toMatchObject({
       name: 'Pure Power',
       caption: 'UP NEXT · #24 (+4 pts)',
       tone: 'good'
     })
 
-    const later = matchOcrPassiveNode([line('Mind Over Matter', 500, 300, 180, 20)], { x: 540, y: 315 }, tree, 20)
+    const later = matchOcrPassiveNode(
+      [line('Mind Over Matter', 500, 300, 180, 20), line('All Damage is taken from Mana before Life', 440, 326, 280, 16)],
+      { x: 540, y: 315 },
+      tree,
+      20
+    )
     expect(later?.hint).toMatchObject({
       name: 'Mind Over Matter',
       caption: 'IN BUILD · #45',
       tone: 'warn'
     })
 
-    const asc = matchOcrPassiveNode([line('Constant Gale', 500, 300, 160, 20)], { x: 540, y: 315 }, tree, 20)
+    const asc = matchOcrPassiveNode(
+      [line('Constant Gale', 500, 300, 160, 20), line('You have Arcane Surge', 480, 326, 180, 16)],
+      { x: 540, y: 315 },
+      tree,
+      20
+    )
     expect(asc?.hint).toMatchObject({
       name: 'Constant Gale',
       caption: 'UP NEXT · #22 (+2 pts)',
@@ -372,7 +477,7 @@ describe('matchOcrPassiveNode', () => {
     })
 
     const anoint = matchOcrPassiveNode(
-      [line('Spaghettiification', 500, 300, 180, 20)],
+      [line('Spaghettiification', 500, 300, 180, 20), line('29% increased Chaos Damage', 460, 326, 220, 16)],
       { x: 540, y: 315 },
       tree,
       20,
@@ -383,6 +488,102 @@ describe('matchOcrPassiveNode', () => {
       caption: 'AMULET ANOINT TARGET',
       tone: 'good'
     })
+  })
+
+  it('excludes small ascendancy travel nodes and rejects gem/item tooltips or unrelated stat lines', () => {
+    // Small ascendancy travel node (kind === 'ascendancy') must NEVER trigger
+    expect(
+      matchOcrPassiveNode(
+        [line('Spell Damage', 500, 300, 140, 20), line('10% increased Spell Damage', 460, 326, 220, 16)],
+        { x: 540, y: 315 },
+        tree,
+        20
+      )
+    ).toBeNull()
+
+    // Gem/Item tooltip with Item Level / Cost / Cast Time / Quality must NEVER trigger passive card
+    expect(
+      matchOcrPassiveNode(
+        [
+          line('Wild Storm', 500, 300, 140, 20),
+          line('Cost: 24 Mana', 500, 324, 140, 16),
+          line('Cast Time: 0.70 sec', 490, 344, 160, 16),
+          line('15% more Maximum Lightning Damage', 460, 368, 240, 16)
+        ],
+        { x: 540, y: 315 },
+        tree,
+        20
+      )
+    ).toBeNull()
+
+    // Full-frame OCR without matching node stat keywords must NOT trigger
+    expect(
+      matchOcrPassiveNode(
+        [line('Wild Storm', 500, 300, 140, 20), line('+30 to Strength', 500, 326, 140, 16)],
+        { x: 540, y: 315 },
+        tree,
+        20
+      )
+    ).toBeNull()
+
+    // Cached single-line snapshot hover (cachedLabelOnly: true) still matches taken notables
+    const cached = matchOcrPassiveNode(
+      [line('Wild Storm', 500, 300, 140, 20)],
+      { x: 540, y: 315 },
+      tree,
+      20,
+      undefined,
+      { cachedLabelOnly: true }
+    )
+    expect(cached?.hint.caption).toBe('ALREADY TAKEN · #12')
+  })
+
+  it('syncs main and ascendancy lane progress 1:1 with passiveRoute checkpoints', () => {
+    // Main checkpoint at Wild Storm (id 1); Ascendancy checkpoint NOT taken yet (undefined)
+    const progress = buildPassiveRouteProgress(tree, 5, 0, 1, undefined)
+
+    const mainTaken = matchOcrPassiveNode(
+      [line('Wild Storm', 500, 300, 140, 20), line('15% more Maximum Lightning Damage', 460, 326, 240, 16)],
+      { x: 540, y: 315 },
+      tree,
+      0,
+      undefined,
+      { progress }
+    )
+    expect(mainTaken?.hint.caption).toBe('ALREADY TAKEN · #1')
+
+    const mainNext = matchOcrPassiveNode(
+      [line('Pure Power', 500, 300, 140, 20), line('2% increased Lightning Damage per 10 Intelligence', 430, 326, 300, 16)],
+      { x: 540, y: 315 },
+      tree,
+      0,
+      undefined,
+      { progress }
+    )
+    expect(mainNext?.hint.caption).toBe('UP NEXT · #4 (+1 pts)')
+
+    // Ascendancy lane uses ascendancyMarkers independently — Constant Gale is NOT marked taken when ascMarker is unset
+    const ascNext = matchOcrPassiveNode(
+      [line('Constant Gale', 500, 300, 160, 20), line('You have Arcane Surge', 480, 326, 180, 16)],
+      { x: 540, y: 315 },
+      tree,
+      0,
+      undefined,
+      { progress }
+    )
+    expect(ascNext?.hint.caption).toBe('UP NEXT · #3 (+2 pts)')
+
+    // Once ascendancy marker is set to Constant Gale (id 6), it shows ALREADY TAKEN!
+    const ascDoneProgress = buildPassiveRouteProgress(tree, 5, 0, 1, 6)
+    const ascTaken = matchOcrPassiveNode(
+      [line('Constant Gale', 500, 300, 160, 20), line('You have Arcane Surge', 480, 326, 180, 16)],
+      { x: 540, y: 315 },
+      tree,
+      0,
+      undefined,
+      { progress: ascDoneProgress }
+    )
+    expect(ascTaken?.hint.caption).toBe('ALREADY TAKEN · #3')
   })
 
   it('marks unallocated notable as NOT IN ACTIVE BUILD only when stat lines confirm a passive tooltip', () => {
@@ -472,6 +673,51 @@ describe('evaluateOcrGearMods', () => {
       'Requires Level 45, 50 Int'
     ])
     expect(res).toBeNull()
+  })
+
+  it('parses Sceptre Spirit header, joins wrapped gear mods, filters weapon metadata, and respects body vertical-gap cutoff', () => {
+    const sceptreTarget: Poe2GearItem = {
+      slot: 'Offhand',
+      slotLabel: 'Off-Hand I',
+      name: 'Rattling Sceptre',
+      baseType: 'Rattling Sceptre',
+      rarity: 'rare',
+      implicits: [],
+      explicits: [],
+      enchants: [],
+      runes: [],
+      sockets: 0,
+      priority: {
+        required: [
+          { id: 'spirit', label: '+# to Spirit', required: true, rank: 1 },
+          { id: 'lightning_spell_level', label: '+# to Level of all Lightning Spell Skills', required: true, rank: 2 }
+        ],
+        optional: []
+      }
+    }
+    const res = evaluateOcrGearMods('Rattling Sceptre', sceptreTarget, [
+      'Spirit: 100',
+      'Fire Damage: 12-20',
+      'Reload Time: 0.50 seconds',
+      '+2 to Level of all Lightning',
+      'Spell Skills',
+      'Note: ~price 5 divine'
+    ])
+    expect(res).not.toBeNull()
+    expect(res!.matchedCount).toBe(2)
+    expect(res!.tone).toBe('good')
+    expect(res!.summary).toContain('Spirit')
+    expect(res!.summary).toContain('Level of all Lightning Spell Skills')
+
+    // Vertical-gap cutoff stops collecting stray ground text far below a short tooltip
+    const title = line('Feathered Sandals', 500, 200, 180, 20)
+    const collected = collectTooltipBodyLines(title, [
+      title,
+      line('+65 to maximum Life', 500, 230, 180, 16),
+      line('30% increased Movement Speed', 490, 254, 200, 16),
+      line('Stray Ground Loot Below Gap', 500, 360, 200, 16)
+    ])
+    expect(collected.map((l) => l.text)).toEqual(['+65 to maximum Life', '30% increased Movement Speed'])
   })
 })
 
