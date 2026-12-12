@@ -107,7 +107,7 @@ export function checkDetails(check: BubblePayload): CheckDetails {
     case 'inlay':
       return {
         name: check.hint.name,
-        term: check.hint.name,
+        term: check.copied?.kind==='equipment'&&check.copied.rarity!=='unique'?check.copied.baseType:check.hint.name,
         badge: 'Market',
         headline: check.hint.caption,
         advice: check.hint.detail ? [check.hint.detail] : [],
@@ -129,7 +129,7 @@ export function filterChecks(checks: BubblePayload[], query: string, filter: Che
   return checks.filter((check) => {
     if (check.source === 'hover') return false
     if (filter === 'quoted') {
-      if (!quoteRange(check.price)) return false
+      if (!quoteRange(check.price)&&!check.price?.asking&&!check.price?.exchange) return false
     } else if (
       filter !== 'all' &&
       filter !== check.kind &&

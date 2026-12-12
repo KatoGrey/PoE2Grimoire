@@ -62,7 +62,7 @@ function StashBook({ state, league }: { state: AppState; league: string }) {
     .filter(Boolean)
   const expression = searchTerms(search)
   const recent = state.recentChecks
-    .filter((x) => x.kind === 'inlay' && x.price?.league === league && !x.hint.caption.startsWith('Unique'))
+    .filter((x) => x.kind === 'inlay' && x.price?.league === league && x.copied?.kind==='currency')
     .slice(0, 5)
   const suggestions = [
     ...new Set([

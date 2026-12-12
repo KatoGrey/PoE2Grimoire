@@ -9,6 +9,7 @@ import {
   poe2
 } from '@r/lib/bridge'
 
+import {PlannerButton} from '@r/components/Planner'
 interface LibraryProps {
   state: AppState
 }
@@ -53,7 +54,7 @@ export function Library({ state }: LibraryProps) {
     return () => {
       alive = false
     }
-  }, [librarySig, state.gameData.updatedAt])
+  }, [librarySig, state.gameData.updatedAt,character.level])
 
   const selectedClassObj = useMemo(
     () => POE2_CLASSES.find((c) => c.className === character.className),
@@ -276,7 +277,7 @@ export function Library({ state }: LibraryProps) {
           <input
             type="text"
             className="field-input"
-            placeholder="Paste Maxroll PoE 2 guide or planner URL (maxroll.gg/poe2/...)"
+            placeholder="Maxroll guide URL or planner ID"
             value={urlInput}
             onChange={(e) => {
               setUrlInput(e.target.value)
@@ -291,8 +292,9 @@ export function Library({ state }: LibraryProps) {
             className="btn"
             onClick={() => void poe2.invoke('ui:tab', 'browse')}
           >
-            Browse Maxroll PoE 2
+            Browse Maxroll
           </button>
+          <PlannerButton label="Build code / file" level={character.level}/>
         </form>
 
         {addError && (
@@ -451,6 +453,7 @@ export function Library({ state }: LibraryProps) {
                     )}
 
                     <div className="build-card-actions">
+                      {entry.hasBuild&&<PlannerButton buildKey={entry.key} variant={entry.variant} level={character.level}/>}
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"

@@ -287,7 +287,7 @@ export class Library {
 
   patch(
     key: string,
-    patch: Partial<Pick<LibraryEntry, 'customName' | 'variant' | 'skillStep' | 'scrollY' | 'notes'>>
+    patch: Partial<Pick<LibraryEntry, 'customName' | 'variant' | 'skillStep' | 'passiveBonus' | 'scrollY' | 'notes'>>
   ): void {
     this.store.update((list) =>
       list.map((e) => {
@@ -306,10 +306,11 @@ export class Library {
   setVariant(key: string, variantIndex: number): void {
     if (!Number.isFinite(variantIndex)) return
     const idx = Math.max(0, Math.trunc(variantIndex))
-    this.patch(key, { variant: idx })
+    if(this.entry(key)?.variant!==idx)this.patch(key, { variant: idx, skillStep:undefined })
   }
 
-  setSkillStep(key: string, stepIndex: number): void {
+  setSkillStep(key: string, stepIndex: number|null): void {
+    if(stepIndex===null){ this.patch(key,{skillStep:undefined});return }
     if (!Number.isFinite(stepIndex)) return
     const idx = Math.max(0, Math.trunc(stepIndex))
     this.patch(key, { skillStep: idx })

@@ -7,6 +7,8 @@ import { PassiveTreeView } from './build/PassiveTreeView'
 import { PlanView } from './build/PlanView'
 import { SkillsView } from './build/SkillsView'
 
+import {PlannerButton} from '@r/components/Planner'
+import {Progression} from '@r/components/Progression'
 interface BuildProps {
   state: AppState
 }
@@ -76,7 +78,7 @@ export function Build({ state }: BuildProps) {
     return () => {
       alive = false
     }
-  }, [entry?.key, entry?.variant, entry?.capturedAt, gameData.updatedAt])
+  }, [entry?.key, entry?.variant, entry?.capturedAt, gameData.updatedAt,character.level])
 
   // Sync personal notes input when switching builds and flush pending saves on switch or unmount
   useEffect(() => {
@@ -150,8 +152,7 @@ export function Build({ state }: BuildProps) {
         id: `skills:${entry.key}:${entry.variant}`,
         kind: 'skills',
         guideKey: entry.key,
-        variant: entry.variant,
-        ...(entry.skillStep !== undefined ? { stepIndex: entry.skillStep } : {})
+        variant: entry.variant
       }
     } else if (kind === 'gear') {
       pin = { id: `gear:${entry.key}:${entry.variant}`, kind: 'gear', guideKey: entry.key, variant: entry.variant }
@@ -220,6 +221,7 @@ export function Build({ state }: BuildProps) {
             </div>
 
             <div className="build-hero-controls">
+              {entry.hasBuild&&<PlannerButton buildKey={entry.key} variant={entry.variant} level={character.level}/>}
               <button
                 type="button"
                 className={`btn btn-sm ${isFollowed ? 'btn-primary' : ''}`}
@@ -277,6 +279,7 @@ export function Build({ state }: BuildProps) {
         </div>
       </header>
 
+      {sheet&&<Progression state={state} sheet={sheet} entry={entry}/>}
       {/* Sub-Tabs */}
       <nav className="build-subtabs" role="tablist" aria-label="Build Sections">
         {SUB_TABS.map((t) => (
@@ -318,7 +321,7 @@ export function Build({ state }: BuildProps) {
           </div>
         </div>
       ) : buildSubTab === 'tree' ? (
-        <PassiveTreeView entry={entry} sheet={sheet} gameDataUpdatedAt={gameData.updatedAt} />
+        <PassiveTreeView level={character.level} entry={entry} sheet={sheet} gameDataUpdatedAt={gameData.updatedAt} />
       ) : (
         <div className="codex-scroll">
           {buildSubTab === 'gear' && <Paperdoll entry={entry} sheet={sheet} character={character} />}

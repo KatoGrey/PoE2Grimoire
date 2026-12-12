@@ -57,6 +57,7 @@ export type UiCommand =
   | { type: 'tab'; tab: Tab }
   | { type: 'buildSubTab'; subTab: BuildSubTab; key?: string; variant?: number }
   | { type: 'settings' }
+  | { type:'inspectTrade'; id:string }
 
 /** Renderer -> main request/response IPC handlers. */
 export interface Invokes {
@@ -64,6 +65,13 @@ export interface Invokes {
   'economy:explore': (request:import('./economy').EconomyRequest)=>import('./economy').EconomyResponse
   'trade:open': (url:string)=>void
   'checks:clear': ()=>void
+  'checks:open': (id:string)=>void
+  'checks:hold': (id:string,held:boolean)=>void
+  'planner:preview': (source:{key:string;variant?:number;pageUrl?:string}|{code:string}|{file:true})=>import('./native-planner').PlannerPreview|null
+  'planner:save': (code:string)=>string
+  'planner:copy': (code:string)=>void
+  'planner:folder': ()=>void
+  'library:points': (key:string,bonus:number)=>void
   'journey:pick': ()=>string|null
   'journey:reset': ()=>void
   'state:get': () => AppState
@@ -95,7 +103,7 @@ export interface Invokes {
   'library:rename': (key: string, name: string) => void
   'library:reorder': (keys: string[]) => void
   'library:variant': (key: string, variantIndex: number) => void
-  'library:skillStep': (key: string, stepIndex: number) => void
+  'library:skillStep': (key: string, stepIndex: number|null) => void
   'library:follow': (key: string, variantIndex: number) => void
   'library:toggleGear': (key: string, variantIndex: number, slot: GearSlotKey, checked: boolean) => void
   'library:toggleQuest': (key: string, questId: string, checked: boolean) => void

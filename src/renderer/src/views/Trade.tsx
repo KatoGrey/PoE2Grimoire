@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
+import { Comparables } from '@r/components/Comparables'
+import { PricePanel } from '@r/components/PricePanel'
+import { useRates } from '@r/lib/quotes'
 import { formatRelativeTime, poe2, resolveOverlayBuildMeta } from '@r/lib/bridge'
 import type { AppState } from '@shared/types'
 import type { BubblePayload, Poe2BuildSheet } from '@shared/poe2-types'
@@ -99,7 +102,11 @@ function SearchActions({
   )
 }
 
-function JournalEntry({ check, actions, first }: { check: BubblePayload; actions: Actions; first: boolean }) {
+function JournalEntry({ check, actions, first,prices,history }: { check: BubblePayload; actions: Actions; first: boolean;prices:boolean;history:BubblePayload[] }) {
+  const [expanded,setExpanded]=useState(first)
+  const league=check.price?.league||actions.league
+  const {data}=useRates(league,prices && expanded)
+  const currencySnapshot=data?.status==='fresh'||data?.status==='cached'?data:undefined
   const d = checkDetails(check)
   const price = check.price
   const quote = quoteRange(price)
@@ -111,11 +118,11 @@ function JournalEntry({ check, actions, first }: { check: BubblePayload; actions
         ? check.verdict.waystone.raw
         : check.kind === 'gem'
           ? check.entry.raw
-          : ''
+          : check.copied?.raw??''
   const icon = check.kind === 'inlay' ? check.hint.icon : check.icon
   const notes = [d.name !== d.term && d.name, ...d.mods].filter(Boolean).join('\n')
   return (
-    <details className="tr-item" open={first}>
+    <details className="tr-item" open={first} onToggle={e=>setExpanded(e.currentTarget.open)}>
       <summary>
         <Art icon={icon} name={d.name} size={34} gear={check.kind !== 'gem'} />
         <span className="tr-label">
@@ -134,29 +141,9 @@ function JournalEntry({ check, actions, first }: { check: BubblePayload; actions
         {d.advice.map((line, i) => (
           <div key={i}>{line}</div>
         ))}
-        {price && (
-          <div className="tr-quote">
-            <small>
-              poe.ninja · {price.league} · {price.fetched ? formatRelativeTime(price.fetched) : 'Estimate'}
-            </small>
-            {quote ? (
-              <>
-                <b>{range(quote.low, quote.high, quote.unit)} each</b>
-                {quote.count > 1 && (
-                  <span>
-                    Stack of {quote.count} · {total}
-                  </span>
-                )}
-              </>
-            ) : price.status === 'loading' ? (
-              'Checking price…'
-            ) : price.status === 'unavailable' ? (
-              'Market unavailable'
-            ) : (
-              'No estimate in this league'
-            )}
-          </div>
-        )}
+        {price&&<PricePanel price={price}/>}
+        {expanded&&<Comparables expanded={first} history={history} check={check} league={league} unit={currencySnapshot?.unit} rates={currencySnapshot?.rates} copy={actions.copy} open={actions.open}/>}
+        {price && !price.category && !price.asking && check.kind==='equipment' && <small>Use Ctrl+D over this item for an Exiled Exchange 2 price check.</small>}
         {d.mods.length > 0 && (
           <div className="tr-lines">
             {d.mods.map((mod, i) => (
@@ -254,7 +241,7 @@ function Journal({ state, actions, clear }: { state: AppState; actions: Actions;
           )}
           <div className="tr-list">
             {rows.map((check, i) => (
-              <JournalEntry key={check.id} check={check} first={!i} actions={actions} />
+              <JournalEntry key={check.id} check={check} first={!i} actions={actions} prices={state.settings.inlay.prices} history={checks} />
             ))}
           </div>
         </>
@@ -293,7 +280,7 @@ function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
     return () => {
       active = false
     }
-  }, [key, variantIndex, entry?.capturedAt, state.gameData.updatedAt])
+  }, [key, variantIndex, entry?.capturedAt, state.gameData.updatedAt,state.character.level])
 
   const plans = [...(sheet?.gear ?? []), ...(sheet?.jewels ?? [])]
     .map(gearPlan)
@@ -651,6 +638,13 @@ export function Trade({ state }: { state: AppState }) {
   const [section, setSection] = useState<(typeof sections)[number]>('Recent')
   const [status, setStatus] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
+  const [focusCheck,setFocusCheck]=useState('')
+  useEffect(()=>poe2.on('command',cmd=>{
+    if(cmd.type!=='inspectTrade')return
+    setSection('Recent')
+    setFocusCheck(cmd.id)
+    scroll.current?.scrollTo(0,0)
+  }),[])
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
   const [targets, setTargets] = useState(() => {
@@ -678,8 +672,8 @@ export function Trade({ state }: { state: AppState }) {
   }
   const actions: Actions = {
     league:
-      state.inlayStatus?.league ||
       state.settings.inlay.league ||
+      state.inlayStatus?.league ||
       state.ee2.config?.leagueId ||
       state.character.league ||
       'Standard',
@@ -730,6 +724,7 @@ export function Trade({ state }: { state: AppState }) {
       <div className="tr-scroll" ref={scroll}>
         <div className="tr-grid" data-active={section}>
           <Journal
+            key={focusCheck}
             state={state}
             actions={actions}
             clear={() => void poe2.invoke('checks:clear').catch(() => notify('Could not clear history.'))}

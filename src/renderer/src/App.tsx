@@ -91,6 +91,9 @@ export function App() {
       } else if (cmd.type === 'settings') {
         setPaletteOpen(false)
         setSettingsOpen(true)
+      } else if (cmd.type === 'inspectTrade') {
+        setPaletteOpen(false)
+        setSettingsOpen(false)
       } else if (cmd.type === 'tab') {
         setPaletteOpen(false)
         setSettingsOpen(false)

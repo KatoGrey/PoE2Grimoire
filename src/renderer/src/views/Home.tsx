@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import type { AppState, Tab, BuildSubTab } from '@shared/types'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import { useRates } from '@r/lib/quotes'
-import { checkDetails } from '@shared/trade'
+import {PlannerButton} from '@r/components/Planner'
+import {Progression} from '@r/components/Progression'
+import { checkDetails,quoteRange } from '@shared/trade'
 import { formatElapsed } from '@shared/journey'
 import { useZoneTip } from '@r/lib/rewards'
 import { Art, GemDetail, useInspect } from '@r/components/Art'
@@ -24,7 +26,7 @@ export function useCurrentSheet(state: AppState) {
     return () => {
       live = false
     }
-  }, [key, variant, entry?.capturedAt, state.gameData.updatedAt])
+  }, [key, variant, entry?.capturedAt, state.gameData.updatedAt,state.character.level])
   return { key, entry, variant: variant ?? 0, doc: doc?.key === key ? doc : null }
 }
 export function priceLeague(state: AppState) {
@@ -117,8 +119,10 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
               <Sigil name="tree" />
               {key ? 'Passive tree' : 'Browse Maxroll'}
             </button>
+            {key&&<PlannerButton buildKey={key} variant={variant} level={character.level}/>}
           </div>
         </section>
+        {doc&&entry&&<Progression state={state} sheet={doc} entry={entry}/>}
         <div className="gr-dash">
           <div className="gr-col">
             <section className="gr-window">
@@ -355,8 +359,9 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
               </header>
               {state.recentChecks.slice(0, 3).map((item) => {
                 const d = checkDetails(item)
+                const q=quoteRange(item.price)
                 return (
-                  <button className="gr-item" key={item.id} onClick={() => go('trade')}>
+                  <button className="gr-item" key={item.id} onClick={() => void poe2.invoke('checks:open',item.id)}>
                     <Art
                       name={d.name}
                       icon={item.icon ?? (item.kind === 'inlay' ? item.hint.icon : undefined)}
@@ -364,7 +369,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                     />
                     <span>
                       {d.name}
-                      <small>{d.badge}</small>
+                      <small>{d.badge}{q&&' · '+Number(q.totalLow.toPrecision(4))+(q.totalLow===q.totalHigh?'':' – '+Number(q.totalHigh.toPrecision(4)))+' '+q.unit}</small>
                     </span>
                     <i>›</i>
                   </button>

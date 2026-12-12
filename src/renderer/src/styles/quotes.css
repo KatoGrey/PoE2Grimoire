@@ -1,0 +1,126 @@
+.quote-panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  color: #d7cab3;
+  background: linear-gradient(130deg, #221e18, #101012 75%);
+  border-block: 1px solid #55452f;
+  font:
+    14px/1.22 'Alegreya Sans',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.quote-panel header,
+.qp-row,
+.qp-total,
+.qp-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.quote-panel header {
+  font-size: 11px;
+  color: #cdb383;
+  text-transform: uppercase;
+  letter-spacing: 0.075em;
+}
+.quote-panel small {
+  font-size: 13px;
+  color: #c0b6a8;
+}
+.qp-total strong {
+  font-size: 1.38em;
+  color: #ffe2a7;
+}
+.qp-total span,
+.qp-stats {
+  color: #b8b1a9;
+  font-size: 13px;
+}
+.qp-alts,
+.qp-stats {
+  display: flex;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.qp-stats:empty {
+  display: none;
+}
+.qp-alts span {
+  color: #ece1d1;
+}
+.qp-ask,
+.qp-fill {
+  border-top: 1px solid #ffffff21;
+  padding-top: 5px;
+}
+.qp-fill header,
+.qp-gain,
+.qp-tip b {
+  color: #92d3c4;
+}
+.qp-loss {
+  color: #ffa291;
+}
+.qp-button {
+  border: 1px solid #a78347;
+  background: #d19e4617;
+  color: #fae3ba;
+  font: inherit;
+  padding: 6px 8px;
+  cursor: pointer;
+  margin-top: 3px;
+}
+.qp-button:hover {
+  background: #d19e4633;
+}
+.qp-button b {
+  color: #e7bc72;
+}
+.bubble-frame:has(.quote-panel) {
+  width: 380px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.bubble-frame:has(.quote-panel) > .bubble-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #141211;
+  flex: none;
+}
+.bubble-frame:has(.quote-panel) .bubble-body {
+  flex: none;
+  max-height: none;
+  overflow: visible;
+}
+.tr-detail .quote-panel {
+  font-size: 1em;
+  border: 1px solid #66563c;
+  margin-block: 5px;
+}
+.tr-detail .qp-fill > div {
+  margin-block: 6px;
+}
+.bubble-frame .bubble-item-head:has(.gr-art) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 9px;
+}
+.bubble-frame .bubble-item-head > .gr-art {
+  grid-row: 1 / span 3;
+  align-self: center;
+}
+.bubble-frame .cmp-snapshot {
+  flex: none;
+}
+.qp-ask small + small:before {
+  content: ' · ';
+  color: #897758;
+}

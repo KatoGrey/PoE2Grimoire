@@ -73,7 +73,14 @@ it('preserves stash variants as separate watchable rows with listing counts', ()
         primaryValue: 3,
         sparkLine: { totalChange: 2, data: [0, 2] }
       },
-      { id: 13, name: 'Charm', detailsId: 'charm-common', variant: 'Common', corrupted: true, primaryValue: 1 }
+      {
+        id: 13,
+        name: 'Charm',
+        detailsId: 'charm-common',
+        variant: 'Common',
+        corrupted: true,
+        primaryValue: 1
+      }
     ]
   })
   expect(rows[0]).toMatchObject({ listings: 18, change: 2, samples: [0, 2], variant: 'Rare' })
@@ -223,4 +230,19 @@ it('distinguishes a schema change from a legitimate empty category', async () =>
   const result = await market.explore(req)
   expect(result.status).toBe('unavailable')
   expect(result.retryAt).toBeGreaterThan(Date.now())
+})
+
+it('rejects ambiguous exchange metadata, untyped corruption and fractional listing counts', () => {
+  const result = parseEconomy({
+    core,
+    items: [{ id: 'divine', name: 'Other Orb' }],
+    lines: [
+      { id: 'divine', primaryValue: 74 },
+      { name: 'Ring', corrupted: 'true', primaryValue: 100 },
+      { name: 'Belt', listingCount: 1.5, primaryValue: 1 },
+      { name: 'Ring', corrupted: false, primaryValue: 2, listingCount: 1 }
+    ]
+  })
+  expect(result.rows).toHaveLength(1)
+  expect(result.rows[0]).toMatchObject({ price: 2, corrupted: false, listings: 1 })
 })

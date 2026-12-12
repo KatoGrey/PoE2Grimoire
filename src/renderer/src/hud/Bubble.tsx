@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
+import { PricePanel } from '@r/components/PricePanel'
+import { ComparisonSummary, RecentOffers } from '@r/components/Comparables'
 import {
   GEAR_SLOT_LABELS,
   type BubblePayload,
@@ -226,7 +228,9 @@ export function Bubble() {
     payload.source === 'hover' ? 'Inspect · Shift+F8' : payload.source === 'ee2-ctrl-d' ? 'EE2 Sidecar · Ctrl+D' : 'Inspect · Ctrl+C'
 
   return (
-    <div ref={frameRef} className={`bubble-frame side-${payload.side} kind-${payload.kind}`}>
+    <div ref={frameRef} key={payload.id} className={`bubble-frame side-${payload.side} kind-${payload.kind}`}
+      onMouseEnter={()=>{if(payload.source!=='hover')void poe2.invoke('checks:hold',payload.id,true)}}
+      onMouseLeave={()=>{if(payload.source!=='hover')void poe2.invoke('checks:hold',payload.id,false)}}>
       {/* Subtle Top Source Tag + Close */}
       <div className="bubble-topbar">
         <span className={`bubble-source-tag ${payload.source === 'ee2-ctrl-d' ? 'ee2' : ''}`}>
@@ -257,7 +261,11 @@ export function Bubble() {
         </div>)}
         {payload.hint.detail && <div className="glance-detail">{payload.hint.detail}</div>}
       </div>}
-      {payload.price && <PriceLine price={payload.price}/>}
+      {payload.price && (payload.source==='hover'?<PriceLine price={payload.price}/>:<>
+        <PricePanel price={payload.price} compact open={()=>void poe2.invoke('checks:open',payload.id)}/>
+        <RecentOffers check={payload} history={appState?.recentChecks??[]}/>
+        <ComparisonSummary check={payload} league={payload.price.league}/>
+      </>)}
       {payload.kind === 'equipment' && (
         <EquipmentBubbleBody
           icon={payload.icon}
@@ -341,7 +349,7 @@ function EquipmentBubbleBody({
         <span className={`bubble-verdict-pill verdict-${verdict.verdict}`}>
           {VERDICT_LABEL[verdict.verdict]}
         </span>
-        <span className="bubble-score num">Score {Math.round(verdict.score)}/100</span>
+        <span className="bubble-score num">Build fit {Math.round(verdict.score)}/100</span>
         {slotLabel && <span className="bubble-slot-tag">{slotLabel}</span>}
         {verdict.isTargetUnique && <span className="bubble-unique-tag">★ Target Unique</span>}
       </div>
@@ -378,7 +386,7 @@ function EquipmentBubbleBody({
           ))}
           {verdict.matchedOptional.map((p) => (
             <span key={`mo-${p.id}`} className="bubble-prio-chip matched-opt">
-              + {p.label}
+              ✓ {p.label}
             </span>
           ))}
         </div>

@@ -424,6 +424,8 @@ export interface Poe2BuildVariantRef {
 }
 
 export interface Poe2BuildSheet {
+  gearStage?:string
+  treeStage?:string
   key: string
   plannerId?: string
   title: string
@@ -859,7 +861,9 @@ export interface CompanionState {
   nextKeystone?: { id: number; name: string; stepsAway: number; stats: string[] }
 }
 
-export interface PriceInfo {
+export interface PriceInfo extends Partial<import('./price').PriceDetails> {
+  exchange?: {hour:number;rows:Array<{unit:string;average:number;low:number;high:number;volume:number}>}
+  asking?: {unit:string;amount:number;quantity:number}
   league: string
   status: 'loading' | 'unavailable' | 'missing' | 'quoted'
   stack?: number
@@ -877,7 +881,7 @@ export interface InlayHint {
   links?: Array<{ name: string; icon?: string; socket?: number }>
 }
 
-export type BubblePayload = { price?: PriceInfo; icon?: string } & (
+export type BubblePayload = { copied?: ParsedClipboardEntry; price?: PriceInfo; icon?: string } & (
   | {
       id: string
       at: number

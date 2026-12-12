@@ -28,6 +28,7 @@ export const stashCategories = {
   PrecursorTablets: 'Precursor Tablets'
 }
 export const categories = { ...exchangeCategories, ...stashCategories }
+export const marketLifetime = 3600000
 export type EconomyCategory = keyof typeof categories
 export type EconomyRequest = { league: string; type: EconomyCategory }
 export interface EconomyRow {
@@ -83,23 +84,37 @@ export function parseEconomy(data: unknown): EconomyData {
     }
   }
   rates[unit] = 1
-  const names = new Map<unknown, string>()
+  const names = new Map<unknown, string | null>()
   for (const items of [data.core.items, data.items]) {
     if (!Array.isArray(items)) continue
     for (const item of items) {
-      if (object(item) && item.id != null && typeof item.name === 'string') names.set(item.id, item.name.trim())
+      if (!object(item) || item.id == null) continue
+      const name = label(item.name)
+      if (!name) continue
+      const previous = names.get(item.id)
+      names.set(item.id, previous === undefined || previous === name ? name : null)
     }
   }
   for (const line of data.lines) {
     if (!object(line) || !finite(line.primaryValue) || line.primaryValue <= 0) continue
-    const name = label(line.name) || names.get(line.id)
+    if (line.corrupted != null && typeof line.corrupted !== 'boolean') continue
+    if (
+      line.listingCount != null &&
+      (!finite(line.listingCount) || !Number.isSafeInteger(line.listingCount) || line.listingCount < 0)
+    )
+      continue
+    const metadata = names.get(line.id)
+    const listed = label(line.name)
+    if (metadata === null || (listed && metadata && listed !== metadata)) continue
+    const name = listed || metadata
     if (!name) continue
     const variant = label(line.variant)
     const base = label(line.baseType)
     const corrupted = line.corrupted === true
     const id = label(line.detailsId) || label(line.id) || String(line.itemId ?? line.id ?? name)
     const trend = line.sparkline ?? line.sparkLine
-    const samples = object(trend) && Array.isArray(trend.data) ? trend.data.map((v) => (finite(v) ? v : null)) : []
+    const samples =
+      object(trend) && Array.isArray(trend.data) ? trend.data.map((v) => (finite(v) ? v : null)) : []
     rows.push({
       id: [id, base, variant, corrupted ? 'corrupted' : ''].filter(Boolean).join('|'),
       name,
@@ -145,7 +160,8 @@ export function filterEconomy(
       const x = value(a),
         y = value(b)
       if (x == null || y == null) return Number(x == null) - Number(y == null)
-      const delta = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
+      const delta =
+        typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
       return delta * (ascending ? 1 : -1) || a.name.localeCompare(b.name)
     })
 }

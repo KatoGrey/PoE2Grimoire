@@ -1,6 +1,8 @@
-import type { PriceInfo } from '@shared/poe2-types'
+import type { ParsedClipboardEntry, PriceInfo } from '@shared/poe2-types'
+import { priceEvidence, priceTarget, type PriceEvidence } from '@shared/price'
 import {
   isCategory,
+  marketLifetime as lifetime,
   parseEconomy,
   stashCategories,
   type EconomyCategory,
@@ -8,6 +10,7 @@ import {
   type EconomyRequest,
   type EconomyResponse
 } from '@shared/economy'
+export { exchangeType as currencyType, uniqueCategory as uniqueType } from '@shared/price'
 
 export const marketKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 const endpoint = 'https://poe.ninja/poe2/api/economy/'
@@ -51,33 +54,12 @@ function quotes(data: EconomyData): Rows {
   return rows
 }
 
-export function currencyType(name: string): Category {
-  if (/^omen of /i.test(name)) return 'Ritual'
-  if (/ rune$/i.test(name)) return 'Runes'
-  if (/^liquid /i.test(name)) return 'Delirium'
-  if (/ catalyst$/i.test(name)) return 'Breach'
-  if (/essence of/i.test(name)) return 'Essences'
-  if (/soul core/i.test(name)) return 'SoulCores'
-  if (/fragment|splinter|breachstone/i.test(name)) return 'Fragments'
-  return 'Currency'
-}
-
-export function uniqueType(slot?: string): Category {
-  if (/Ring|Belt|Amulet/.test(slot ?? '')) return 'UniqueAccessories'
-  if (/Flask/.test(slot ?? '')) return 'UniqueFlasks'
-  if (/Charm/.test(slot ?? '')) return 'UniqueCharms'
-  if (/Jewel/.test(slot ?? '')) return 'UniqueJewels'
-  if (/Boots|Gloves|Helm|Body|Offhand/.test(slot ?? '')) return 'UniqueArmours'
-  return 'UniqueWeapons'
-}
-
 interface Snapshot {
   rows: Rows
   data: EconomyData
   time: number
   etag?: string
 }
-const lifetime = 3600000
 const contact = process.env.POE2GRIMOIRE_CONTACT?.replace(/[^ -~]/g, '').trim()
 export class Market {
   private cache = new Map<string, Snapshot>()
@@ -87,13 +69,18 @@ export class Market {
   private leagueExpiry = 0
   private leagueEtag?: string
   private leagueIds: string[] = []
-  private headers = { 'User-Agent': 'PoE2Grimoire (local desktop overlay' + (contact ? '; ' + contact : '') + ')' }
+  private headers = {
+    'User-Agent': 'PoE2Grimoire (local desktop overlay' + (contact ? '; ' + contact : '') + ')'
+  }
   constructor(private request: typeof fetch = fetch) {}
 
   private backoff(r: Response) {
     const retry = r.headers.get('retry-after')
     const seconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000 || 0
-    this.retryAfter = Math.max(this.retryAfter, Date.now() + Math.max(seconds, r.status === 429 ? 600 : 60) * 1000)
+    this.retryAfter = Math.max(
+      this.retryAfter,
+      Date.now() + Math.max(seconds, r.status === 429 ? 600 : 60) * 1000
+    )
   }
 
   leagues() {
@@ -147,7 +134,13 @@ export class Market {
       ...empty,
       ...saved.data,
       fetched: saved.time,
-      status: !loaded ? 'stale' : !saved.data.rows.length ? 'empty' : before === saved.time ? 'cached' : 'fresh'
+      status: !loaded
+        ? 'stale'
+        : !saved.data.rows.length
+          ? 'empty'
+          : before === saved.time
+            ? 'cached'
+            : 'fresh'
     }
   }
 
@@ -191,6 +184,12 @@ export class Market {
       .finally(() => this.requests.delete(key))
     this.requests.set(key, task)
     return task
+  }
+
+  async inspect(league: string, item: ParsedClipboardEntry): Promise<PriceEvidence> {
+    const type = priceTarget(item)
+    const data = type ? await this.explore({ league, type }) : undefined
+    return priceEvidence(league, item, data)
   }
 
   async quote(league: string, type: Category, name: string, stack?: number): Promise<PriceInfo> {

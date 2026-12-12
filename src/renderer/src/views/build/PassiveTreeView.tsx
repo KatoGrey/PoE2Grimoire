@@ -3,7 +3,9 @@ import type { PassiveNodeView, PassiveTreeViewModel, Poe2BuildSheet } from '@sha
 import type { LibraryEntry } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
 
+import {passiveStepAt} from '@shared/progression'
 interface PassiveTreeViewProps {
+  level:number
   entry: LibraryEntry
   sheet: Poe2BuildSheet
   gameDataUpdatedAt?: number
@@ -53,10 +55,12 @@ function drawDiamond(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.closePath()
 }
 
-export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTreeViewProps) {
+export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt,level }: PassiveTreeViewProps) {
   const [tree, setTree] = useState<PassiveTreeViewModel | null>(null)
   const [loading, setLoading] = useState(true)
   const [stepIndex, setStepIndex] = useState<number | undefined>(undefined)
+  const [track,setTrack]=useState(true)
+  const budget=Math.max(0,level-1+(entry.passiveBonus??0))
   const [search, setSearch] = useState('')
   const [matchCursor, setMatchCursor] = useState(0)
   const [hoveredNode, setHoveredNode] = useState<PassiveNodeView | null>(null)
@@ -81,6 +85,7 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
   // Reset step selection when switching build or variant
   useEffect(() => {
     setStepIndex(undefined)
+    setTrack(true)
     setPinnedNode(null)
     setHoveredNode(null)
     initialFittedRef.current = ''
@@ -93,6 +98,8 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
       .invoke('build:tree', entry.key, sheet.variantIndex, stepIndex)
       .then((vm) => {
         if (!alive) return
+        const aligned=track&&vm?passiveStepAt(vm.steps,level,entry.passiveBonus):undefined
+        if(track&&aligned!==stepIndex){setStepIndex(aligned);return}
         setTree(vm)
         setLoading(false)
       })
@@ -102,7 +109,7 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
     return () => {
       alive = false
     }
-  }, [entry.key, sheet.variantIndex, stepIndex, entry.capturedAt, gameDataUpdatedAt])
+  }, [entry.key, sheet.variantIndex, stepIndex, entry.capturedAt, gameDataUpdatedAt,level,entry.passiveBonus,track])
 
   const nodeMap = useMemo(() => {
     const map = new Map<number, PassiveNodeView>()
@@ -570,6 +577,7 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
   const steps = tree?.steps ?? []
   const currentStepIdx = tree?.activeStepIndex ?? 0
   const currentStep = steps[currentStepIdx]
+  const chooseStep=(index?:number)=>{setTrack(false);setStepIndex(index)}
 
   // Graceful fallback when tree405.json is not cached yet
   if (!loading && (!tree || tree.nodes.length === 0)) {
@@ -659,13 +667,18 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
       {/* Top Controls Bar */}
       <div className="tree-toolbar">
         <div className="tree-toolbar-group">
+          <button className={'btn btn-sm '+(track?'btn-primary':'')} onClick={()=>setTrack(true)} title="Preview allocations for your estimated passive budget">Lv {level} · ~{budget} pts</button>
+          <button className={'btn btn-sm '+(!track&&stepIndex===undefined?'btn-primary':'')} onClick={()=>chooseStep()}>Full tree</button>
+          {track&&steps.length>0&&passiveStepAt(steps,level,entry.passiveBonus)===undefined&&<span>First step exceeds budget · full tree shown</span>}
+        </div>
+        <div className="tree-toolbar-group">
           {steps.length > 0 && (
             <>
               <button
                 type="button"
                 className="btn btn-sm"
                 disabled={currentStepIdx <= 0}
-                onClick={() => setStepIndex(Math.max(0, currentStepIdx - 1))}
+                onClick={() => chooseStep(Math.max(0, currentStepIdx - 1))}
                 title="Previous allocation step"
               >
                 ◀
@@ -674,7 +687,7 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
                 className="field-select"
                 style={{ padding: '3px 7px', fontSize: '0.82em', maxWidth: 185 }}
                 value={currentStepIdx}
-                onChange={(e) => setStepIndex(Number(e.target.value))}
+                onChange={(e) => chooseStep(Number(e.target.value))}
                 aria-label="Passive Allocation Step"
               >
                 {steps.map((st) => (
@@ -687,7 +700,7 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
                 type="button"
                 className="btn btn-sm"
                 disabled={currentStepIdx >= steps.length - 1}
-                onClick={() => setStepIndex(Math.min(steps.length - 1, currentStepIdx + 1))}
+                onClick={() => chooseStep(Math.min(steps.length - 1, currentStepIdx + 1))}
                 title="Next allocation step"
               >
                 ▶
@@ -700,7 +713,7 @@ export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTree
                   min={0}
                   max={steps.length - 1}
                   value={currentStepIdx}
-                  onChange={(e) => setStepIndex(Number(e.target.value))}
+                onChange={(e) => chooseStep(Number(e.target.value))}
                   aria-label="Scrub Passive Steps"
                 />
               )}

@@ -112,14 +112,14 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
             </div>
           )}
 
-          {steps.length > 1 && activeStepIndex !== autoStepIndex && (
+          {steps.length > 1 && entry.skillStep!==undefined && (
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => selectStep(autoStepIndex)}
+              onClick={() => void poe2.invoke('library:skillStep',entry.key,null)}
               title={`Jump to recommended step for Level ${character.level}`}
             >
-              Match My Level (Lv {character.level})
+              Follow Lv {character.level}
             </button>
           )}
         </div>

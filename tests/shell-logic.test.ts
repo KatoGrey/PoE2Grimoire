@@ -900,6 +900,12 @@ describe('computePassiveCompanionSteps', () => {
     attributeTotals: { str: 0, dex: 0, int: 60 }
   }
 
+  it('uses shared point costs for split sets and ascendancy steps when a timeline is available',()=>{
+    const split={...tree,nodes:tree.nodes.map(n=>({...n,stepIndex:n.id-1})),
+      steps:[1,1,1,2,3].map((cumulativePoints,index)=>({index,name:'Step',cumulativePoints,keyNodes:[],addedCount:1,removedCount:0}))}
+    expect(computePassiveCompanionSteps(split,2).passiveNextSteps[0].id).toBe(4)
+    expect(computePassiveCompanionSteps(split,1).passiveNextSteps[0].id).toBe(1)
+  })
   it('starts at Step 1 for level 1 and tracks next notable and keystone', () => {
     const res = computePassiveCompanionSteps(tree, 1)
     expect(res.offset).toBe(0)

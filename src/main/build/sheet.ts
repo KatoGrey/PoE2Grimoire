@@ -102,85 +102,8 @@ function isGemlingLegionnaire(ascendancy: string | undefined): boolean {
 /* Skill Step Level Parsing & Selection                                */
 /* ------------------------------------------------------------------ */
 
-function parseStepLevelRange(
-  name: string,
-  explicitMin?: number,
-  explicitMax?: number
-): { minLevel?: number; maxLevel?: number } {
-  let minLevel = explicitMin
-  let maxLevel = explicitMax
-
-  if (minLevel === undefined) {
-    const rangeMatch = /\b(?:level|lvl|lv)\.?\s*(\d+)\s*(?:-|–|—|to)\s*(\d+)\b/i.exec(name)
-    if (rangeMatch) {
-      minLevel = Number(rangeMatch[1])
-      if (maxLevel === undefined) maxLevel = Number(rangeMatch[2])
-    } else {
-      const plusMatch = /\b(?:level|lvl|lv)\.?\s*(\d+)\s*\+/i.exec(name)
-      if (plusMatch) {
-        minLevel = Number(plusMatch[1])
-      } else {
-        const singleMatch = /\b(?:level|lvl|lv)\.?\s*(\d+)\b/i.exec(name)
-        if (singleMatch) {
-          minLevel = Number(singleMatch[1])
-        } else {
-          const bareRange = /^\s*(\d+)\s*(?:-|–|—|to)\s*(\d+)\b/i.exec(name)
-          if (bareRange) {
-            minLevel = Number(bareRange[1])
-            if (maxLevel === undefined) maxLevel = Number(bareRange[2])
-          } else {
-            const barePlus = /^\s*(\d+)\s*\+/i.exec(name)
-            if (barePlus) {
-              minLevel = Number(barePlus[1])
-            } else {
-              const lower = name.toLowerCase()
-              if (/\b(?:aspirational|min[\s-]?max|pinnacle|uber)\b/.test(lower)) minLevel = 90
-              else if (/\b(?:endgame|red\s*maps?|t15)\b/.test(lower)) minLevel = 80
-              else if (/\b(?:yellow\s*maps?|mid\s*maps?|midgame)\b/.test(lower)) minLevel = 72
-              else if (/\b(?:early\s*maps?|white\s*maps?|maps?|atlas)\b/.test(lower)) minLevel = 65
-              else if (/\b(?:cruel\s*act\s*3|act\s*6|interlude)\b/.test(lower)) minLevel = 58
-              else if (/\b(?:cruel\s*act\s*2|act\s*5)\b/.test(lower)) minLevel = 52
-              else if (/\b(?:cruel\s*act\s*1|act\s*4)\b/.test(lower)) minLevel = 45
-              else if (/\b(?:act\s*3|ziggurat)\b/.test(lower)) minLevel = 32
-              else if (/\b(?:act\s*2|vastiri)\b/.test(lower)) minLevel = 16
-              else if (/\b(?:act\s*1|clearfell|campaign|leveling|starter|league\s*start)\b/.test(lower)) {
-                minLevel = 1
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  const out: { minLevel?: number; maxLevel?: number } = {}
-  if (minLevel !== undefined && Number.isFinite(minLevel)) out.minLevel = minLevel
-  if (maxLevel !== undefined && Number.isFinite(maxLevel)) out.maxLevel = maxLevel
-  return out
-}
-
-/**
- * Pick the highest skill step whose inferred or explicit `minLevel` is <= `level`.
- * Returns `0` when `steps` is empty, `level` is undefined, or `level` is below all steps.
- */
-export function selectSkillStepForLevel(steps: SkillStep[], level: number | undefined): number {
-  if (steps.length === 0 || level === undefined || !Number.isFinite(level)) return 0
-
-  let bestIndex = -1
-  let bestMin = -Infinity
-
-  for (let i = 0; i < steps.length; i++) {
-    const step = steps[i]
-    const parsed = parseStepLevelRange(step.name, step.minLevel, step.maxLevel)
-    const min = parsed.minLevel
-    if (min !== undefined && min <= level && min >= bestMin) {
-      bestMin = min
-      bestIndex = i
-    }
-  }
-
-  return bestIndex >= 0 ? bestIndex : 0
-}
+import {forLevel,parseStepLevelRange,stageLevels,selectSkillStepForLevel} from '@shared/progression'
+export {selectSkillStepForLevel}
 
 /* ------------------------------------------------------------------ */
 /* Duplicate Support Gem Detection (Review Focus #5)                   */
@@ -389,8 +312,7 @@ function resolveSkillSteps(
   let previousMax: number | undefined
   return rawSteps.map((rawStep, stepIndex) => {
     const name = nonEmpty(rawStep.name) ?? `Step ${stepIndex + 1}`
-    const explicitMin = finiteNum(rawStep.minLevel)
-    const explicitMax = finiteNum(rawStep.maxLevel)
+    const {min:explicitMin,max:explicitMax}=stageLevels(rawStep)
     const { minLevel, maxLevel } = parseStepLevelRange(name, explicitMin, explicitMax)
 
     const rawGroups = Array.isArray(rawStep.skills) ? rawStep.skills : []
@@ -1651,7 +1573,8 @@ function resolveNotes(
 export function buildPoe2Sheet(
   doc: GuideDoc,
   variantIndex: number,
-  lookup: GameDataLookup
+  lookup: GameDataLookup,
+  characterLevel?: number
 ): Poe2BuildSheet {
   const profile = doc.profile
   const profiles = profile?.data.profiles ?? []
@@ -1724,6 +1647,7 @@ export function buildPoe2Sheet(
   const ascendancy = ascInfo?.ascendancy ?? clsInfo?.ascendancy ?? nonEmpty(rawAsc)
 
   const itemsMap = profile?.data.items ?? {}
+  if(variant)variant=forLevel(variant, characterLevel)
   const { gear, jewels } = resolveGearAndJewels(variant, itemsMap, lookup)
   const skillSteps = resolveSkillSteps(variant, lookup)
   const rotations = resolveRotations(variant, lookup)
@@ -1731,7 +1655,7 @@ export function buildPoe2Sheet(
   const atlasNodes = resolveAtlasNodes(variant, lookup)
 
   // Active/final step drives duplicateSupports and spiritBudget
-  const activeStep = skillSteps.length > 0 ? skillSteps[skillSteps.length - 1] : undefined
+  const activeStep = skillSteps[characterLevel?selectSkillStepForLevel(skillSteps,characterLevel):skillSteps.length-1]
   const dupMap = activeStep
     ? detectDuplicateSupports(activeStep.groups, { ascendancy })
     : new Map<string, string[]>()
@@ -1816,6 +1740,8 @@ export function buildPoe2Sheet(
     level: finiteNum(variant?.level) ?? 1,
     variantIndex: resolvedIndex,
     variantName: nonEmpty(variant?.name) ?? 'Default',
+    gearStage:variant?.equipment?.variants?.[Number(variant.equipment.active??0)]?.name,
+    treeStage:variant?.passives?.variants?.[Number(variant.passives.active??0)]?.name,
     variants: visibleVariants,
     lootfilterLinks: resolveLootfilterLinks(profile?.data.lootfilterLinks),
     skillSteps,

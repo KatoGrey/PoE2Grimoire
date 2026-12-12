@@ -423,34 +423,7 @@ export function countSupportOccurrencesInStep(step: SkillStep | undefined, gemId
   return count
 }
 
-export function selectSkillStepIndexForLevel(steps: SkillStep[], level: number): number {
-  if (steps.length === 0) return 0
-  let bestIndex = -1
-  let bestMin = -Infinity
-  for (let i = 0; i < steps.length; i++) {
-    const s = steps[i]
-    let min = s.minLevel
-    if (min === undefined) {
-      const m = /\b(?:level|lvl|lv)\.?\s*(\d+)/i.exec(s.name)
-      if (m) min = Number(m[1])
-      else {
-        const lower = s.name.toLowerCase()
-        if (/\b(?:aspirational|min[\s-]?max|pinnacle|uber)\b/.test(lower)) min = 90
-        else if (/\b(?:endgame|red\s*maps?|t15)\b/.test(lower)) min = 80
-        else if (/\b(?:yellow\s*maps?|mid\s*maps?)\b/.test(lower)) min = 72
-        else if (/\b(?:maps?|atlas)\b/.test(lower)) min = 65
-        else if (/\b(?:act\s*3|ziggurat)\b/.test(lower)) min = 32
-        else if (/\b(?:act\s*2|vastiri)\b/.test(lower)) min = 16
-        else if (/\b(?:act\s*1|clearfell|campaign|leveling|starter)\b/.test(lower)) min = 1
-      }
-    }
-    if (min !== undefined && min <= level && min >= bestMin) {
-      bestMin = min
-      bestIndex = i
-    }
-  }
-  return bestIndex >= 0 ? bestIndex : 0
-}
+export {selectSkillStepForLevel as selectSkillStepIndexForLevel} from '@shared/progression'
 
 export function countEntryChecklist(entry: LibraryEntry, sheet?: Poe2BuildSheet | null): {
   gearChecked: number

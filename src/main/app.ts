@@ -12,7 +12,13 @@ import {
 import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Inlays } from './live/inlays'
-import { Market, currencyType, uniqueType, type Category } from './live/market'
+import { Market, type Category } from './live/market'
+import { ExchangeHistory, listedPrice } from './live/exchange-history'
+import { copiedStack, priceTarget } from '@shared/price'
+import { plannerLink,passiveStepAt } from '@shared/progression'
+import { makeNativePlan, parseNativePlan,saveNativePlan } from './build/native-planner'
+import { readFile,stat } from 'node:fs/promises'
+import type { ParsedClipboardEntry,PriceInfo } from '@shared/poe2-types'
 import { JourneyTracker } from './live/journey'
 import { manualCopies } from './ee2/manual-copies'
 import { checkHistory, officialTrade } from '@shared/workspace'
@@ -209,7 +215,10 @@ export function computePassiveCompanionSteps(
     .filter((x): x is { node: PassiveTreeViewModel['nodes'][number]; order: number } => x !== null)
 
   const level = Number.isFinite(characterLevel) ? Math.trunc(characterLevel) : 1
-  const offset = Math.min(orderedPlayable.length, Math.max(0, level - 1))
+  const aligned=passiveStepAt(tree.steps,level)
+  const offset=tree.steps.length>0&&orderedPlayable.every(p=>p.node.stepIndex!==undefined)
+    ? orderedPlayable.filter(p=>p.node.stepIndex!<=(aligned??-1)).length
+    : Math.min(orderedPlayable.length, Math.max(0, level - 1))
   const slice = orderedPlayable.slice(offset, offset + Math.max(0, windowSize))
   const passiveNextSteps = slice.map(({ node, order }) => ({
     id: node.id,
@@ -335,6 +344,10 @@ export class PoE2GrimoireApp {
   private bubble!: BubbleWindow
   private inlays?: Inlays
   private readonly offlineMarket = new Market()
+  private readonly exchange = new ExchangeHistory()
+  private get plannerDirectory(){
+    return isTest()||isShots() ? dataPath('BuildPlanner'):join(app.getPath('documents'),'My Games','Path of Exile 2','BuildPlanner')
+  }
   private readonly journey = new JourneyTracker(()=>this.pushState())
   private recentChecks: BubblePayload[] = []
   private priceKeys:string[] = []
@@ -788,6 +801,29 @@ export class PoE2GrimoireApp {
     }
   }
 
+  private inspectPrice(id:string,item:ParsedClipboardEntry):void {
+    const league=this.settings.inlay.league||this.ee2Status.config?.leagueId||this.characterStore.value.league||'Standard'
+    const market=this.inlays?.market??this.offlineMarket
+    const update=(patch:Partial<PriceInfo>)=>{
+      const merge=(p:BubblePayload):BubblePayload=>({...p,price:{status:'loading',league,...p.price,...patch}})
+      this.recentChecks=this.recentChecks.map(p=>p.id===id?merge(p):p)
+      if(this.activeBubble?.id===id && this.settings.inlay.prices && (!this.inlays || this.inlays.status.league===league)){
+        this.activeBubble=merge(this.activeBubble)
+        this.bubble.send('p:bubble:update',this.activeBubble)
+      }
+      this.pushState()
+    }
+    update({stack:copiedStack(item),asking:listedPrice(item.raw)})
+    void market.inspect(league,item).then(update).catch(()=>update({status:'unavailable',reason:'Market request failed.'}))
+    if(priceTarget(item)&& (item.kind==='currency'||item.kind==='support_gem'||item.kind==='uncut_gem')){
+      const lookup=this.gamedata.lookup()
+      const meta=item.kind==='uncut_gem'
+        ? 'Metadata/Items/Gems/'+({skill:'Skill',support:'Support',spirit:'Reservation'}[item.uncutKind])+'GemUncut'+item.level
+        : item.kind==='support_gem'?lookup.gemByName(item.name)?.id:lookup.itemBase(item.name).id
+      if(meta)void this.exchange.history(league,meta).then(exchange=>{if(exchange)update({exchange})}).catch(()=>{})
+    }
+  }
+
   private onClipboardEntry(ev: ClipboardEntryEvent): void {
     this.ee2Status = {
       ...this.ee2Status,
@@ -800,17 +836,23 @@ export class PoE2GrimoireApp {
     const show=()=>this.bubble.showAt(ev.cursor,ev.source,layout)
     const ctx = this.currentBuildContext()
     if(this.activeBubble?.source==='hover') this.dismissBubble()
-    if (this.settings.inlay.prices && (ev.entry.kind==='currency' ||
-        (ev.entry.kind==='equipment' && ev.entry.rarity==='unique' && (!ctx || !this.settings.ee2.showItemVerdicts)))) {
-      const item=ev.entry
-      const isCurrency=item.kind==='currency'
-      const icon=this.gamedata.lookup().itemBase(isCurrency?item.name:item.baseType).icon
-      this.presentBubble({id,at:ev.at,source:ev.source,side:show(),kind:'inlay',
-        hint:{name:item.name,icon,caption:isCurrency?'Currency · per item':'Unique · market range'}})
-      this.requestPrice(isCurrency?currencyType(item.name):uniqueType(item.slotCandidates[0]),item.name,isCurrency?item.stackSize:undefined)
+    const item=ev.entry
+    const price=this.settings.inlay.prices
+    const present=(payload:BubblePayload)=>{
+      this.presentBubble({...payload,copied:item})
+      if(price)this.inspectPrice(id,item)
+    }
+    const adviser=item.kind==='equipment'?this.settings.ee2.showItemVerdicts:
+      item.kind==='waystone'?this.settings.ee2.showWaystoneDanger:this.settings.ee2.showGemAdvisor
+    if (!ctx || item.kind==='currency'||!adviser) {
+      if(!price)return
+      const icon=this.gamedata.lookup().itemBase('baseType' in item?item.baseType:item.name).icon
+      this.lastBubbleGem=null
+      present({id,at:ev.at,source:ev.source,side:show(),kind:'inlay',
+        hint:{name:item.name,icon,caption:'itemClass' in item?item.itemClass:item.kind.replace('_',' '),
+          detail:'baseType' in item && item.baseType!==item.name?item.baseType:undefined}})
       return
     }
-    if (!ctx) return
     const { entry, sheet } = ctx
     const char = this.characterStore.value
 
@@ -829,7 +871,7 @@ export class PoE2GrimoireApp {
       })
       this.lastBubbleGem = { entry: ev.entry, source: ev.source }
       const side = show()
-      this.presentBubble({
+      present({
         id,
         at: ev.at,
         source: ev.source,
@@ -850,7 +892,7 @@ export class PoE2GrimoireApp {
       })
       this.lastBubbleGem = null
       const side = show()
-      this.presentBubble({
+      present({
         id,
         at: ev.at,
         source: ev.source,
@@ -859,7 +901,6 @@ export class PoE2GrimoireApp {
         icon: this.gamedata.lookup().itemBase(ev.entry.baseType)?.icon,
         verdict
       })
-      if(ev.entry.rarity==='unique') this.requestPrice(uniqueType(verdict.slot ?? ev.entry.slotCandidates[0]),ev.entry.name)
       return
     }
 
@@ -868,7 +909,7 @@ export class PoE2GrimoireApp {
       const verdict = checkWaystoneDanger(ev.entry, sheet, this.ee2Status.config?.mapStats)
       this.lastBubbleGem = null
       const side = show()
-      this.presentBubble({
+      present({
         id,
         at: ev.at,
         source: ev.source,
@@ -953,7 +994,7 @@ export class PoE2GrimoireApp {
 
     const tree = this.passiveTree(entry.key, sheet.variantIndex)
     if (tree && tree.allocationOrder.length > 0) {
-      const progress = computePassiveCompanionSteps(tree, char.level)
+      const progress = computePassiveCompanionSteps(tree, char.level+(entry.passiveBonus??0))
       state.passiveNextSteps = progress.passiveNextSteps
       if (progress.nextNotable) state.nextNotable = progress.nextNotable
       if (progress.nextKeystone) state.nextKeystone = progress.nextKeystone
@@ -1044,11 +1085,11 @@ export class PoE2GrimoireApp {
     const doc = this.library.doc(key) ?? this.library.seenDoc(key)
     if (!doc) return null
     const v = variantIndex ?? this.openVariant(key)
-    const cacheKey = `${key}|${v}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
+    const cacheKey = `${key}|${v}|${this.characterStore.value.level}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
     const hit = this.sheetCache.get(cacheKey)
     if (hit) return hit
     try {
-      const built = buildPoe2Sheet(doc, v, this.gamedata.lookup())
+      const built = buildPoe2Sheet(doc, v, this.gamedata.lookup(),this.characterStore.value.level)
       if (this.sheetCache.size > 32) this.sheetCache.clear()
       this.sheetCache.set(cacheKey, built)
       return built
@@ -1062,11 +1103,11 @@ export class PoE2GrimoireApp {
     const doc = this.library.doc(key) ?? this.library.seenDoc(key)
     if (!doc) return null
     const v = variantIndex ?? this.openVariant(key)
-    const cacheKey = `${key}|${v}|${stepIndex ?? 'end'}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
+    const cacheKey = `${key}|${v}|${this.characterStore.value.level}|${stepIndex ?? 'end'}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
     const hit = this.treeCache.get(cacheKey)
     if (hit) return hit
     try {
-      const view = buildPassiveTreeView(doc, v, this.gamedata.get('tree'), stepIndex)
+      const view = buildPassiveTreeView(doc, v, this.gamedata.get('tree'), stepIndex,this.characterStore.value.level)
       if (this.treeCache.size > 24) this.treeCache.clear()
       this.treeCache.set(cacheKey, view)
       return view
@@ -1594,7 +1635,7 @@ export class PoE2GrimoireApp {
   }
 
   private async addUrl(rawUrl: string): Promise<AddResult> {
-    const trimmed = normalizeMaxrollUrlInput(rawUrl)
+    const trimmed = plannerLink(rawUrl)??normalizeMaxrollUrlInput(rawUrl)
     const parsed = parseMaxrollPoe2Url(trimmed)
     if (!parsed || parsed.kind === 'other') {
       return {
@@ -1604,13 +1645,18 @@ export class PoE2GrimoireApp {
     }
     const key = parsed.kind === 'guide' ? `guide:${parsed.slug}` : `planner:${parsed.id}`
     if (this.library.has(key)) {
+      if(parsed.kind==='planner'&&parsed.variant!==undefined){
+        const selected=this.library.entry(key)?.variants[parsed.variant]
+        if(selected)this.library.setVariant(key,selected.index)
+      }
       this.openGuide(key)
       return { ok: true, key }
     }
 
     const seen = this.library.seenDoc(key)
     if (seen) {
-      this.library.add(seen)
+      const added=this.library.add(seen)
+      if(parsed.kind==='planner'&&parsed.variant!==undefined&&added.variants[parsed.variant])this.library.setVariant(key,added.variants[parsed.variant].index)
       this.openGuide(key, seen.profile ? 'build' : 'guide')
       this.toast({ id: `add-${key}`, text: `Added ${seen.title} to your Grimoire`, tone: 'good' })
       return { ok: true, key }
@@ -1995,6 +2041,8 @@ export class PoE2GrimoireApp {
       return (
         name === 'state:get' ||
         name === 'bubble:size' ||
+        name === 'checks:open' ||
+        name === 'checks:hold' ||
         name === 'dismissBubble' ||
         name === 'equipCopiedItem' ||
         name === 'toggleGemChecked' ||
@@ -2031,6 +2079,55 @@ export class PoE2GrimoireApp {
       if(this.codex.fullscreen) this.hideCodex(false)
     })
     this.handle('checks:clear',()=>{ this.recentChecks=[]; this.pushState() })
+    this.handle('checks:open',id=>{
+      const check=this.activeBubble?.id===id?this.activeBubble:this.recentChecks.find(p=>p.id===id)
+      if(!check || check.source==='hover')return
+      this.recentChecks=[check,...this.recentChecks.filter(p=>p.id!==id)].slice(0,40)
+      this.dismissBubble()
+      this.setTab('trade')
+      this.showCodex(true)
+      this.pushState(()=>this.command({type:'inspectTrade',id}))
+    })
+    this.handle('checks:hold',(id,held)=>{
+      if(this.activeBubble?.id!==id||this.activeBubble.source==='hover')return
+      if(this.bubbleTimer)clearTimeout(this.bubbleTimer)
+      this.bubbleTimer=held?null:setTimeout(()=>this.dismissBubble(),this.settings.ee2.bubbleDurationMs)
+    })
+    this.handle('planner:preview',async source=>{
+      const directory=this.plannerDirectory
+      if('key' in source) {
+        const key=source.key
+        if(!/^(?:guide|planner):[a-z0-9_-]+$/i.test(key))throw new Error('Invalid build reference.')
+        const doc=this.library.doc(key)
+        if(!doc?.profile) return null
+        const url=source.pageUrl?parseMaxrollPoe2Url(source.pageUrl):null
+        const visible=url?.kind==='planner' && url.id===doc.plannerId ? url.variant : undefined
+        const selected=visible===undefined?undefined:doc.profile.data.profiles.map((p,i)=>p.hidden?-1:i).filter(i=>i>=0)[visible]
+        const requested=source.variant??selected??this.library.entry(key)?.variant??doc.defaultVariant??0
+        const sheet=this.sheet(key,requested)
+        if(!sheet) throw new Error('Reopen this guide on Maxroll to capture its planner.')
+        const plan=makeNativePlan(doc,sheet,this.gamedata.get('tree'),this.gamedata.lookup())
+        return {...plan,directory,variant:sheet.variantIndex,variants:sheet.variants,
+          stages:sheet.skillSteps.map(step=>({name:step.name,minLevel:step.minLevel,skills:step.groups.filter(g=>g.enabled!==false).length}))}
+      }
+      let code:string
+      if('file' in source) {
+        const choice=await dialog.showOpenDialog(this.codex.win,{title:'Open a PoE 2 build',defaultPath:directory,properties:['openFile'],filters:[{name:'Build Planner',extensions:['build']}]})
+        if(choice.canceled||!choice.filePaths[0])return null
+        const file=choice.filePaths[0]
+        if(!/\.build$/i.test(file)||(await stat(file)).size>2097152)throw new Error('Choose a .build file under 2 MiB.')
+        code=await readFile(file,'utf8')
+      }else code=source.code
+      return {...parseNativePlan(code),directory,variants:[],stages:[]}
+    })
+    this.handle('planner:copy',code=>clipboard.writeText(parseNativePlan(code).code))
+    this.handle('planner:save',code=>saveNativePlan(this.plannerDirectory,parseNativePlan(code)))
+    this.handle('planner:folder',async()=>{
+      if(!existsSync(this.plannerDirectory))throw new Error('Save your first plan to create this folder.')
+      const error=await shell.openPath(this.plannerDirectory)
+      if(error)throw new Error(error)
+      if(this.codex.fullscreen)this.hideCodex(false)
+    })
     this.handle('journey:pick',async()=>{
       const result=await dialog.showOpenDialog(this.codex.win,{title:'Choose the Path of Exile 2 Client.txt log',properties:['openFile'],filters:[{name:'Game log',extensions:['txt']}]})
       return result.canceled ? null : result.filePaths[0] ?? null
@@ -2227,7 +2324,14 @@ export class PoE2GrimoireApp {
       this.pushCompanionUpdate()
       this.pushState()
     })
+    this.handle('library:points',(key,bonus)=>{
+      if(!this.library.has(key)||!Number.isInteger(bonus))return
+      this.library.patch(key,{passiveBonus:Math.max(-99,Math.min(80,bonus))})
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
     this.handle('library:skillStep', (key, stepIndex) => {
+      if(stepIndex===null)this.pinsStore.update(pins=>pins.map(pin=>pin.kind==='skills'&&pin.guideKey===key?{...pin,stepIndex:undefined}:pin))
       this.library.setSkillStep(key, stepIndex)
       this.companionStepOverride = null
       this.pushCompanionUpdate()
@@ -2544,6 +2648,7 @@ export class PoE2GrimoireApp {
             ...(typeof meta.variant === 'number' && Number.isFinite(meta.variant)
               ? { variant: Math.max(0, Math.trunc(meta.variant)) }
               : {}),
+            ...(typeof meta.passiveBonus === 'number' && Number.isInteger(meta.passiveBonus)?{passiveBonus:Math.max(-99,Math.min(80,meta.passiveBonus))}:{}),
             ...(typeof meta.skillStep === 'number' && Number.isFinite(meta.skillStep)
               ? { skillStep: Math.max(0, Math.trunc(meta.skillStep)) }
               : {})

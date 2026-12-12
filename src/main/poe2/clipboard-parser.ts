@@ -129,7 +129,7 @@ const UNCUT_CLASS_RE = /^Uncut\s+(Skill|Support|Spirit)\s+Gems?$/i
 const UNCUT_NAME_RE = /^Uncut\s+(Skill|Support|Spirit)\s+Gem\b/i
 
 const GEM_CLASS_RE = /^(?:(?:Active\s+)?Skill|Spirit|Persistent\s+Buff|Meta)\s+Gems?$/i
-const SUPPORT_GEM_CLASS_RE = /^Support\s+Gems?$/i
+const SUPPORT_GEM_CLASS_RE = /^(?:Lineage\s+)?Support\s+Gems?$/i
 
 const WAYSTONE_PROPERTY_RE =
   /^(?:Waystone Tier|Waystone Drop Chance|Item Quantity|Item Rarity|Monster Pack Size|Magic Monsters|Rare Monsters|Revives Available|Delirium|Area Level|Quality):/i
@@ -227,6 +227,8 @@ function parseRomanOrInt(raw: string | undefined): number | undefined {
   if (trimmed === 'I') return 1
   if (trimmed === 'II') return 2
   if (trimmed === 'III') return 3
+  if (trimmed === 'IV') return 4
+  if (trimmed === 'V') return 5
   return parseFiniteInt(trimmed)
 }
 
@@ -538,7 +540,7 @@ function parseUncutGem(
         level = parseFiniteInt(lvlMatch[1])
         break
       }
-      const tierMatch = /^Tier:\s*(\d+|I{1,3})\b/i.exec(line)
+      const tierMatch = /^(?:(?:Support|Gem)\s+)?Tier:\s*(\d+|I{1,3}|IV|V)\b/i.exec(line)
       if (tierMatch) {
         level = parseRomanOrInt(tierMatch[1])
         break
@@ -548,7 +550,7 @@ function parseUncutGem(
   }
 
   if (level === undefined) {
-    const nameLvlMatch = /\((?:Level|Tier):?\s*(\d+|I{1,3})\)/i.exec(header.name)
+    const nameLvlMatch = /\((?:Level|Tier):?\s*(\d+|I{1,3}|IV|V)\)/i.exec(header.name)
     if (nameLvlMatch) {
       level = parseRomanOrInt(nameLvlMatch[1])
     }

@@ -1,4 +1,5 @@
 // Pure Path of Exile 2 passive tree view-model builder and history replayer.
+import { forLevel } from '@shared/progression'
 // Zero Electron or Node runtime imports so it can be shared and tested anywhere.
 
 import type {
@@ -597,9 +598,11 @@ export function buildPassiveTreeView(
   doc: GuideDoc,
   variantIndex: number,
   treeData: unknown,
-  stepIndex?: number
+  stepIndex?: number,
+  level?:number
 ): PassiveTreeViewModel {
-  const variant = pickProfileVariant(doc, variantIndex)
+  const raw=pickProfileVariant(doc,variantIndex)
+  const variant=raw?forLevel(raw,level):raw
   const passiveVariant = selectPassiveVariant(variant)
   const graph = parseTreeGraph(treeData)
 

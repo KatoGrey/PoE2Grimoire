@@ -104,6 +104,7 @@ export interface LibraryEntry {
   variant: number
   /** Selected leveling skill step index for this build. */
   skillStep?: number
+  passiveBonus?:number
   /** Checked gear checklist entries (`${variant}:${slot}` -> true). */
   checkedGear: Record<string, boolean>
   /** Checked gem checklist entries (`${variant}:${gemId}` or `${step}:${group}:${gemId}` -> true). */

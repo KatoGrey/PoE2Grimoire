@@ -275,6 +275,7 @@ export function Companion() {
             </div>
 
             <div className="comp-status-row">
+              {guideKey&&totalSteps>1&&buildMeta.entry?.skillStep!==undefined&&<button type="button" className="btn btn-sm" onClick={()=>void poe2.invoke('library:skillStep',guideKey,null)}>Match Lv {charLevel}</button>}
               <span
                 className={`pill num ${overSpirit ? 'pill-bad' : 'pill-spirit'}`}
                 title={`Reserved Spirit: ${spiritReserved} / Character Spirit budget: ${spiritBudget}`}

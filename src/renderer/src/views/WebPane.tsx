@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppState, WebState } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
+import {PlannerButton} from '@r/components/Planner'
+import {levelSection} from '@shared/progression'
 
 interface WebPaneProps {
   which: 'guide' | 'browse'
@@ -31,6 +33,8 @@ const QUICK_LINKS: Array<{ label: string; url: string }> = [
 export function WebPane({ which, state, occluded = false }: WebPaneProps) {
   const [web, setWeb] = useState<WebState>({ ...EMPTY_WEB, which })
   const [adding, setAdding] = useState(false)
+  const [planner,setPlanner]=useState(false)
+  const section=levelSection(web.toc,state.character.level)
   const slotRef = useRef<HTMLDivElement | null>(null)
   const zoom = state.settings.uiScale || 1
 
@@ -56,7 +60,7 @@ export function WebPane({ which, state, occluded = false }: WebPaneProps) {
   // so Electron attaches the native WebContentsView pixel-perfectly at all UI scales.
   useEffect(() => {
     const el = slotRef.current
-    if (!el || occluded || !state.codexVisible) {
+    if (!el || occluded || planner || !state.codexVisible) {
       void poe2.invoke('web:slot', which, null)
       return
     }
@@ -91,7 +95,7 @@ export function WebPane({ which, state, occluded = false }: WebPaneProps) {
       window.removeEventListener('resize', syncRect)
       void poe2.invoke('web:slot', which, null)
     }
-  }, [which, occluded, state.codexVisible, web.toc.length, zoom, state.wide])
+  }, [which, occluded, planner, state.codexVisible,web.pageKey,web.toc.length, zoom, state.wide])
 
   const inLibrary = Boolean(web.pageKey && state.library.some((e) => e.key === web.pageKey))
   const canAdd = web.pageKind === 'guide' || web.pageKind === 'planner'
@@ -155,6 +159,7 @@ export function WebPane({ which, state, occluded = false }: WebPaneProps) {
           </button>
         )}
 
+        {canAdd&&web.pageKey&&<PlannerButton label="PoE 2 Planner" buildKey={web.pageKey} pageUrl={web.url} level={state.character.level} onOpen={setPlanner}/>}
         {web.url && (
           <button
             type="button"
@@ -170,6 +175,7 @@ export function WebPane({ which, state, occluded = false }: WebPaneProps) {
       {/* Quick Browse Chips or Guide TOC Section Jump Chips */}
       {web.toc.length > 0 ? (
         <div className="webpane-toc" aria-label="Guide Sections">
+          {section&&<button className="toc-chip active" onClick={()=>void poe2.invoke('web:section',which,section.id)}>Lv {state.character.level} · {section.title} ›</button>}
           {web.toc.map((item) => (
             <button
               key={item.id}
