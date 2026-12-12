@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeCraftItem, solveSocketGaps } from '@shared/craft-advisor'
+import { analyzeCraftItem, inferTemplateItemClass, solveSocketGaps } from '@shared/craft-advisor'
 import { createGameDataLookup } from '../src/main/gamedata/lookup'
 import { buildReferenceCatalog } from '../src/main/gamedata/reference-data'
 import type { ParsedEquipment, Poe2BuildSheet } from '@shared/poe2-types'
@@ -510,5 +510,92 @@ describe('solveSocketGaps — Rune & Soul Core Gap Optimizer', () => {
     const highStr = highGaps.find((g) => g.stat === 'Strength')
     expect(highStr?.recommendedSlot).toBe('All')
     expect(highStr?.rune.name).toMatch(/Perfect Robust Rune/i)
+  })
+})
+
+describe('inferTemplateItemClass', () => {
+  it('returns fixed slot classes immediately for non-weapon/offhand slots without running weapon regexes', () => {
+    expect(
+      inferTemplateItemClass({
+        slot: 'BodyArmour',
+        slotLabel: 'Body Armour',
+        baseType: 'Energy Shield Body Armour',
+        name: 'Energy Shield Body Armour'
+      })
+    ).toBe('Body Armours')
+
+    expect(
+      inferTemplateItemClass({
+        slot: 'Gloves',
+        slotLabel: 'Gloves',
+        baseType: 'Spiked Gloves',
+        name: 'Spiked Gloves'
+      })
+    ).toBe('Gloves')
+
+    expect(
+      inferTemplateItemClass({
+        slot: 'Flask1',
+        slotLabel: 'Flask 1',
+        baseType: 'Ultimate Life Flask',
+        name: 'Bubbling Ultimate Life Flask'
+      })
+    ).toBe('Flasks')
+
+    expect(
+      inferTemplateItemClass({
+        slot: 'Charm1',
+        slotLabel: 'Charm 1',
+        baseType: 'Thawing Charm',
+        name: 'Thawing Charm'
+      })
+    ).toBe('Charms')
+  })
+
+  it('infers weapon and offhand classes with word boundaries for Spiked Buckler, Felled Greatclub, Shortbow, Longbow, and Crossbows', () => {
+    expect(
+      inferTemplateItemClass({
+        slot: 'Offhand',
+        slotLabel: 'Off-Hand I',
+        baseType: 'Spiked Buckler',
+        name: 'Spiked Buckler'
+      })
+    ).toBe('Bucklers')
+
+    expect(
+      inferTemplateItemClass({
+        slot: 'Weapon',
+        slotLabel: 'Weapon I',
+        baseType: 'Felled Greatclub',
+        name: 'Felled Greatclub'
+      })
+    ).toBe('Two Hand Maces')
+
+    expect(
+      inferTemplateItemClass({
+        slot: 'Weapon',
+        slotLabel: 'Weapon I',
+        baseType: 'Shortbow',
+        name: 'Shortbow'
+      })
+    ).toBe('Bows')
+
+    expect(
+      inferTemplateItemClass({
+        slot: 'Weapon',
+        slotLabel: 'Weapon I',
+        baseType: 'Longbow',
+        name: 'Longbow'
+      })
+    ).toBe('Bows')
+
+    expect(
+      inferTemplateItemClass({
+        slot: 'Weapon',
+        slotLabel: 'Weapon I',
+        baseType: 'Dyad Crossbow',
+        name: 'Dyad Crossbow'
+      })
+    ).toBe('Crossbows')
   })
 })

@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { AppState } from '@shared/types'
-import type { GearSlotKey, ParsedEquipment, Poe2BuildSheet, Poe2GearItem } from '@shared/poe2-types'
+import type { ParsedEquipment, Poe2BuildSheet, Poe2GearItem } from '@shared/poe2-types'
 import type { ReferenceCatalog } from '@shared/reference-types'
-import { analyzeCraftItem, solveSocketGaps } from '@shared/craft-advisor'
+import { analyzeCraftItem, inferTemplateItemClass, solveSocketGaps } from '@shared/craft-advisor'
 import { Art } from '@r/components/Art'
 import { useRates } from '@r/lib/quotes'
 import { rarityColor } from '@r/lib/bridge'
@@ -21,48 +21,6 @@ interface ItemOption {
   label: string
   source: 'recent' | 'equipped' | 'build'
   item: ParsedEquipment
-}
-
-function inferTemplateItemClass(gear: Poe2GearItem): string {
-  const base = `${gear.baseType ?? ''} ${gear.name ?? ''}`.toLowerCase()
-  if (/\bcrossbow\b/.test(base)) return 'Crossbows'
-  if (/\bbow\b/.test(base)) return 'Bows'
-  if (/\bquarterstaff|warstaff\b/.test(base)) return 'Quarterstaves'
-  if (/\bstaff\b/.test(base)) return 'Staves'
-  if (/\bgreat(?:hammer|maul|mace)|two[\s-]?hand(?:ed)?\s+mace|maul|hammer\b/.test(base)) return 'Two Hand Maces'
-  if (/\bmace|club|morningstar|sceptre\b/.test(base)) {
-    return /\bsceptre\b/.test(base) ? 'Sceptres' : 'One Hand Maces'
-  }
-  if (/\bgreatsword|two[\s-]?hand(?:ed)?\s+sword\b/.test(base)) return 'Two Hand Swords'
-  if (/\bsword|blade|rapier|scimitar\b/.test(base)) return 'One Hand Swords'
-  if (/\bgreataxe|two[\s-]?hand(?:ed)?\s+axe\b/.test(base)) return 'Two Hand Axes'
-  if (/\baxe|hatchet|cleaver\b/.test(base)) return 'One Hand Axes'
-  if (/\bdagger|dirk|kris|knife\b/.test(base)) return 'Daggers'
-  if (/\bclaw\b/.test(base)) return 'Claws'
-  if (/\bspear|lance|pike|halberd|glaive\b/.test(base)) return 'Spears'
-  if (/\bflail\b/.test(base)) return 'Flails'
-  if (/\btalisman\b/.test(base)) return 'Talismans'
-  if (/\bwand\b/.test(base)) return 'Wands'
-  if (/\bquiver\b/.test(base)) return 'Quivers'
-  if (/\bbuckler\b/.test(base)) return 'Bucklers'
-  if (/\bshield|targe|aegis\b/.test(base)) return 'Shields'
-  if (/\bfocus\b/.test(base)) return 'Foci'
-
-  const classBySlot: Partial<Record<GearSlotKey, string>> = {
-    Weapon: 'Wands',
-    Weapon2: 'Wands',
-    Offhand: 'Foci',
-    Offhand2: 'Foci',
-    Helm: 'Helmets',
-    BodyArmour: 'Body Armours',
-    Gloves: 'Gloves',
-    Boots: 'Boots',
-    Amulet: 'Amulets',
-    Ring: 'Rings',
-    Ring2: 'Rings',
-    Belt: 'Belts'
-  }
-  return classBySlot[gear.slot] ?? gear.slotLabel
 }
 
 function buildTemplateItem(gear: Poe2GearItem): ParsedEquipment {
