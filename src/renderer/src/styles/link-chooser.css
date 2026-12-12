@@ -1,0 +1,74 @@
+.lc-choice {
+  flex: none;
+  padding: 6px 9px;
+  background: #0c0d11;
+  border-bottom: 1px solid #72563588;
+  min-width: 0;
+}
+.lc-choice button {
+  font-family: var(--font-body);
+  font-size: 0.93em;
+  flex: none;
+  padding: 4px 7px;
+  border: 1px solid #51422f;
+  background: #19191f;
+  color: #dfcfb4;
+  white-space: nowrap;
+}
+.lc-choice button[aria-pressed='true'],
+.lc-choice button:hover {
+  border-color: #ddb36e;
+  color: #ffdfa2;
+  background: #382e23;
+}
+.lc-row,
+.lc-rail,
+.lc-choice .lc-focus {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lc-rail {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px;
+  scrollbar-width: thin;
+  scrollbar-color: #755d3e #0d0d10;
+}
+.lc-rail button {
+  padding: 1px;
+  position: relative;
+  display: flex;
+}
+.lc-rail small {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  color: #f6d294;
+  background: #100f13;
+  border: 1px solid #7d6445;
+  min-width: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  font-size: 11px;
+}
+.lc-choice .lc-focus {
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 5px;
+  background: linear-gradient(110deg, #0f252b, #17151a);
+  color: #97d9dd;
+  border-color: #57868a;
+}
+.lc-focus span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lc-focus b {
+  font-weight: 500;
+}
+.comp-skill-group button[data-focus-link='true'] {
+  outline: 1px solid #86e5e4;
+  box-shadow: inset 0 0 14px #5bcfca30;
+}

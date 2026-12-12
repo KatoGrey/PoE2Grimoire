@@ -19,6 +19,7 @@ import { copiedStack } from '@shared/price'
 import { plannerLink } from '@shared/progression'
 import {passiveRoute, sanitizeMarkers, type PassiveMarker} from '@shared/passive-route'
 import {upcomingRefunds} from '@shared/route-card'
+import {focusCandidate} from '@shared/link-focus'
 import {listPlans,readPlan} from './build/planner-shelf'
 import {importNativePlan} from './build/native-import'
 import { makeNativePlan, parseNativePlan,saveNativePlan } from './build/native-planner'
@@ -978,6 +979,10 @@ export class PoE2GrimoireApp {
   }
 
   private presentBubble(payload: BubblePayload): void {
+    if (this.companionVisible && this.companionMode==='skills') {
+      const focus=focusCandidate(payload)
+      if(focus)this.companion.send('p:companion:inspect',focus)
+    }
     this.recentChecks=checkHistory(this.recentChecks,payload)
     this.activeBubble = payload
     if (this.bubbleTimer) clearTimeout(this.bubbleTimer)

@@ -49,7 +49,12 @@ export function companionBounds(
   }
 }
 
+export function companionRoom(height: number, scale: number): number {
+  return Math.min(760, Math.max(1, Math.floor(height / (Number.isFinite(scale) && scale>0 ? scale : 1))))
+}
+
 export class CompanionWindow {
+  private room=760
   readonly win: BrowserWindow
   private css = { width: 370, height: 540 }
   private scale = 1
@@ -135,6 +140,11 @@ export class CompanionWindow {
     const display = targetDisplay(settings, gameRectPx).workArea
     const game = settings.inlay.adaptive && gameRectPx && intersection(screen.screenToDipRect(null,gameRectPx),display)
     const area = game && game.width >= this.scaledSize.width && game.height >= 300 ? game : display
+    const room = companionRoom(area.height,this.scale)
+    if(room!==this.room) {
+      this.room=room
+      this.send('p:companion:room',room)
+    }
     const rect = companionBounds(area, this.scaledSize, {
       side: settings.companion.side,
       x: settings.companion.x,
@@ -155,6 +165,8 @@ export class CompanionWindow {
   }
 
   setContentSize(width: number, height: number): void {
+    // A first placement can predate the renderer listener.
+    this.send('p:companion:room',this.room)
     const w = Math.max(260, Math.min(560, Math.round(width)))
     const h = Math.max(120, Math.min(960, Math.round(height)))
     if (w === this.css.width && h === this.css.height) return

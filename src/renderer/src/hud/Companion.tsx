@@ -1,4 +1,6 @@
-import {manualSkillStep} from '@shared/skill-selection'
+import {validManualStep} from '@shared/skill-selection'
+import {linkProgress} from '@shared/link-focus'
+import {useLinkChooser} from './LinkChooser'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CompanionMode, CompanionState, SkillGroup } from '@shared/poe2-types'
 import {
@@ -22,6 +24,8 @@ export function Companion() {
   const [trailFocus, setTrailFocus] = useState<number>()
   const [companion, setCompanion] = useState<CompanionState | null>(null)
   const frameRef = useRef<HTMLDivElement | null>(null)
+  const [room,setRoom]=useState(760)
+  useEffect(()=>poe2.on('companion:room',setRoom),[])
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 })
 
   // Subscribe to live companion pushes from main
@@ -115,26 +119,9 @@ export function Companion() {
     typeof rawSpiritTotal === 'number' && Number.isFinite(rawSpiritTotal) ? Math.max(0, rawSpiritTotal) : 100
   const overSpirit = spiritReserved > spiritBudget
 
-  const { totalSupports, missingSupports } = useMemo(() => {
-    if (!activeStep) return { totalSupports: 0, missingSupports: 0 }
-    let total = 0
-    let missing = 0
-    activeStep.groups.forEach((group, groupIndex) => {
-      if (group.enabled === false) return
-      for (const sup of group.supports) {
-        total++
-        const checked = isGemChecked(checkedGems, {
-          variantIndex: buildMeta.variantIndex,
-          stepIndex: activeStep.index,
-          groupIndex,
-          groupId: group.id,
-          gemId: sup.id
-        })
-        if (!checked) missing++
-      }
-    })
-    return { totalSupports: total, missingSupports: missing }
-  }, [activeStep, checkedGems, buildMeta.variantIndex])
+  const {total:totalSupports, missing:missingSupports, byGroup} = linkProgress(activeStep,(i,gemId)=>
+    isGemChecked(checkedGems,{variantIndex:buildMeta.variantIndex,stepIndex:activeStep?.index,groupIndex:i,groupId:activeStep?.groups[i].id,gemId}))
+  const chooser = useLinkChooser(activeStep,[guideKey,buildMeta.variantIndex,activeStep?.index].join(':'),!!companion?.visible&&mode==='skills',byGroup)
 
   const handleToggleGem = (
     group: SkillGroup,
@@ -166,7 +153,7 @@ export function Companion() {
   const passiveSteps = companion?.passiveNextSteps ?? []
 
   return (
-    <div ref={frameRef} className="companion-frame">
+    <div ref={frameRef} className="companion-frame" style={{maxHeight:room}} data-short={room<560}>
       {tooltip}
       <span className="overlay-corner-bl" aria-hidden="true" />
       <span className="overlay-corner-br" aria-hidden="true" />
@@ -275,7 +262,7 @@ export function Companion() {
             </div>
 
             <div className="comp-status-row">
-              {guideKey && totalSteps > 1 && manualSkillStep(buildMeta.entry,buildMeta.variantIndex) !== undefined && (
+              {guideKey && totalSteps > 1 && validManualStep(buildMeta.entry,buildMeta.variantIndex,totalSteps) !== undefined && (
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -307,15 +294,16 @@ export function Companion() {
             </div>
           </div>
 
-          {/* Skill Groups List */}
-          <div className="comp-body">
-            {!activeStep || activeStep.groups.length === 0 ? (
+          {chooser.bar}
+          <div className="comp-body" ref={chooser.body}>
+            {chooser.empty ? <div className="comp-empty compact">All planned supports checked. Choose All to review them.</div> : !activeStep || activeStep.groups.length === 0 ? (
               <div className="comp-empty compact">
                 <div className="comp-empty-desc">No skill groups defined for this leveling step.</div>
               </div>
             ) : (
               <div className="comp-skill-list">
                 {activeStep.groups.map((group, groupIndex) => {
+                  if(!chooser.visible(groupIndex))return null
                   const activeChecked = isGemChecked(checkedGems, {
                     variantIndex: buildMeta.variantIndex,
                     stepIndex: activeStep.index,
@@ -340,11 +328,12 @@ export function Companion() {
 
                   return (
                     <div
-                      key={group.id}
+                      key={group.id+'-'+groupIndex}
                       className={`comp-skill-group ${group.enabled === false ? 'disabled' : ''}`}
                     >
                       <button
                         type="button"
+                        data-focus-link={chooser.highlight(groupIndex)}
                         className={`comp-active-row ${activeChecked ? 'checked' : ''}`}
                         onMouseEnter={(e) => inspect(e.currentTarget, <GemDetail gem={group.active} />)}
                         onMouseLeave={clear}
@@ -403,6 +392,7 @@ export function Companion() {
                             return (
                               <button
                                 key={`${sup.id}-${supIdx}`}
+                                data-focus-link={chooser.highlight(groupIndex,supIdx)}
                                 onMouseEnter={(e) =>
                                   inspect(
                                     e.currentTarget,
@@ -457,9 +447,7 @@ export function Companion() {
           {/* Skills Footer */}
           <footer className="comp-footer">
             <span className="comp-footer-hint">
-              {totalSupports > 0 && missingSupports === 0
-                ? 'All supports socketed · Hover any Uncut Gem + Ctrl+C for cut order'
-                : `${missingSupports} missing support${missingSupports === 1 ? '' : 's'} · Hover any Uncut Gem + Ctrl+C for cut order`}
+              {totalSupports>0 && missingSupports===0 ? 'Supports checked' : (totalSupports-missingSupports)+'/'+totalSupports+' links checked'} · {appState?.game.cloud==='bound'||appState?.game.cloud==='detected'?'Shift+F8':'Ctrl+C'} on a gem to find its links
             </span>
             <button
               type="button"

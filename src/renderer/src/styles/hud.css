@@ -235,7 +235,10 @@ html.overlay-page #root {
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--bronze-sheen);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -545,7 +548,7 @@ html.overlay-page #root {
   border-left-width: 3px;
   background: rgba(12, 12, 17, 0.92);
   color: var(--ink-bright);
-  font-size: 0.82em;
+  font-size: 0.96em;
   cursor: pointer;
   transition: border-color var(--t-fast), background var(--t-fast), opacity var(--t-fast);
 }
@@ -865,7 +868,7 @@ html.overlay-page #root {
 }
 
 .comp-footer-hint {
-  font-size: 0.75em;
+  font-size: 0.9em;
   color: var(--ink-dim);
   line-height: 1.25;
   flex: 1;
@@ -2067,4 +2070,10 @@ html.overlay-page #root {
 }
 .trail {flex:none;background:radial-gradient(ellipse at center,#18232c,#0b0a10);border-block:1px solid var(--bronze-dark)}
 .trail canvas {display:block;width:100%;height:154px}
+.companion-frame[data-short='true'] {display:block;overflow-y:auto;scrollbar-width:thin}
+.companion-frame[data-short='true'] .comp-header {position:sticky;top:0;z-index:3;background:#141316}
+.companion-frame[data-short='true'] .comp-body {overflow:visible}
+.companion-frame[data-short='true'] .trail canvas {height:110px}
+.companion-frame[data-short='false'] .comp-body {min-height:86px}
+.companion-frame[data-short='false'] {overflow-y:auto}
 .trail>div {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;background:#121218c2}

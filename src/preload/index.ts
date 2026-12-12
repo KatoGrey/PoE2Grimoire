@@ -100,6 +100,8 @@ const PUSH_ALLOW: Record<keyof Pushes, true> = {
   hudRoom: true,
   'hud:update': true,
   'companion:update': true,
+  'companion:inspect': true,
+  'companion:room': true,
   'bubble:update': true
 }
 

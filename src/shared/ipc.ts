@@ -195,6 +195,8 @@ export interface Pushes {
   hudRoom: number
   'hud:update': HudUpdatePayload
   'companion:update': CompanionState
+  'companion:inspect': import('./link-focus').LinkFocus
+  'companion:room': number
   'bubble:update': BubblePayload | null
 }
 

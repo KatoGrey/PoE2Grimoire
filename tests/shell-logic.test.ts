@@ -25,7 +25,7 @@ vi.mock('electron', () => ({
 
 import { bubblePlacement } from '../src/main/windows/bubble'
 import { isOwnRendererUrl } from '../src/main/windows/codex'
-import { companionBounds } from '../src/main/windows/companion'
+import { companionBounds, companionRoom } from '../src/main/windows/companion'
 import { applyHudIgnoreMouseEvents } from '../src/main/windows/hud'
 import { mainDir } from '../src/main/paths'
 import { normalizeSettings, patchSettings } from '../src/main/settings'
@@ -138,6 +138,12 @@ describe('bubblePlacement', () => {
 })
 
 describe('companionBounds', () => {
+  it('constrains drawer height in CSS pixels even in a short scaled stream',()=>{
+    expect(companionRoom(720,1.5)).toBe(480)
+    expect(companionRoom(1392,1.35)).toBe(760)
+    expect(companionRoom(348,1.4)).toBe(248)
+    expect(companionRoom(600,0)).toBe(600)
+  })
   const area = { x: 0, y: 0, width: 2560, height: 1440 }
   const size = { width: 360, height: 520 }
 
