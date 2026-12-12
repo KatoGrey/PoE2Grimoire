@@ -166,6 +166,8 @@ it('collects only requested compact data once per guide and variant, never rewri
 })
 
 it('rejects deleted, malformed, clamped and mismatched references rather than substituting another build', () => {
+  expect(pinnedBuildSheets([buildPin('gear',key,1)],sheet)).toEqual([])
+  expect(pinnedBuildSheets([buildPin('gear',key,0)],()=>({...sheet(key,0),variants:[]}))).toEqual([])
   expect(pinnedBuildSheets([gear], () => null)).toEqual([])
   expect(pinnedBuildSheets([gear], () => sheet('another', 2))).toEqual([])
   expect(pinnedBuildSheets([buildPin('gear', key, 13)], sheet)).toEqual([])

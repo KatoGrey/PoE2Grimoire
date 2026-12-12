@@ -61,7 +61,7 @@ export function pinnedBuildSheets(
   for (const { key, variant, kinds } of requests.values()) {
     const sheet = resolve(key, variant)
     // buildPoe2Sheet can fall back to a default variant when a guide changes.
-    if (!sheet || sheet.key !== key || sheet.variantIndex !== variant) continue
+    if (!sheet || sheet.key !== key || sheet.variantIndex !== variant || !sheet.variants.some(v=>v.index===variant)) continue
     result.push({
       key,
       title: sheet.title,

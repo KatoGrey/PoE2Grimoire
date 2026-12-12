@@ -1493,7 +1493,7 @@ export class PoE2GrimoireApp {
       accent: this.settings.accent,
       activeKey: this.uiStore.value.activeKey,
       builds: pinnedBuildSheets(this.pinsStore.value, (key,variant)=>
-        this.library.entry(key) ? this.sheet(key,variant) : null
+        this.library.entry(key)?.hasBuild ? this.sheet(key,variant) : null
       )
     }
     this.hud.send('p:hud:update', payload)
@@ -2453,7 +2453,7 @@ export class PoE2GrimoireApp {
       this.pushState()
     })
     this.handle('library:skillStep', (key, stepIndex) => {
-      if(stepIndex===null)this.pinsStore.update(pins=>pins.map(pin=>pin.kind==='skills'&&pin.guideKey===key?{...pin,stepIndex:undefined}:pin))
+      // Manual HUD pins keep their step even when the guide returns to level matching.
       this.library.setSkillStep(key, stepIndex)
       this.companionStepOverride = null
       this.pushCompanionUpdate()
