@@ -1,7 +1,9 @@
 import {
   convertPrice,
   marketLifetime,
+  observed,
   stashCategories,
+  unitName,
   type EconomyCategory,
   type EconomyData,
   type EconomyRow,
@@ -228,8 +230,9 @@ export function priceEvidence(
       if (!rows.length) return missing('No listing for this variant.')
     } else if (rows.length === 1 && rows[0].variant) return missing('Cannot confirm the listed variant.')
   } else {
-    if (rows.length !== 1 || rows[0].variant) return missing('Ambiguous exchange item.')
-    if (rows[0].volume === 0) return missing('No observed exchange volume.')
+    if (rows.length !== 1 || rows[0].variant || rows[0].corrupted || rows[0].ambiguous)
+      return missing('Ambiguous exchange item.')
+    if (!observed(rows[0])) return missing('No observed exchange volume.')
   }
 
   return priceFromRows(info, data, rows)
@@ -253,7 +256,7 @@ export function titleEvidence(info: PriceEvidence, data: EconomyData): PriceEvid
       (rows.length === 1 && rows[0].variant)
     )
       return missing('No confirmed price for this roll.')
-  } else if (rows.length !== 1 || rows[0].variant || rows[0].volume === 0) {
+  } else if (rows.length !== 1 || rows[0].variant || rows[0].corrupted || !observed(rows[0])) {
     return missing('No unambiguous exchange price.')
   }
   return priceFromRows(info, data, rows)
@@ -265,7 +268,9 @@ function priceFromRows(info: PriceEvidence, data: EconomyData, rows: EconomyRow[
   const low = Math.min(...rows.map((row) => row.price))
   const high = Math.max(...rows.map((row) => row.price))
   const equivalents = Object.entries(data.rates).flatMap(([unit, rate]) => {
-    if (unit === data.unit || (category === 'Currency' && key(unit + ' Orb') === key(name))) return []
+    if (unit === data.unit) return []
+    if (category === 'Currency' && (key(unitName(unit)) === key(name) || key(unit + ' Orb') === key(name)))
+      return []
     const lower = convertPrice(low, 1, rate),
       upper = convertPrice(high, 1, rate)
     return lower && upper ? [{ unit, low: lower, high: upper }] : []

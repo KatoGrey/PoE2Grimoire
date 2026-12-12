@@ -46,6 +46,8 @@ export interface EconomyRow {
   base?: string
   variant?: string
   corrupted?: boolean
+  /** A core currency with duplicate or contradictory source evidence. */
+  ambiguous?: boolean
   listings?: number
   volume?: number
   pair?: string
@@ -80,6 +82,27 @@ const label = (value: unknown) => (typeof value === 'string' ? value.trim() || u
 export const isCategory = (value: unknown): value is EconomyCategory =>
   typeof value === 'string' && Object.hasOwn(categories, value)
 
+export const cores: Record<string, string> = {
+  exalted: 'Exalted Orb',
+  divine: 'Divine Orb',
+  chaos: 'Chaos Orb',
+  mirror: 'Mirror of Kalandra',
+  alchemy: 'Orb of Alchemy',
+  regal: 'Regal Orb',
+  annul: 'Orb of Annulment',
+  vaal: 'Vaal Orb'
+}
+export const unitName = (id: string) => (Object.hasOwn(cores, id) ? cores[id] : id)
+export function observed(row: EconomyRow) {
+  return (
+    !row.ambiguous &&
+    finite(row.price) &&
+    row.price > 0 &&
+    (row.volume == null || (finite(row.volume) && row.volume > 0)) &&
+    (row.listings == null || (finite(row.listings) && row.listings > 0))
+  )
+}
+
 export function parseEconomy(data: unknown): EconomyData {
   const rows: EconomyRow[] = []
   const rates: Record<string, number> = {}
@@ -93,6 +116,9 @@ export function parseEconomy(data: unknown): EconomyData {
     }
   }
   rates[unit] = 1
+  const declared = new Set(Object.keys(rates))
+  const secondary = label(data.core.secondary)
+  if (secondary) declared.add(secondary)
   const names = new Map<unknown, string | null>()
   for (const items of [data.core.items, data.items]) {
     if (!Array.isArray(items)) continue
@@ -100,6 +126,7 @@ export function parseEconomy(data: unknown): EconomyData {
       if (!object(item) || item.id == null) continue
       const name = label(item.name)
       if (!name) continue
+      if (items === data.core.items && typeof item.id === 'string') declared.add(item.id)
       const previous = names.get(item.id)
       names.set(item.id, previous === undefined || previous === name ? name : null)
     }
@@ -121,6 +148,7 @@ export function parseEconomy(data: unknown): EconomyData {
     if (metadata === null || (listed && metadata && listed !== metadata)) continue
     const name = listed || metadata
     if (!name) continue
+    if (typeof line.id === 'string' && Object.hasOwn(cores, line.id) && cores[line.id] !== name) continue
     const variant = label(line.variant)
     const base = label(line.baseType)
     const corrupted = line.corrupted === true
@@ -149,12 +177,40 @@ export function parseEconomy(data: unknown): EconomyData {
       samples
     })
   }
+  // Published core rates can be rounded or lag behind this board. Keep them
+  // for categories without currency rows. Count raw matches too, so rejecting
+  // a malformed duplicate above cannot silently make another price trustworthy.
+  for (const [id, name] of Object.entries(cores)) {
+    const metadata = names.get(id)
+    const conflict = metadata !== undefined && metadata !== name
+    const candidates = data.lines.filter(
+      (line) => object(line) && (line.id === id || label(line.name) === name || names.get(line.id) === name)
+    )
+    if (!candidates.length && !conflict) continue
+    const matches = rows.filter((row) => row.name === name)
+    const [row] = matches
+    if (
+      conflict ||
+      candidates.length !== 1 ||
+      matches.length !== 1 ||
+      row.variant ||
+      row.corrupted ||
+      (id === unit && row.price !== 1)
+    ) {
+      for (const match of matches) match.ambiguous = true
+    }
+    if (id === unit || !declared.has(id)) continue
+    if (row && observed(row) && finite(1 / row.price)) rates[id] = 1 / row.price
+    else delete rates[id]
+  }
   return { unit, rates, rows }
 }
 
 // core.rates maps one primary orb to this many target orbs.
 export function convertPrice(price: number, quantity: number, rate?: number): number | undefined {
-  if (!rate || rate <= 0 || quantity <= 0 || price <= 0) return undefined
+  if (!finite(rate) || rate <= 0 || !finite(quantity) || quantity <= 0 || !finite(price) || price <= 0)
+    return undefined
+  if (rate === 1 / price) return quantity
   const value = price * quantity * rate
   return Number.isFinite(value) && value > 0 ? value : undefined
 }

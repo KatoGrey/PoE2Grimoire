@@ -1,20 +1,10 @@
-import { marketLifetime, type EconomyResponse, type EconomyRow } from './economy'
+import { cores, marketLifetime, observed, unitName, type EconomyResponse } from './economy'
+export { cores, observed, unitName }
 export type Batch = { name: string; quantity: number }
 export type PriceIndex = ReadonlyMap<string, number>
 const max = 10000000
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
 const valid = (v: unknown): v is number => positive(v) && Number.isSafeInteger(v) && v <= max
-export const cores: Record<string, string> = {
-  exalted: 'Exalted Orb',
-  divine: 'Divine Orb',
-  chaos: 'Chaos Orb',
-  mirror: 'Mirror of Kalandra',
-  alchemy: 'Orb of Alchemy',
-  regal: 'Regal Orb',
-  annul: 'Orb of Annulment',
-  vaal: 'Vaal Orb'
-}
-export const unitName = (id: string) => (Object.hasOwn(cores, id) ? cores[id] : id)
 export function readCount(text: string) {
   const q = text.trim()
   if (!/^\d{1,12}$/.test(q)) return
@@ -35,30 +25,24 @@ export function recent(
     at - data.fetched < marketLifetime
   )
 }
-export function observed(row: EconomyRow) {
-  return (
-    positive(row.price) &&
-    (row.volume == null || positive(row.volume)) &&
-    (row.listings == null || positive(row.listings))
-  )
-}
 // Rates are denominated in the category's primary unit. Never compare two leagues or two vintages.
 export function indexFor(data: EconomyResponse | undefined, league: string, at = Date.now()) {
   const index = new Map<string, number>()
   if (!recent(data, league, at) || data.type !== 'Currency' || !data.unit) return index
   const conflicts = new Set<string>()
   for (const row of data.rows) {
-    if (!row.name || row.corrupted || row.variant) continue
-    if (!observed(row)) {
+    if (!row.name) continue
+    if (row.corrupted || row.variant || !observed(row) || index.has(row.name)) {
       conflicts.add(row.name)
       continue
     }
-    const old = index.get(row.name)
-    if (old !== undefined && old !== row.price) conflicts.add(row.name)
-    else index.set(row.name, row.price)
+    index.set(row.name, row.price)
   }
   for (const [unit, rate] of Object.entries(data.rates)) {
     const name = unitName(unit)
+    // Preserve the exact source price when parseEconomy derived its reciprocal.
+    const price = index.get(name)
+    if (price && rate === 1 / price) continue
     if (name !== unit && positive(rate) && positive(1 / rate)) index.set(name, 1 / rate)
   }
   if (cores[data.unit]) index.set(cores[data.unit], 1)
