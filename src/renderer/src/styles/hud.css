@@ -2016,3 +2016,6 @@ html.overlay-page #root {
   color: var(--rarity-quest);
   font-weight: 600;
 }
+.trail {flex:none;background:radial-gradient(ellipse at center,#18232c,#0b0a10);border-block:1px solid var(--bronze-dark)}
+.trail canvas {display:block;width:100%;height:154px}
+.trail>div {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;background:#121218c2}

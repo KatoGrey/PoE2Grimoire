@@ -150,3 +150,5 @@
     padding: 12px;
   }
 }
+.native-shelf {display:flex;align-items:center;gap:8px;padding:8px;background:#17191b;border:1px solid var(--bronze-dark)}
+.native-shelf select {flex:1;min-width:0;text-overflow:ellipsis}

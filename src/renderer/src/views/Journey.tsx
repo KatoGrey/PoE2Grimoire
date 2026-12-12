@@ -24,6 +24,51 @@ const statusText = {
   watching: 'Watching Client.txt'
 }
 
+function StreamLevel({ level }: { level: number }) {
+  const [draft, setDraft] = useState(String(level))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(false)
+  const next = Number(draft)
+  const valid = Number.isInteger(next) && next >= 1 && next <= 100 && next !== level
+  return (
+    <form
+      className="jr-actions"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        if (saving || !valid) return
+        setSaving(true)
+        setError(false)
+        try {
+          await poe2.invoke('character:patch', { level: next })
+        } catch {
+          setError(true)
+        } finally {
+          setSaving(false)
+        }
+      }}
+    >
+      <label>
+        Character level{' '}
+        <input
+          className="field-input"
+          style={{ width: '5em' }}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={100}
+          value={draft}
+          disabled={saving}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      </label>
+      <button type="submit" className="btn btn-sm btn-primary" disabled={saving || !valid}>
+        {saving ? 'Saving…' : 'Update level'}
+      </button>
+      {error && <p role="alert">Couldn’t save your level. Try again.</p>}
+    </form>
+  )
+}
+
 function Session({ state }: { state: AppState }) {
   const [error, setError] = useState(false)
   const { enabled, path } = state.settings.journey
@@ -55,6 +100,31 @@ function Session({ state }: { state: AppState }) {
     } catch {
       setError(true)
     }
+  }
+  if (state.settings.geForceNow) {
+    return (
+      <section className="jr-panel jr-session">
+        <div className="jr-line">
+          <span className="jr-tag" role="status">
+            GeForce NOW · Local tracking paused
+          </span>
+          {pinned && (
+            <button className="btn btn-sm" onClick={() => void togglePin()}>
+              Unpin from HUD
+            </button>
+          )}
+        </div>
+        <h2>Campaign progress</h2>
+        <p className="jr-note">
+          Update your saved character level for build guidance and check off each reward as you earn it.
+        </p>
+        <StreamLevel key={state.character.level} level={state.character.level} />
+        <p className="jr-note">
+          The stream doesn’t share its game log, so zone times and deaths are unavailable. To track a local
+          game, turn off GeForce NOW in Settings → Hover.
+        </p>
+      </section>
+    )
   }
   return (
     <section className="jr-panel jr-session">
@@ -121,7 +191,9 @@ function Session({ state }: { state: AppState }) {
               </button>
             )}
           </div>
-          <p className="jr-note">Wall time includes breaks. Level and death notices can include party members.</p>
+          <p className="jr-note">
+            Wall time includes breaks. Level and death notices can include party members.
+          </p>
         </>
       ) : (
         <p className="jr-note">
@@ -283,7 +355,7 @@ function Rewards({ storageKey, scope, zone }: { storageKey: string; scope: strin
 export function Journey({ state }: { state: AppState }) {
   const entry = state.library.find((e) => e.key === state.following?.key)
   const key = rewardKey(entry?.key)
-  const run = state.settings.journey.enabled ? state.journey : undefined
+  const run = state.settings.journey.enabled && !state.settings.geForceNow ? state.journey : undefined
   return (
     <div className="journey">
       <div className="jr-layout">

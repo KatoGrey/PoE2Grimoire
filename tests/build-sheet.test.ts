@@ -556,6 +556,33 @@ function makeGroup(
   }
 }
 
+it('matches the canvas for mixed attribute and ascendancy choices and ignores decorative icons', () => {
+  const doc = makeRichGuideDoc()
+  doc.profile!.data.profiles[1].passives = {
+    history: [1, 2, 3, 4],
+    attributes: { 1: 0, 2: 0, 3: 0 }
+  }
+  const tree = {
+    passive_tree: {
+      nodes: {
+        1: { skill_id: 'travel' }, 2: { skill_id: 'variant' },
+        3: { skill_id: 'ordinary' }, 4: { skill_id: 'art' }
+      }
+    },
+    passive_skills: {
+      travel: { variant_type: 'GenericAttribute' },
+      variant: { variant_type: 'AscendancyChoice', ascendancy: 'Shadow1' },
+      ordinary: { name: 'Reduced Detection', ascendancy: 'Shadow1' },
+      art: { is_just_icon: true, icon: 'passives/one' }
+    }
+  }
+  const lookup = createGameDataLookup({ tree })
+  const summary = buildPoe2Sheet(doc, 1, lookup).passivesSummary
+  expect(summary.attributePicks).toEqual({ str: 1, dex: 0, int: 0 })
+  expect(summary.allocatedIds).toEqual([1, 2, 3])
+  expect(summary.attributePicks).toEqual(buildPassiveTreeView(doc, 1, tree).attributeTotals)
+})
+
 it('replays single-node and grouped Maxroll allocations with named skills and orbit positions', () => {
   const doc = makeRichGuideDoc()
   const variant = doc.profile!.data.profiles[1]

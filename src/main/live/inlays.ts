@@ -6,7 +6,9 @@ import { resolveSlotCandidates } from '../poe2/clipboard-parser'
 import { Market, currencyType, marketKey, uniqueTypes, type Category } from './market'
 import {
   buildHints,
-  chooseTitle,
+  nearestTitle,
+  readableTitle,
+  gearTip,
   inside,
   tooltipBounds,
   tooltipStack,
@@ -20,6 +22,9 @@ interface InlayPort {
   game: () => Box | undefined
   available: () => boolean
   inspectHeld: () => boolean
+  cloud: () => boolean
+  hwnd: () => bigint
+  keys: import('./snapshot').SnapshotPort['keys']
   avoid: () => Box[]
   current: () => BubblePayload | null
   build: () => { state: CompanionState; gear: Poe2GearItem[] }
@@ -29,6 +34,14 @@ interface InlayPort {
 }
 
 type Target = { name: string; icon?: string; type?: Category; itemClass?: string }
+type Advice = { hints: Map<string, InlayHint>; gear: Poe2GearItem[] }
+
+function slotTarget(base: Target | undefined, gear: Poe2GearItem[]) {
+  if (!base?.itemClass || base.type) return
+  const slots = resolveSlotCandidates(base.itemClass)
+  return gear.find((g) => slots.includes(g.slot) && g.name)
+}
+
 export class Inlays {
   readonly market = new Market()
   readonly status = { reader: 'Off', market: 'Off', league: '', leagues: [] as string[] }
@@ -37,6 +50,39 @@ export class Inlays {
   private indexed?: unknown
   private reader?: HoverReader
   private revision = 0
+  private advice?: Advice
+  private buildAdvice(): Advice {
+    // The same captured frame can contain hundreds of labels.
+    if (!this.advice) {
+      const { state, gear } = this.port.build()
+      this.advice = { hints: buildHints(state, gear, this.port.cloud()), gear }
+      queueMicrotask(() => {
+        this.advice = undefined
+      })
+    }
+    return this.advice
+  }
+
+  private classify(key: string) {
+    const base = this.bases.get(key)
+    if (this.options?.prices) {
+      const price = this.prices.get(key)
+      if (price?.type?.startsWith('Unique')) return 'unique'
+      if (base?.type || price) return 'other'
+    }
+    if (!this.options?.guide) return
+    const { hints, gear } = this.buildAdvice()
+    if (base?.itemClass && !base.type && (hints.has(key) || slotTarget(base, gear))) return 'base'
+    if (hints.has(key)) return 'other'
+  }
+
+  private known(text: string) {
+    this.index()
+    return !!this.classify(marketKey(text))
+  }
+  clear() {
+    this.reader?.clear()
+  }
   private options?: Settings['inlay']
   constructor(
     private file: string,
@@ -76,6 +122,17 @@ export class Inlays {
       (msg) => {
         this.status.reader = msg
         this.port.changed()
+      },
+      {
+        game: () => (this.port.available() ? this.port.game() : undefined),
+        keys: this.port.keys,
+        cloud: this.port.cloud,
+        hwnd: this.port.hwnd,
+        delay: options.delay,
+        avoid: () => this.port.avoid(),
+        known: (text) => this.known(text),
+        toDip: (r) => screen.screenToDipRect(null, r),
+        toPhysical: (r) => screen.dipToScreenRect(null, r)
       }
     )
     this.reader.start()
@@ -142,8 +199,6 @@ export class Inlays {
     const area = this.port.game()
     if (!area || !this.options) return
     this.index()
-    const { state, gear } = this.port.build()
-    const hints = this.options.guide ? buildHints(state, gear) : new Map<string, InlayHint>()
     const avoid = this.port.avoid()
     const current = this.port.current()
     const lines = raw
@@ -152,52 +207,31 @@ export class Inlays {
         text: l.text
       }))
       .filter(
-        (l) => l.height >= 8 && !avoid.some((b) => inside({ x: l.x + l.width / 2, y: l.y + l.height / 2 }, b))
+        (l) => l.height >= 6 && !avoid.some((b) => inside({ x: l.x + l.width / 2, y: l.y + l.height / 2 }, b))
       )
-    const byDistance = (l: TextLine) => Math.abs(l.x + l.width / 2 - cursor.x) + Math.abs(l.y - cursor.y) * 0.34
-    const candidates = lines
-      .filter((l) => l.width < area.height * 0.58 && l.height >= area.height * 0.007)
-      .sort((a, b) => byDistance(a) - byDistance(b))
-    const keys = {
-      has: (key: string) => {
-        const base = this.bases.get(key)
-        return (
-          hints.has(key) ||
-          this.prices.has(key) ||
-          Boolean(base && (base.type ? this.options?.prices : this.options?.guide))
-        )
-      }
-    }
-    // Prefer a unique title over the base name immediately below it.
-    const key =
-      chooseTitle(
-        candidates
-          .filter((l) => this.prices.get(marketKey(l.text))?.type?.startsWith('Unique'))
-          .map((l) => l.text),
-        keys
-      ) ??
-      chooseTitle(
-        candidates.map((l) => l.text),
-        keys
-      )
-    if (!key) {
+    const match = nearestTitle(
+      cursor,
+      lines.filter((l) => readableTitle(area, l)),
+      (key) => this.classify(key)
+    )
+    if (!match) {
       this.port.hide()
       return
     }
-    const title = candidates.find((l) => marketKey(l.text) === key)!
+    const { key, line: title } = match
     const base = this.bases.get(key)
     const price = this.prices.get(key)
     const type = this.options.prices ? (price?.type ?? base?.type) : undefined
-    let hint = hints.get(key)
+    const advice = this.options.guide ? this.buildAdvice() : undefined
+    let hint = advice?.hints.get(key)
     if (!hint && type) {
       hint = {
         name: price?.name ?? base!.name,
         caption: type.startsWith('Unique') ? 'Unique · market range' : 'Currency · per item',
         icon: base?.icon ?? price?.icon
       }
-    } else if (!hint && base?.itemClass && this.options.guide) {
-      const slots = resolveSlotCandidates(base.itemClass)
-      const target = gear.find((g) => slots.includes(g.slot) && g.name)
+    } else if (!hint && base?.itemClass && advice) {
+      const target = slotTarget(base, advice.gear)
       if (target) {
         const priorities = [...target.priority.required, ...target.priority.optional]
           .slice(0, 3)
@@ -207,7 +241,7 @@ export class Inlays {
           name: base.name,
           icon: base.icon,
           caption: target.slotLabel + ' · Aim for ' + target.name,
-          detail: target.notes || priorities || 'Ctrl+C compares the exact modifiers.'
+          detail: target.notes || priorities || gearTip(this.port.cloud())
         }
       }
     }
@@ -215,7 +249,7 @@ export class Inlays {
       this.port.hide()
       return
     }
-    const stack = type && !type.startsWith('Unique') ? tooltipStack(title, lines) : undefined
+    const stack = type && !type.startsWith('Unique') ? (match.stack ?? tooltipStack(title, lines)) : undefined
     if (
       current?.kind === 'inlay' &&
       current.source === 'hover' &&

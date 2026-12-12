@@ -25,6 +25,10 @@ export interface Win32 {
   /** Full path of the process image, null when the process is gone or not accessible. */
   processImage(pid: number): string | null
   windowRect(hwnd: bigint): Rect | null
+  /** Optional GeForce NOW support. Read only the verified stream client’s own caption. */
+  windowTitle?(hwnd: bigint): string | null
+  /** Visible client area in physical desktop coordinates, excluding the window frame. */
+  clientRect?(hwnd: bigint): Rect | null
   setForeground(hwnd: bigint): boolean
   isIconic(hwnd: bigint): boolean
   /** Is this virtual key (or mouse button) held down right now? */
@@ -87,6 +91,17 @@ export function createWin32(): Win32 {
     'uintptr_t',
     koffi.out(koffi.pointer(RECT))
   ])
+  const POINT = koffi.struct({ x: 'int32_t', y: 'int32_t' })
+  const GetClientRect = user32.func('__stdcall', 'GetClientRect', 'int', [
+    'uintptr_t',
+    koffi.out(koffi.pointer(RECT))
+  ])
+  const ClientToScreen = user32.func('__stdcall', 'ClientToScreen', 'int', [
+    'uintptr_t',
+    koffi.inout(koffi.pointer(POINT))
+  ])
+  const IsWindowVisible = user32.func('__stdcall', 'IsWindowVisible', 'int', ['uintptr_t'])
+  const GetWindowTextW = user32.func('__stdcall', 'GetWindowTextW', 'int', ['uintptr_t', 'void *', 'int'])
   const IsIconic = user32.func('__stdcall', 'IsIconic', 'int', ['uintptr_t'])
   const SetForegroundWindow = user32.func('__stdcall', 'SetForegroundWindow', 'int', ['uintptr_t'])
   // Returns a SHORT: the high bit (0x8000) is set while the key is currently down.
@@ -161,6 +176,23 @@ export function createWin32(): Win32 {
       const r = { left: 0, top: 0, right: 0, bottom: 0 }
       if (!GetWindowRect(hwnd, r)) return null
       return { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top }
+    },
+
+    windowTitle(hwnd) {
+      if (hwnd === 0n) return null
+      const capacity = 256
+      const title = Buffer.alloc(capacity * 2)
+      const len = GetWindowTextW(hwnd, title, capacity) as number
+      if (len <= 0 || len >= capacity - 1) return null // Ignore missing or truncated captions.
+      return title.toString('utf16le', 0, len * 2)
+    },
+
+    clientRect(hwnd) {
+      if (hwnd === 0n || !IsWindowVisible(hwnd)) return null
+      const r = { left: 0, top: 0, right: 0, bottom: 0 }
+      const origin = { x: 0, y: 0 }
+      if (!GetClientRect(hwnd, r) || !ClientToScreen(hwnd, origin)) return null
+      return { ...origin, width: r.right - r.left, height: r.bottom - r.top }
     },
 
     setForeground: (hwnd) => hwnd !== 0n && SetForegroundWindow(hwnd) !== 0,

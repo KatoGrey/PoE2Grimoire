@@ -477,13 +477,13 @@ export function Library({ state }: LibraryProps) {
                         </button>
                       )}
 
-                      <button
+                      {entry.url && <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() => void poe2.invoke('library:open', entry.key, { tab: 'guide' })}
                       >
                         Guide
-                      </button>
+                      </button>}
 
                       <button
                         type="button"
@@ -493,14 +493,14 @@ export function Library({ state }: LibraryProps) {
                         Rename
                       </button>
 
-                      <button
+                      {!entry.key.startsWith('native:')&&<button
                         type="button"
                         className="btn btn-sm btn-ghost"
                         disabled={refreshingKey === entry.key}
                         onClick={() => void handleRefresh(entry.key)}
                       >
                         {refreshingKey === entry.key ? 'Refreshing…' : 'Refresh'}
-                      </button>
+                      </button>}
 
                       <button
                         type="button"

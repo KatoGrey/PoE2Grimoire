@@ -287,7 +287,7 @@ export class Library {
 
   patch(
     key: string,
-    patch: Partial<Pick<LibraryEntry, 'customName' | 'variant' | 'skillStep' | 'passiveBonus' | 'scrollY' | 'notes'>>
+    patch: Partial<Pick<LibraryEntry, 'customName' | 'variant' | 'skillStep' | 'passiveBonus' | 'passiveMarkers' | 'ascendancyMarkers' | 'scrollY' | 'notes'>>
   ): void {
     this.store.update((list) =>
       list.map((e) => {

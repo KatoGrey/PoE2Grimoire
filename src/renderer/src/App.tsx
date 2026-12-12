@@ -246,6 +246,8 @@ export function App() {
   }
 
   const { settings, tab, companion, hudOn, pins, game, ee2, hotkeyErrors, wide } = state
+  const active=state.library.find(e=>e.key===state.activeKey)
+  const localGuide=!!active?.key.startsWith('native:')&&!active.url
   const isOverlay = state.fullscreen || settings.mode === 'overlay'
   const modalOpen = paletteOpen || settingsOpen
   const hasSettingsAlert = ee2.conflicts.length > 0 || hotkeyErrors.length > 0
@@ -416,7 +418,7 @@ export function App() {
             }
           >
             <span className={`status-dot ${game.running ? 'live' : ''}`} />
-            <span>{game.running ? 'PoE 2' : 'Standby'}</span>
+            <span>{game.cloud==='bound'||game.cloud==='detected'?'GeForce NOW':game.running?'PoE 2':'Standby'}</span>
           </span>
         </div>
       </div>
@@ -432,7 +434,15 @@ export function App() {
         {tab==='stash' && <Stash state={state}/>}
         {tab === 'library' && <Library state={state} />}
         {tab === 'build' && <Build state={state} />}
-        {tab === 'guide' && <WebPane which="guide" state={state} occluded={modalOpen} />}
+        {tab === 'guide' && (localGuide ? <div className="codex-scroll">
+          <section className="poe-card" style={{padding:18,display:'grid',gap:12}}>
+            <div className="poe-card-title">{active?.customName||active?.title}</div>
+            <p>This file has no Maxroll guide link. View its instructions in the build sheet.</p>
+            <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+              {(['skills','tree','gear','notes'] as const).map((part,i)=><button type="button" className="btn" key={part} onClick={()=>void poe2.invoke('openBuildSection',active!.key,part)}>{['Skills','Passive tree','Gear','Notes'][i]}</button>)}
+            </div>
+          </section>
+        </div> : <WebPane which="guide" state={state} occluded={modalOpen} />)}
         {tab === 'browse' && <WebPane which="browse" state={state} occluded={modalOpen} />}
 
         {/* Modals & Notifications */}

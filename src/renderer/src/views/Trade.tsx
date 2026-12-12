@@ -3,6 +3,7 @@ import { Art } from '@r/components/Art'
 import { Comparables } from '@r/components/Comparables'
 import { PricePanel } from '@r/components/PricePanel'
 import { useRates } from '@r/lib/quotes'
+import { priceLeague, showStreamPrices, StreamPriceHelp } from './Home'
 import { formatRelativeTime, poe2, resolveOverlayBuildMeta } from '@r/lib/bridge'
 import type { AppState } from '@shared/types'
 import type { BubblePayload, Poe2BuildSheet } from '@shared/poe2-types'
@@ -61,6 +62,7 @@ function Scales() {
 
 interface Actions {
   league: string
+  stream: boolean
   copy: (value: string) => void
   open: (url: string) => void
   save: (term: string, notes: string, league: string) => void
@@ -128,7 +130,7 @@ function JournalEntry({ check, actions, first,prices,history }: { check: BubbleP
         <span className="tr-label">
           <b>{d.name}</b>
           <small title={new Date(check.at).toLocaleString()}>
-            {check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'} · {formatRelativeTime(check.at)}
+            {actions.stream ? 'Local check' : check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'} · {formatRelativeTime(check.at)}
           </small>
         </span>
         <span className="tr-flag" data-result={d.badge}>
@@ -143,7 +145,9 @@ function JournalEntry({ check, actions, first,prices,history }: { check: BubbleP
         ))}
         {price&&<PricePanel price={price}/>}
         {expanded&&<Comparables expanded={first} history={history} check={check} league={league} unit={currencySnapshot?.unit} rates={currencySnapshot?.rates} copy={actions.copy} open={actions.open}/>}
-        {price && !price.category && !price.asking && check.kind==='equipment' && <small>Use Ctrl+D over this item for an Exiled Exchange 2 price check.</small>}
+        {!actions.stream && price && !price.category && !price.asking && check.kind === 'equipment' && (
+          <small>Use Ctrl+D over this item for an Exiled Exchange 2 price check.</small>
+        )}
         {d.mods.length > 0 && (
           <div className="tr-lines">
             {d.mods.map((mod, i) => (
@@ -177,16 +181,27 @@ function Journal({ state, actions, clear }: { state: AppState; actions: Actions;
   return (
     <section className="tr-panel tr-recent">
       <div className="tr-heading">
-        <h3>Recent checks</h3>
-        <span>
-          {rows.length} / {checks.length}
-        </span>
+        <h3>{actions.stream ? (checks.length ? 'Local checks' : 'Stream prices') : 'Recent checks'}</h3>
+        {(!actions.stream || !!checks.length) && (
+          <span>
+            {rows.length} / {checks.length}
+          </span>
+        )}
         {!!checks.length && (
           <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(!confirm)}>
             {confirm ? 'Cancel' : 'Clear'}
           </button>
         )}
       </div>
+      {actions.stream && (
+        <div className={checks.length ? 'tr-form' : 'tr-empty'}>
+          <StreamPriceHelp state={state} />
+          <small>History only includes items copied from a local game.</small>
+          <button className="btn btn-sm" onClick={() => void poe2.invoke('ui:tab', 'market')}>
+            Search market
+          </button>
+        </div>
+      )}
       {confirm && !!checks.length && (
         <div className="tr-row tr-confirm">
           Clear all {checks.length} checks?
@@ -245,7 +260,7 @@ function Journal({ state, actions, clear }: { state: AppState; actions: Actions;
             ))}
           </div>
         </>
-      ) : (
+      ) : actions.stream ? null : (
         <div className="tr-empty">
           <kbd>Ctrl + C</kbd>
           <strong>Inspect an item in Path of Exile 2</strong>
@@ -306,7 +321,7 @@ function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
         <>
           <div className="tr-build">
             <b>{entry?.customName || sheet.title}</b>
-            <small>{sheet.variantName} · Maxroll priorities</small>
+            <small>{sheet.variantName} · {key?.startsWith('native:') ? 'Imported gear' : 'Maxroll priorities'}</small>
           </div>
           {!plans.length && (
             <div className="tr-empty">
@@ -367,7 +382,7 @@ function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
         <div className="tr-empty">Loading gear…</div>
       ) : (
         <div className="tr-empty">
-          <strong>Shop from a Maxroll build</strong>
+          <strong>Shop from your build</strong>
           Follow a build to see target bases, required stats and optional rolls.
           <button className="btn" onClick={() => void poe2.invoke('ui:tab', 'library')}>
             Open library
@@ -670,16 +685,13 @@ export function Trade({ state }: { state: AppState }) {
       return false
     }
   }
+  const stream = showStreamPrices(state)
   const actions: Actions = {
-    league:
-      state.settings.inlay.league ||
-      state.inlayStatus?.league ||
-      state.ee2.config?.leagueId ||
-      state.character.league ||
-      'Standard',
+    league: priceLeague(state),
+    stream,
     copy: (text) =>
       void poe2.invoke('app:copy', text).then(
-        () => notify('Copied to clipboard'),
+        () => notify(stream ? 'Copied on this PC' : 'Copied to clipboard'),
         () => notify('Copy failed')
       ),
     open: (url) => {

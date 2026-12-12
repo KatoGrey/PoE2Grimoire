@@ -48,6 +48,8 @@ export function Settings({ state, onClose }: SettingsProps) {
   const { settings, ee2, displays, gameData, hotkeyErrors, appVersion } = state
   const [tab, setTab] = useState<SettingsTab>('inlay')
   const { inlay }=settings
+  const [bindError,setBindError]=useState(false)
+  const stream=state.game.cloud
   const updateInlay=(change: Partial<typeof inlay>)=>patch({inlay:{...inlay,...change}})
   const [syncingEe2, setSyncingEe2] = useState(false)
   const [refreshingData, setRefreshingData] = useState(false)
@@ -193,10 +195,21 @@ export function Settings({ state, onClose }: SettingsProps) {
                 <div className="settings-section-title">Inspect tooltip · Shift+F8</div>
                 <Toggle label="Inspect tooltip" checked={inlay.hover} onChange={hover=>updateInlay({hover})}/>
               </div>
-              <div className="setting-hint">Hover an English tooltip and press Shift+F8 for one local Windows OCR reading. Move away to dismiss. Screenshots stay in memory only.</div>
+              <div className="setting-hint">Press Shift+F8 to inspect a tooltip and scan visible English labels once. Hover recognized names for instant hints. Press again after scrolling. Images stay in memory and OCR runs on this PC.</div>
               <div className="setting-row">
                 <span className="pill">{state.inlayStatus?.reader ?? 'Off'}</span>
                 <span className="setting-hint">{state.game.rect ? Math.round(state.game.rect.width)+' × '+Math.round(state.game.rect.height)+' UI pixels' : 'Waiting for PoE 2'}</span>
+              </div>
+              <div className="setting-row">
+                <div className="setting-row-copy"><span className="setting-label">Smart hover · {settings.companion.skillsKey} / {settings.companion.passivesKey}</span>
+                <span className="setting-hint">Scan once when you open Skills or Passives with its key. Hover names to see linked supports or upcoming notables. Esc clears the scan.{!settings.companion.enabled?' Enable the panel companion first.':!inlay.hover?' Inspection is paused.':''}</span></div>
+                <Toggle label="Smart hover" checked={!!inlay.smartHover} onChange={smartHover=>updateInlay({smartHover,...(smartHover?{hover:true}:{})})}/>
+              </div>
+              {inlay.smartHover && <label className="setting-row"><span className="setting-label">Panel delay · {inlay.delay} ms</span><input type="range" min="250" max="1400" step="10" value={inlay.delay} onChange={e=>updateInlay({delay:Number(e.target.value)})}/></label>}
+              <div className="setting-row">
+                <div className="setting-row-copy"><span className="setting-label">Quick inspect · Left Alt</span>
+                <span className="setting-hint">Tap Left Alt over an item for one nearby tooltip read. Holding it never repeats. The game still receives the key.</span></div>
+                <Toggle label="Quick inspect" checked={!!inlay.altInspect} onChange={altInspect=>updateInlay({altInspect,...(altInspect?{hover:true}:{})})}/>
               </div>
               <div className="setting-row">
                 <div className="setting-row-copy"><span className="setting-label">Build hints</span>
@@ -208,6 +221,20 @@ export function Settings({ state, onClose }: SettingsProps) {
                   <span className="setting-hint">Fit the companion and copied item cards around the game, its panels and EE2. Drag the companion to override.</span></div>
                 <Toggle label="Adaptive placement" checked={inlay.adaptive} onChange={adaptive=>updateInlay({adaptive})}/>
               </div>
+            </section>
+            <section className="settings-section">
+              <div className="setting-row"><div className="settings-section-title">GeForce NOW · Windows</div>
+                <Toggle label="GeForce NOW" checked={!!settings.geForceNow} onChange={geForceNow=>{setBindError(false);patch({geForceNow})}}/>
+              </div>
+              <div className="setting-hint">Track the desktop streaming window. Use Shift+F8 for prices, change level manually and use Planner → GeForce NOW to export. Local game logs pause in this mode.</div>
+              {settings.geForceNow&&<>
+                <div className="setting-row">
+                  <span className="pill">{stream==='candidate'?'Confirm this stream':stream==='bound'?'Session linked':stream==='detected'?'PoE 2 detected':'Waiting for stream'}</span>
+                  {(stream==='candidate'||stream==='bound')&&<button type="button" className="btn btn-sm" onClick={()=>void poe2.invoke('cloud:bind',stream==='candidate').then(ok=>setBindError(!ok))}>{stream==='candidate'?'Link this PoE 2 session':'Unlink session'}</button>}
+                </div>
+                {stream==='candidate'&&<div className="setting-hint">GeForce NOW didn’t name the game. Only link if your last stream was PoE 2. Unlink before changing games.</div>}
+                {(!stream||bindError)&&<div className="setting-hint">Focus the PoE 2 stream in the Windows app, then return here within a minute. Browser tabs cannot be linked.</div>}
+              </>}
             </section>
             <section className="settings-section">
               <div className="setting-row"><div className="settings-section-title">Built-in prices</div>

@@ -6,6 +6,18 @@
 
 ## Features
 
+See the [Windows quick start](docs/quick-start.md) for first launch, shortcuts and cloud play.
+
+### Navigate a native build or a Maxroll tree
+
+In **Library → Build code / file**, select an installed build, open a file or paste native JSON. Preview it and select **Add to Library & view tree**. The original document stays intact. Grimoire resolves its string IDs against the cached Maxroll tree and retains the original JSON for re-export. An initial import may need a game data download. A warning reports incomplete matches. The authored file order is the suggested order, even when the file has no numbered steps.
+
+- **Find me** centers the map on your saved point or level estimate. Select a planned node and choose **I’m here** to mark the path through its step. **Use level** clears the marker. Mark trials separately under your Ascendancy name.
+- The **P** companion shows the nearby route. Hover a row to preview the neighborhood. Click its icon or **Mark taken** to save progress in Grimoire. Click **Auto** to resume using your character level. This never allocates a point in game.
+- Scroll to zoom, drag to pan, click the minimap to recenter and search node names or stats. **Fit route** frames the selected path. **Full tree** frames the surrounding graph. The history slider previews the author’s sequence, including refunds. Choose **Return** to resume your marker.
+- Import a native plan alongside its Maxroll guide to **Compare builds**. Select a difference to see its location. Atlas has a separate map, including when the guide provides no Atlas recommendations.
+- For cloud play, read the [GeForce NOW setup guide](docs/geforce-now.md). A local file on the streaming PC must be uploaded and subscribed to via the official account page to appear in a remote session.
+
 ### Copy an item and compare prices
 
 With **Prices** and clipboard checks enabled, hover an item in PoE 2 and use **Ctrl+C**. **Ctrl+D** keeps the Exiled Exchange 2 price check alongside Grimoire. Moving the pointer onto a price card pauses the dismissal timer. Choose **Compare player listings** to open the same item in Trade.
@@ -28,7 +40,7 @@ Set your level in **Home** or **Build** and choose **Match my level** if you pre
 
 Expand **Next** or **Progression** to preview added skills, changed supports and suggested profiles. Explicit author levels take priority over estimates from act names. Gear and tree sets with clear level ranges switch at their own milestones. You can manually select different quest steps at the same level. The native export places the earlier setup in the skill notes for shared quest levels.
 
-The tree starts with a point budget of level minus one. Adjust it for quest points and refunds in **Progression**. The **P** companion and passive preview use that budget, including the shared cost of weapon sets. **Full tree** restores the complete plan. This estimates the planned path without inspecting your actual allocations.
+The tree starts with a point budget of level minus one. Adjust it for quest points and refunds in **Progression**. The **P** companion and passive preview use that budget, including the shared cost of weapon sets. A marker takes precedence over the estimate. The overlay does not inspect your actual allocations.
 
 ### Fullscreen companion and in-game tools
 
@@ -40,9 +52,11 @@ Press **Ctrl+F6** to open Home on the game display. Press it again to hide the c
 - **Journey → Enable tracking** reads zone changes, level notices and deaths from the local English `Client.txt`. Pin your session to see zone reminders. Confirm levels manually because notices can include party members. The 21 campaign reward checks are manual. The tracker keeps chat text and player names out of session history.
 - **Stash** values currency counts you enter, keeps snapshots for each league and provides copyable searches. It does not sign into your account or read stash tabs.
 
-### Inspect a tooltip
+### Smart hover and tooltip inspection
 
-Turn on **Inspect** in the `G` companion or `F6` panel. Hover a visible English tooltip and press **Shift+F8**. Windows OCR reads one crop near the pointer on demand. The card lets clicks pass through and disappears when you move away. Toggle **Prices** independently for supported currencies and listed uniques.
+Turn on **Inspect** in the companion or **F6** panel. Press **Shift+F8** to inspect the current tooltip and scan visible labels once with local Windows OCR. Moving between recognized names reuses their saved locations for up to 45 seconds. Press again after scrolling or moving the camera. Esc, a click or a target change clears the snapshot.
+
+In **Settings → Hover**, you can enable **Smart hover** to scan once on the Skills and Passives panel keys. Increase the delay if the panel is still opening during the scan. Optional **Quick inspect** reads one nearby tooltip on an isolated Left Alt tap. The game also receives these keys. Chat tracking relies on Enter and Esc and can lose sync. Disable inspection while typing or sharing sensitive information.
 
 - Skills and supports show Maxroll artwork and socket order for your current step. Inspect a support for the skills that use it or a piece of gear for slot priorities. For exact modifiers or stack sizes use `Ctrl+C`, which also works with Inspect off when clipboard checks are enabled.
 - **Settings → Hover** controls inspection, build hints, adaptive placement and prices. Placement uses game bounds, Windows scaling, nearby text and open Grimoire windows. Drag the companion to override its default position.
@@ -111,13 +125,14 @@ Use Settings to change overlay shortcuts. Inspect and the numbered tab shortcuts
 - **Zero memory reading:** Never reads or inspects Path of Exile 2 process memory.
 - **Zero game injection:** Never injects DLLs or hooks into Path of Exile 2. (`resources/live/noactivate64.dll` only subclasses PoE2Grimoire's own Electron overlay windows to return `MA_NOACTIVATE` on click so PoE 2 keeps focus and audio.)
 - **Zero automated gameplay or synthetic input:** Never sends keystrokes, mouse clicks, or macros into Path of Exile 2.
+- **Screen reads** are optional and local. Panel shortcuts, Shift+F8 and a configured Left Alt tap can each trigger a single read. Moving the pointer alone never captures a frame.
 - **Passive observation only:** Reads PoE 2's native clipboard output (`Ctrl+C` / `Ctrl+Alt+C` / `Ctrl+D`) via `GetClipboardSequenceNumber()`, observes `G`/`P`/`Esc` key state passively via read-only `GetAsyncKeyState`, and reads Exiled Exchange 2's local `config.json` read-only.
 
 ---
 
 ## Building & Testing from Source
 
-Requires **Windows 10/11 (64-bit)** and **Node.js 20+**. The build compiles the local tooltip reader with the Windows .NET Framework compiler and WinRT metadata. Inspect uses Windows OCR with English language support.
+Requires **Windows 10/11 (64-bit)** and **Node.js 24**. The build compiles the local tooltip reader with the Windows .NET Framework compiler and WinRT metadata. Inspect uses Windows OCR with English language support.
 
 ```bash
 # 1. Install dependencies

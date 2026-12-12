@@ -3,6 +3,7 @@
 
 import { EventEmitter } from 'node:events'
 import type { GameStatus } from '@shared/types'
+import { StreamTarget } from './game-target'
 import { EE2_EXES, GAME_EXES, type Rect, type Win32 } from './win32'
 
 export interface WatchStatus extends GameStatus {
@@ -17,6 +18,7 @@ export interface WatchStatus extends GameStatus {
 export interface GameWatcherOptions {
   ownPid: number
   intervalMs?: number
+  geForceNow?: boolean
 }
 
 const DEFAULT_INTERVAL_MS = 250
@@ -56,6 +58,7 @@ function sameRect(a?: Rect, b?: Rect): boolean {
 function sameStatus(a: WatchStatus, b: WatchStatus): boolean {
   return (
     a.running === b.running &&
+    a.cloud === b.cloud &&
     a.foreground === b.foreground &&
     a.ownForeground === b.ownForeground &&
     a.ee2Foreground === b.ee2Foreground &&
@@ -66,6 +69,7 @@ function sameStatus(a: WatchStatus, b: WatchStatus): boolean {
 export class GameWatcher extends EventEmitter {
   private readonly win32: Win32
   private readonly ownPid: number
+  private stream?: StreamTarget
   private readonly intervalMs: number
   private timer: ReturnType<typeof setInterval> | null = null
   private current: WatchStatus = {
@@ -84,6 +88,7 @@ export class GameWatcher extends EventEmitter {
     super()
     this.win32 = win32
     this.ownPid = opts.ownPid
+    if (opts.geForceNow) this.stream = new StreamTarget(win32)
     this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS
   }
 
@@ -97,6 +102,7 @@ export class GameWatcher extends EventEmitter {
   stop(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.stream?.clear()
   }
 
   status(): WatchStatus {
@@ -106,11 +112,63 @@ export class GameWatcher extends EventEmitter {
     }
   }
 
+  setGeForceNow(enabled: boolean): void {
+    if (enabled === !!this.stream) return
+    this.stream = enabled ? new StreamTarget(this.win32) : undefined
+    this.poll()
+  }
+
+  bindGeForceNow(): boolean {
+    let bound = false
+    try {
+      bound = this.stream?.bind(this.ownPid) ?? false
+    } catch {
+      this.stream?.clear()
+    }
+    this.poll()
+    return bound && this.current.cloud === 'bound'
+  }
+
+  unbindGeForceNow(): void {
+    this.stream?.clear()
+    this.poll()
+  }
+
+  private get streaming(): boolean {
+    return this.current.cloud === 'detected' || this.current.cloud === 'bound'
+  }
+
+  /** Pass only the verified window to the reader, even if focus changes between calls. */
+  streamHandle(): bigint {
+    if (!this.streaming || !this.current.foreground) return 0n
+    try {
+      const active = this.stream?.confirmed(true)
+      return active && sameRect(active.rect, this.current.gameRect) ? active.hwnd : 0n
+    } catch {
+      this.stream?.clear()
+      return 0n
+    }
+  }
+
+  /** Hotkeys and screen reads must not authorize a stale foreground or stream rectangle. */
+  isGameForeground(): boolean {
+    if (!this.current.foreground) return false
+    if (this.streaming) return this.streamHandle() !== 0n
+    try {
+      const fg = this.win32.foregroundWindow()
+      return fg !== 0n && fg === this.gameWindow() && !this.win32.isIconic(fg)
+    } catch {
+      return false
+    }
+  }
+
   /**
    * Synchronous foreground check for ClipboardWatcher: returns true when either Path of Exile 2
    * or Exiled Exchange 2 currently owns the foreground window, preventing missed Ctrl+D handoffs.
    */
   isClipboardTargetActive(): boolean {
+    // GeForce NOW does not sync the remote game clipboard to this computer.
+    if (this.streaming) return false
     try {
       const fg = this.win32.foregroundWindow()
       if (fg === 0n) return false
@@ -131,7 +189,8 @@ export class GameWatcher extends EventEmitter {
     try {
       next = this.read()
     } catch {
-      return
+      this.stream?.clear()
+      next = { running: false, foreground: false, ownForeground: false, ee2Foreground: false }
     }
     if (sameStatus(next, this.current)) return
     this.current = next
@@ -141,7 +200,7 @@ export class GameWatcher extends EventEmitter {
   /** Hand keyboard focus back to Path of Exile 2. False when not running, minimized, or denied. */
   focusGame(): boolean {
     try {
-      const hwnd = this.gameWindow()
+      const hwnd = this.streaming ? (this.stream?.confirmed(false)?.hwnd ?? 0n) : this.gameWindow()
       if (hwnd === 0n || this.win32.isIconic(hwnd)) return false
       return this.win32.setForeground(hwnd)
     } catch {
@@ -197,12 +256,26 @@ export class GameWatcher extends EventEmitter {
       }
     }
 
+    if (fgIsGame) this.stream?.clear()
+    const stream = fgIsGame ? undefined : this.stream?.observe(fg, fgPid)
+    if (stream && stream.kind !== 'candidate') {
+      return {
+        running: true,
+        foreground: fg === stream.hwnd && !!stream.rect,
+        ownForeground: fgPid === this.ownPid,
+        ee2Foreground: false,
+        cloud: stream.kind,
+        ...(stream.rect ? { gameRect: stream.rect } : {})
+      }
+    }
+
     const running = gameHwnd !== 0n
     const status: WatchStatus = {
       running,
       foreground: fgIsGame,
       ownForeground: fgPid !== 0 && fgPid === this.ownPid,
-      ee2Foreground: fgIsEe2
+      ee2Foreground: fgIsEe2,
+      ...(stream ? { cloud: stream.kind } : {})
     }
     if (running && !w.isIconic(gameHwnd)) {
       const rect = w.windowRect(gameHwnd)

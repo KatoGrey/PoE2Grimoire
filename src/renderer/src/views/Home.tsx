@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import type { AppState, Tab, BuildSubTab } from '@shared/types'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import { useRates } from '@r/lib/quotes'
-import {PlannerButton} from '@r/components/Planner'
-import {Progression} from '@r/components/Progression'
-import { checkDetails,quoteRange } from '@shared/trade'
+import { PlannerButton } from '@r/components/Planner'
+import { Progression } from '@r/components/Progression'
+import { checkDetails, quoteRange } from '@shared/trade'
 import { formatElapsed } from '@shared/journey'
 import { useZoneTip } from '@r/lib/rewards'
 import { Art, GemDetail, useInspect } from '@r/components/Art'
@@ -26,7 +26,7 @@ export function useCurrentSheet(state: AppState) {
     return () => {
       live = false
     }
-  }, [key, variant, entry?.capturedAt, state.gameData.updatedAt,state.character.level])
+  }, [key, variant, entry?.capturedAt, state.gameData.updatedAt, state.character.level])
   return { key, entry, variant: variant ?? 0, doc: doc?.key === key ? doc : null }
 }
 export function priceLeague(state: AppState) {
@@ -39,8 +39,47 @@ export function priceLeague(state: AppState) {
   )
 }
 
+export function showStreamPrices({ settings, game }: AppState) {
+  // A local game can still be the current target while stream detection is enabled.
+  return !!settings.geForceNow && (!!game.cloud || !game.running)
+}
+
+export function StreamPriceHelp({ state }: { state: AppState }) {
+  const { cloud } = state.game
+  const { hover, prices, altInspect } = state.settings.inlay
+  if (cloud === 'candidate') return <p>If your GeForce NOW session is PoE 2, link it in Settings → Hover.</p>
+  if (!cloud)
+    return (
+      <p>Focus PoE 2 in the GeForce NOW Windows app. If prompted, link the session in Settings → Hover.</p>
+    )
+  if (!hover || !prices) {
+    const missing = [!hover && 'Inspect tooltip', !prices && 'Built-in prices'].filter(Boolean)
+    return <p>Turn on {missing.join(' and ')} in Settings → Hover for GeForce NOW price checks.</p>
+  }
+  return (
+    <>
+      <p>
+        Hover an item in GeForce NOW. With its English tooltip visible, press <kbd>Shift+F8</kbd>
+        {altInspect && (
+          <>
+            {' '}
+            or tap <kbd>Left Alt</kbd>
+          </>
+        )}
+        .
+      </p>
+      <small>
+        Get estimates for supported currency and uniques. Check rare gear and specific rolls on the trade
+        site.
+      </small>
+    </>
+  )
+}
+
 export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void }) {
-  const { companion: c, character, journey: j } = state
+  const { companion: c, character } = state
+  const j = state.settings.geForceNow ? undefined : state.journey
+  const stream = showStreamPrices(state)
   const { key, entry, variant, doc } = useCurrentSheet(state)
   const step = c.skillStep
   const groups = (step?.groups ?? []).map((g, i) => ({ g, i })).filter(({ g }) => g.enabled !== false)
@@ -90,16 +129,29 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
     groupId: step?.groups[i].id,
     gemId
   })
-  const sockets = groups.flatMap(({ g, i }) => g.supports.map((s) => isGemChecked(c.checkedGems, gemRef(i, s.id))))
+  const sockets = groups.flatMap(({ g, i }) =>
+    g.supports.map((s) => isGemChecked(c.checkedGems, gemRef(i, s.id)))
+  )
   const done = sockets.filter(Boolean).length
-  const targets = doc?.gear.filter((g) => g.name && g.itemId && !entry?.checkedGear[variant + ':' + g.slot]) ?? []
+  const targets =
+    doc?.gear.filter((g) => g.name && g.itemId && !entry?.checkedGear[variant + ':' + g.slot]) ?? []
   const next = c.nextNotable ?? c.nextKeystone
-  const priorities = ['Divine Orb', 'Chaos Orb', 'Orb of Annulment', 'Vaal Orb', 'Orb of Alchemy', 'Exalted Orb']
+  const priorities = [
+    'Divine Orb',
+    'Chaos Orb',
+    'Orb of Annulment',
+    'Vaal Orb',
+    'Orb of Alchemy',
+    'Exalted Orb'
+  ]
   const topRates = data?.rows
     .filter((r) => priorities.includes(r.name))
     .sort((a, b) => priorities.indexOf(a.name) - priorities.indexOf(b.name))
     .slice(0, 4)
-  const reward = useZoneTip(j?.status === 'watching' && j.enteredAt ? j.zone : undefined, state.following?.key)
+  const reward = useZoneTip(
+    j?.status === 'watching' && j.enteredAt ? j.zone : undefined,
+    state.following?.key
+  )
   return (
     <div className="gr-scroll gr-home">
       <div className="gr-limit">
@@ -108,8 +160,10 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
             <i /> {entry?.className || character.className || 'Exile'}{' '}
             {entry?.ascendancy && ' / ' + entry.ascendancy} <em /> Level {character.level}
           </div>
-          <h1>{entry?.customName || c.buildTitle || 'Your journey through Wraeclast'}</h1>
-          <div className="gr-sub">{[c.variantName, step?.name, league].filter(Boolean).join('    ·    ')}</div>
+          <h1>{entry?.customName || c.buildTitle || entry?.title || 'Your journey through Wraeclast'}</h1>
+          <div className="gr-sub">
+            {[c.variantName, step?.name, league].filter(Boolean).join('    ·    ')}
+          </div>
           <div className="gr-hero-actions">
             <button className="gr-primary" onClick={() => open('skills')}>
               <Sigil name="build" />
@@ -119,10 +173,23 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
               <Sigil name="tree" />
               {key ? 'Passive tree' : 'Browse Maxroll'}
             </button>
-            {key&&<PlannerButton buildKey={key} variant={variant} level={character.level}/>}
+            {(key || state.settings.geForceNow) && (
+              <PlannerButton
+                buildKey={key}
+                variant={variant}
+                level={character.level}
+                label={state.settings.geForceNow ? 'Planner · GeForce NOW' : undefined}
+              />
+            )}
           </div>
         </section>
-        {doc&&entry&&<Progression state={state} sheet={doc} entry={entry}/>}
+        {doc && entry && (
+          <Progression
+            state={state.settings.geForceNow ? { ...state, journey: undefined } : state}
+            sheet={doc}
+            entry={entry}
+          />
+        )}
         <div className="gr-dash">
           <div className="gr-col">
             <section className="gr-window">
@@ -205,7 +272,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                 </>
               ) : (
                 <div className="gr-empty">
-                  Follow a Maxroll build to see your next support gems.
+                  Follow a build with linked skills to see its support gems.
                   <button onClick={() => go('library')}>Open library ›</button>
                 </div>
               )}
@@ -216,19 +283,21 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
               <header>
                 <Sigil name="journey" />
                 <h2>Journey</h2>
-                {state.settings.journey.enabled && pin('journey')}
+                {!state.settings.geForceNow && state.settings.journey.enabled && pin('journey')}
               </header>
               <div className="gr-pad">
                 <h3>
-                  {j?.status === 'watching'
-                    ? j.zone
-                      ? (j.enteredAt ? '' : 'Last recorded · ') + j.zone
-                      : 'Waiting for an area'
-                    : j?.status === 'missing'
-                      ? 'Client.txt not found'
-                      : j?.status === 'error'
-                        ? 'Could not read Client.txt'
-                        : 'Campaign & session'}
+                  {state.settings.geForceNow
+                    ? 'GeForce NOW'
+                    : j?.status === 'watching'
+                      ? j.zone
+                        ? (j.enteredAt ? '' : 'Last recorded · ') + j.zone
+                        : 'Waiting for an area'
+                      : j?.status === 'missing'
+                        ? 'Client.txt not found'
+                        : j?.status === 'error'
+                          ? 'Could not read Client.txt'
+                          : 'Campaign & session'}
                 </h3>
                 {j?.status === 'watching' ? (
                   <>
@@ -252,11 +321,18 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                       </p>
                     )}
                   </>
+                ) : state.settings.geForceNow ? (
+                  <p>Local tracking is paused. Set your level and mark campaign rewards as you play.</p>
                 ) : (
                   <p>Track area times, campaign rewards and deaths from your local game log.</p>
                 )}
                 <button className="gr-text" onClick={() => go('journey')}>
-                  {j?.status === 'watching' ? 'View journey' : 'Open tracker'} ›
+                  {state.settings.geForceNow
+                    ? 'Level & rewards'
+                    : j?.status === 'watching'
+                      ? 'View journey'
+                      : 'Open tracker'}{' '}
+                  ›
                 </button>
               </div>
             </section>
@@ -352,50 +428,77 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
             <section className="gr-window">
               <header>
                 <Sigil name="trade" />
-                <h2>Item checks</h2>
+                <h2>{stream ? 'Stream prices' : 'Item checks'}</h2>
                 <button className="gr-text" onClick={() => go('trade')}>
                   Trade ›
                 </button>
               </header>
-              {state.recentChecks.slice(0, 3).map((item) => {
-                const d = checkDetails(item)
-                const q=quoteRange(item.price)
-                return (
-                  <button className="gr-item" key={item.id} onClick={() => void poe2.invoke('checks:open',item.id)}>
-                    <Art
-                      name={d.name}
-                      icon={item.icon ?? (item.kind === 'inlay' ? item.hint.icon : undefined)}
-                      size={31}
-                    />
-                    <span>
-                      {d.name}
-                      <small>{d.badge}{q&&' · '+Number(q.totalLow.toPrecision(4))+(q.totalLow===q.totalHigh?'':' – '+Number(q.totalHigh.toPrecision(4)))+' '+q.unit}</small>
-                    </span>
-                    <i>›</i>
-                  </button>
-                )
-              })}
-              <div className="gr-pad gr-shortcuts">
-                <div>
-                  Compare item <kbd>Ctrl+C</kbd>
-                </div>
-                {state.settings.ee2.enabled && (
+              {stream ? (
+                <div className="gr-pad gr-shortcuts">
+                  <StreamPriceHelp state={state} />
                   <div>
-                    Exiled Exchange 2{' '}
-                    <kbd>
-                      {state.ee2.config?.priceCheckHotkeys.find((k) => k === 'Ctrl+D') ??
-                        state.ee2.config?.priceCheckHotkeys[0] ??
-                        'Ctrl+D'}
-                    </kbd>
+                    <button className="gr-text" onClick={() => go('market')}>
+                      Search market ›
+                    </button>
                   </div>
-                )}
-                <div>
-                  Inspect tooltip <kbd>{state.settings.inlay.hover ? 'Shift+F8' : 'Off'}</kbd>
                 </div>
-                <button className="gr-text" onClick={() => go('stash')}>
-                  Stash value & searches ›
-                </button>
-              </div>
+              ) : (
+                <>
+                  {state.recentChecks.slice(0, 3).map((item) => {
+                    const d = checkDetails(item)
+                    const q = quoteRange(item.price)
+                    return (
+                      <button
+                        className="gr-item"
+                        key={item.id}
+                        onClick={() => void poe2.invoke('checks:open', item.id)}
+                      >
+                        <Art
+                          name={d.name}
+                          icon={item.icon ?? (item.kind === 'inlay' ? item.hint.icon : undefined)}
+                          size={31}
+                        />
+                        <span>
+                          {d.name}
+                          <small>
+                            {d.badge}
+                            {q &&
+                              ' · ' +
+                                Number(q.totalLow.toPrecision(4)) +
+                                (q.totalLow === q.totalHigh
+                                  ? ''
+                                  : ' – ' + Number(q.totalHigh.toPrecision(4))) +
+                                ' ' +
+                                q.unit}
+                          </small>
+                        </span>
+                        <i>›</i>
+                      </button>
+                    )
+                  })}
+                  <div className="gr-pad gr-shortcuts">
+                    <div>
+                      Compare item <kbd>Ctrl+C</kbd>
+                    </div>
+                    {state.settings.ee2.enabled && (
+                      <div>
+                        Exiled Exchange 2{' '}
+                        <kbd>
+                          {state.ee2.config?.priceCheckHotkeys.find((k) => k === 'Ctrl+D') ??
+                            state.ee2.config?.priceCheckHotkeys[0] ??
+                            'Ctrl+D'}
+                        </kbd>
+                      </div>
+                    )}
+                    <div>
+                      Inspect tooltip <kbd>{state.settings.inlay.hover ? 'Shift+F8' : 'Off'}</kbd>
+                    </div>
+                    <button className="gr-text" onClick={() => go('stash')}>
+                      Stash value & searches ›
+                    </button>
+                  </div>
+                </>
+              )}
             </section>
           </div>
         </div>

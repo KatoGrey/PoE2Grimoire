@@ -1695,19 +1695,7 @@ export function buildPoe2Sheet(
   // Passives summary via shared history replayer
   const passiveVariant = selectPassiveVariant(variant)
   const passiveReplay = replayPassiveHistory(passiveVariant, {
-    describeNode: (id) => {
-      const node = lookup.passiveNode(id)
-      if (!node) return undefined
-      return {
-        name: node.name,
-        isKeystone: node.isKeystone,
-        isNotable: node.isNotable,
-        isClassStart: node.isClassStart,
-        isAscendancy: node.isAscendancy,
-        isAscendancyStart: node.isAscendancyStart,
-        ascendancyName: node.ascendancyName
-      }
-    }
+    describeNode: (id) => lookup.passiveNode(id)
   })
 
   const keystones: string[] = []

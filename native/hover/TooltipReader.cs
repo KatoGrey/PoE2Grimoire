@@ -1,19 +1,21 @@
-// One cursor-local crop per request. Never touch the clipboard, disk or network.
+// One foreground-game capture per manual request. Only OCR labels and bounds
+// leave this process. No game input, clipboard, file or network access.
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using Windows.Storage.Streams;
 using System.Text;
 using System.Web.Script.Serialization;
-using System.Collections.Generic;
-using Windows.Media.Ocr;
-using Windows.Graphics.Imaging;
 using Windows.Globalization;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
+using Windows.Storage.Streams;
 
 class TooltipReader {
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int L,T,R,B; }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out Rect r);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point p);
@@ -22,78 +24,160 @@ class TooltipReader {
     static readonly JavaScriptSerializer JSON = new JavaScriptSerializer();
     static OcrEngine engine;
 
-    static string Scan() {
-        IntPtr window = GetForegroundWindow();
-        var title = new StringBuilder(128);
-        GetWindowText(window,title,title.Capacity);
-        Rect client; Point mouse, origin=new Point();
-        if(title.ToString()!="Path of Exile 2" || !GetClientRect(window,out client) ||
-           !ClientToScreen(window,ref origin) || !GetCursorPos(out mouse)) return "[]";
-        var game = new Rectangle(origin.X,origin.Y,client.R,client.B);
-        if(!game.Contains(mouse) || client.B<300) return "[]";
-        // PoE tooltip panels scale with viewport height and usually face the center.
-        int reach = Math.Min(1500,(int)(client.B*0.61));
-        int up = Math.Min(1700,(int)(client.B*0.78));
-        var crop = Rectangle.Intersect(game,new Rectangle(mouse.X-reach,mouse.Y-up,reach*2,up+reach/2));
-        if (crop.Width < 50 || crop.Height < 40 || GetForegroundWindow()!=window) return "[]";
-        // GDI may leave the alpha byte unset. Treat the screen as opaque before resizing.
-        using(var bmp = new Bitmap(crop.Width,crop.Height,PixelFormat.Format32bppRgb)){
-            using(var g=Graphics.FromImage(bmp)) g.CopyFromScreen(crop.Location,Point.Empty,crop.Size);
-            if(GetForegroundWindow()!=window) return "[]";
-            double ratio=Math.Min(1.0, 1560.0 / Math.Max(crop.Width,crop.Height));
-            using(var scaled=new Bitmap(bmp,(int)(crop.Width*ratio),(int)(crop.Height*ratio))){
-                return Recognize(scaled,crop.Location,ratio);
-            }
+    static bool IsStreamClient(IntPtr window) {
+        int pid;
+        if (GetWindowThreadProcessId(window,out pid) == 0 || pid <= 0) return false;
+        using (var process = System.Diagnostics.Process.GetProcessById(pid)) {
+            string exe = process.ProcessName;
+            return exe.Equals("GeForceNOW",StringComparison.OrdinalIgnoreCase) ||
+                exe.Equals("GeForceNOWStreamer",StringComparison.OrdinalIgnoreCase);
         }
     }
 
-    static string Recognize(Bitmap image,Point origin,double scale){
-        var rect=new Rectangle(Point.Empty,image.Size);
-        var bits=image.LockBits(rect,ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
-        var bytes=new byte[bits.Stride*bits.Height];
+    static Rectangle GameBounds(IntPtr window, IntPtr stream, ref string expectedTitle) {
+        if (window == IntPtr.Zero || GetForegroundWindow() != window) return Rectangle.Empty;
+        // The main process authorizes a specific native streaming window. Never
+        // accept a generic browser caption or transfer that opt-in to a new HWND.
+        if (stream != IntPtr.Zero && (window != stream || !IsStreamClient(window))) return Rectangle.Empty;
+        var title = new StringBuilder(128);
+        GetWindowText(window,title,title.Capacity);
+        if (expectedTitle == null) expectedTitle = title.ToString();
+        Rect client;
+        Point origin = Point.Empty;
+        if(title.ToString() != expectedTitle || !GetClientRect(window,out client) ||
+            !ClientToScreen(window,ref origin) || client.B < 270) return Rectangle.Empty;
+        return new Rectangle(origin.X,origin.Y,client.R,client.B);
+    }
+
+    static string Scan(Rectangle? viewport, int delay, IntPtr stream) {
+        IntPtr window = GetForegroundWindow();
+        string expectedTitle = stream == IntPtr.Zero ? "Path of Exile 2" : null;
+        var game = GameBounds(window,stream,ref expectedTitle);
+        if (game.IsEmpty) return "[]";
+        Rectangle crop;
+        if (viewport.HasValue) {
+            // This is still the original request. Wait for the panel animation
+            // before taking the single frame, never resample the screen.
+            if (delay > 0) System.Threading.Thread.Sleep(delay);
+            crop = Rectangle.Intersect(game,viewport.Value);
+        } else {
+            Point mouse;
+            if (!GetCursorPos(out mouse) || !game.Contains(mouse)) return "[]";
+            int reach = Math.Min(1500,(int)(game.Height*0.61));
+            int up = Math.Min(1700,(int)(game.Height*0.78));
+            crop = Rectangle.Intersect(game,new Rectangle(mouse.X-reach,mouse.Y-up,reach*2,up+reach/2));
+        }
+        if (crop.Width < 50 || crop.Height < 40 || (long)crop.Width*crop.Height > 36000000 ||
+            GameBounds(window,stream,ref expectedTitle) != game) return "[]";
+        using(var bmp = new Bitmap(crop.Width,crop.Height,PixelFormat.Format32bppRgb)){
+            using(var g = Graphics.FromImage(bmp)) g.CopyFromScreen(crop.Location,Point.Empty,crop.Size);
+            if (GameBounds(window,stream,ref expectedTitle) != game) return "[]";
+            return ProcessFrame(bmp,crop.Location,viewport.HasValue);
+        }
+    }
+
+    static string ProcessFrame(Bitmap source, Point origin, bool viewport) {
+        // Preserve enough vertical resolution for small labels on 21:9 and 32:9.
+        double limit = Math.Min((double)OcrEngine.MaxImageDimension, viewport ? 4608 : 1560);
+        double ratio = Math.Min(1.0,limit / Math.Max(source.Width,source.Height));
+        if (viewport) ratio = Math.Min(ratio,1440.0 / source.Height);
+        if (ratio >= 1) return Recognize(source,origin,source.Size);
+        var size = new Size((int)(source.Width*ratio),(int)(source.Height*ratio));
+        using(var scaled = new Bitmap(source,size)) return Recognize(scaled,origin,source.Size);
+    }
+
+    static string Recognize(Bitmap image, Point origin, Size original) {
+        var rect = new Rectangle(Point.Empty,image.Size);
+        var bits = image.LockBits(rect,ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
+        var bytes = new byte[bits.Stride*bits.Height];
         try { Marshal.Copy(bits.Scan0,bytes,0,bytes.Length); }
         finally { image.UnlockBits(bits); }
-        using(var sw=new SoftwareBitmap(BitmapPixelFormat.Bgra8,image.Width,image.Height,BitmapAlphaMode.Ignore)){
-            using(var writer=new DataWriter()) {
+        using(var sw = new SoftwareBitmap(BitmapPixelFormat.Bgra8,image.Width,image.Height,BitmapAlphaMode.Ignore)){
+            using(var writer = new DataWriter()) {
                 writer.WriteBytes(bytes);
                 sw.CopyFromBuffer(writer.DetachBuffer());
+                Array.Clear(bytes,0,bytes.Length);
             }
-            var operation=engine.RecognizeAsync(sw);
-            while (operation.Status==Windows.Foundation.AsyncStatus.Started) System.Threading.Thread.Sleep(5);
-            var lines=operation.GetResults().Lines;
-            var result=new List<object>();
-            foreach(var line in lines){
-                if(line.Text.Length<3 || line.Text.Length>90 || line.Words.Count==0) continue;
-                var a=line.Words[0].BoundingRect;
-                var b=line.Words[line.Words.Count-1].BoundingRect;
-                result.Add(new {text=line.Text, x=origin.X+(int)(a.X/scale), y=origin.Y+(int)(a.Y/scale),
-                    width=(int)((b.Right-a.Left)/scale),height=(int)(a.Height/scale)});
+            var operation = engine.RecognizeAsync(sw);
+            using(var completed = new System.Threading.ManualResetEventSlim(false)) {
+                operation.Completed = (sender,status) => completed.Set();
+                completed.Wait();
+            }
+            var lines = operation.GetResults().Lines;
+            var result = new List<object>();
+            double sx = (double)original.Width/image.Width;
+            double sy = (double)original.Height/image.Height;
+            foreach(var line in lines) {
+                // OCR may join labels in adjacent columns. Split only across
+                // substantial gaps, and union the bounds of all words.
+                int start = 0;
+                while(start < line.Words.Count) {
+                    var word = line.Words[start++];
+                    var a = word.BoundingRect;
+                    double left=a.Left, right=a.Right, top=a.Top, bottom=a.Bottom;
+                    var text = new StringBuilder(word.Text);
+                    while(start < line.Words.Count) {
+                        var next = line.Words[start];
+                        var b = next.BoundingRect;
+                        if (b.Left-right > 1.7*Math.Max(bottom-top,b.Height)) break;
+                        left=Math.Min(left,b.Left);
+                        right=Math.Max(right,b.Right);
+                        top=Math.Min(top,b.Top);
+                        bottom=Math.Max(bottom,b.Bottom);
+                        text.Append(' ').Append(next.Text);
+                        start++;
+                    }
+                    if (text.Length < 3 || text.Length > 90) continue;
+                    int x = (int)Math.Floor(left*sx), y = (int)Math.Floor(top*sy);
+                    result.Add(new { text=text.ToString(), x=origin.X+x, y=origin.Y+y,
+                        width=(int)Math.Ceiling(right*sx)-x,height=(int)Math.Ceiling(bottom*sy)-y });
+                }
             }
             return JSON.Serialize(result);
         }
     }
 
-    static int Main(string[] args){
+    static int Main(string[] args) {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
-        Console.OutputEncoding=new UTF8Encoding(false);
-        engine=OcrEngine.TryCreateFromLanguage(new Language("en-US")) ?? OcrEngine.TryCreateFromUserProfileLanguages();
-        if(engine==null) return 2;
-        if(args.Length==1 && args[0]=="--self-test"){
-            using(var image=new Bitmap(700,120)) {
-                using(var g=Graphics.FromImage(image))
-                using(var font=new Font("Georgia",26,FontStyle.Bold)){
+        Console.OutputEncoding = new UTF8Encoding(false);
+        engine = OcrEngine.TryCreateFromLanguage(new Language("en-US")) ?? OcrEngine.TryCreateFromUserProfileLanguages();
+        if(engine == null) return 2;
+        if(args.Length == 1 && (args[0] == "--self-test" || args[0] == "--self-test-viewport")) {
+            bool viewport = args[0] == "--self-test-viewport";
+            using(var image = viewport ? new Bitmap(5120,1440) : new Bitmap(700,120)) {
+                using(var g = Graphics.FromImage(image))
+                using(var font = new Font("Georgia",26,FontStyle.Bold)){
                     g.Clear(Color.Black);
                     g.DrawString("DIVINE ORB",font,Brushes.Gold,170,25);
+                    if (viewport) g.DrawString("VIPER STRIKE",font,Brushes.White,4510,1200);
                 }
-                Console.WriteLine(Recognize(image,Point.Empty,1));
+                Console.WriteLine(ProcessFrame(image,viewport ? new Point(-5120,0) : Point.Empty,viewport));
             }
             return 0;
         }
         string command;
-        while((command=Console.ReadLine())!=null){
-            if(command!="read") break;
-            try {Console.WriteLine(Scan());}
-            catch(Exception){Console.WriteLine("[]");}
+        while((command=Console.ReadLine()) != null) {
+            try {
+                IntPtr stream = IntPtr.Zero;
+                if (command.StartsWith("stream ",StringComparison.Ordinal)) {
+                    int end = command.IndexOf(' ',7);
+                    long hwnd;
+                    if (end < 8 || !long.TryParse(command.Substring(7,end-7),out hwnd) || hwnd <= 0) return 3;
+                    stream = new IntPtr(hwnd);
+                    command = command.Substring(end+1);
+                }
+                if (command == "read") Console.WriteLine(Scan(null,0,stream));
+                else {
+                    var parts = command.Split(' ');
+                    int x,y,w,h,delay;
+                    if (parts.Length != 6 || parts[0] != "viewport" ||
+                        !int.TryParse(parts[1],out x) || !int.TryParse(parts[2],out y) ||
+                        !int.TryParse(parts[3],out w) || !int.TryParse(parts[4],out h) ||
+                        !int.TryParse(parts[5],out delay) || delay<0 || delay>1400 ||
+                        w<1 || h<1 || w>32768 || h>32768) return 3;
+                    Console.WriteLine(Scan(new Rectangle(x,y,w,h),delay,stream));
+                }
+            } catch(Exception) { Console.WriteLine("[]"); }
         }
         return 0;
     }

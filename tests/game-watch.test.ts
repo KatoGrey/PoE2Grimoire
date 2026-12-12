@@ -1,0 +1,305 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { GameWatcher } from '../src/main/game-watch'
+import type { Rect, Win32 } from '../src/main/win32'
+
+const stream = 100n
+const own = 200n
+const local = 300n
+const other = 400n
+const exchange = 500n
+const second = 600n
+const ownPid = 1234
+
+function desktop(enabled?: boolean) {
+  const state = {
+    fg: stream,
+    pid: 10,
+    title: 'Path of Exile 2 on GeForce NOW' as string | null,
+    image: 'C:\\Program Files\\NVIDIA Corporation\\GeForceNOW.exe' as string | null,
+    client: { x: -1920, y: 50, width: 1920, height: 1080 } as Rect | null,
+    minimized: false,
+    localRunning: false
+  }
+  const api = {
+    foregroundWindow: () => state.fg,
+    windowPid: (hwnd: bigint) => {
+      if (hwnd === own) return ownPid
+      if (hwnd === stream || hwnd === second) return state.pid
+      return Number(hwnd)
+    },
+    findGameWindow: () => (state.localRunning ? local : 0n),
+    processImage: (pid: number) => {
+      if (pid === ownPid) return 'PoE2Grimoire.exe'
+      if (pid === Number(local)) return 'PathOfExileSteam.exe'
+      if (pid === Number(other)) return 'msedge.exe'
+      if (pid === Number(exchange)) return 'Exiled Exchange 2.exe'
+      return state.image
+    },
+    windowTitle: vi.fn((_hwnd: bigint) => state.title),
+    clientRect: vi.fn((_hwnd: bigint) => state.client),
+    windowRect: () => ({ x: 0, y: 0, width: 2560, height: 1440 }),
+    isIconic: (hwnd: bigint) => hwnd === stream && state.minimized,
+    setForeground: vi.fn((_hwnd: bigint) => true),
+    keyDown: () => false,
+    clipboardSequenceNumber: () => 0,
+    readClipboardText: () => ''
+  } satisfies Win32
+  const watcher = new GameWatcher(api, { ownPid, geForceNow: enabled })
+  return { watcher, state, api }
+}
+
+afterEach(() => vi.useRealTimers())
+
+describe('Opt-in GeForce NOW window targeting', () => {
+  it('ignores even a named native stream until enabled, and detaches immediately when disabled', () => {
+    const { watcher, api } = desktop()
+    watcher.poll()
+    expect(watcher.status().running).toBe(false)
+    expect(api.windowTitle).not.toHaveBeenCalled()
+    expect(watcher.bindGeForceNow()).toBe(false)
+    watcher.setGeForceNow(true)
+    expect(watcher.status().cloud).toBe('detected')
+    watcher.setGeForceNow(false)
+    expect(watcher.status().running).toBe(false)
+    expect(watcher.status().cloud).toBeUndefined()
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.focusGame()).toBe(false)
+  })
+
+  it.each(['msedge.exe', 'chrome.exe', 'GeForceNOWHelper.exe', 'GeForceNOW.exe.bak', 'Discord.exe', null])(
+    'never reads titles or client rectangles for %s',
+    (image) => {
+      const { watcher, state, api } = desktop(true)
+      state.image = image
+      watcher.poll()
+      expect(watcher.status().cloud).toBeUndefined()
+      expect(watcher.bindGeForceNow()).toBe(false)
+      expect(watcher.isGameForeground()).toBe(false)
+      expect(api.windowTitle).not.toHaveBeenCalled()
+      expect(api.clientRect).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    'Path of Exile 2',
+    'NVIDIA GeForce NOW - Path of Exile 2',
+    'Path of Exile 2 (Steam) on GeForce NOW'
+  ])('recognizes native title %s without clipboard permission', (title) => {
+    const { watcher, state } = desktop(true)
+    state.image = 'C:/Nvidia/GEFORCENOWSTREAMER.EXE'
+    state.title = title
+    watcher.poll()
+    expect(watcher.status()).toMatchObject({
+      running: true,
+      foreground: true,
+      cloud: 'detected',
+      gameRect: state.client
+    })
+    expect(watcher.isGameForeground()).toBe(true)
+    expect(watcher.isClipboardTargetActive()).toBe(false)
+    state.fg = exchange
+    watcher.poll()
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.isClipboardTargetActive()).toBe(false)
+  })
+
+  it.each([
+    'Path of Exile on GeForce NOW',
+    'Path of Exile 20 on GeForce NOW',
+    'Path of Exile 2 - Discord',
+    'Path of Exile 2 on GeForce NOW - Chat',
+    'Another Game on GeForce NOW',
+    'Home | NVIDIA GeForce NOW',
+    '',
+    null
+  ])('denies other games, chats and unknown titles (%s), including manual binding', (title) => {
+    const { watcher, state } = desktop(true)
+    state.title = title
+    watcher.poll()
+    expect(watcher.status().running).toBe(false)
+    expect(watcher.status().cloud).toBeUndefined()
+    expect(watcher.bindGeForceNow()).toBe(false)
+    expect(watcher.isGameForeground()).toBe(false)
+  })
+
+  it('authorizes the exact foreground stream handle for OCR across action-time focus changes', () => {
+    const { watcher, state } = desktop(true)
+    watcher.poll()
+    expect(watcher.streamHandle()).toBe(stream)
+    state.fg = second
+    expect(watcher.streamHandle()).toBe(0n)
+    state.fg = stream
+    state.title = 'GeForce NOW'
+    expect(watcher.streamHandle()).toBe(0n)
+    watcher.poll()
+    expect(watcher.streamHandle()).toBe(0n)
+    expect(watcher.bindGeForceNow()).toBe(true)
+    expect(watcher.streamHandle()).toBe(stream)
+    state.fg = local
+    watcher.poll()
+    expect(watcher.isGameForeground()).toBe(true)
+    expect(watcher.streamHandle()).toBe(0n)
+  })
+
+  it('tracks client coordinates on a second monitor, with fresh checks between polls', () => {
+    const { watcher, state } = desktop(true)
+    const changes = vi.fn()
+    watcher.on('change', changes)
+    watcher.poll()
+    expect(watcher.status().gameRect).toEqual(state.client)
+    state.client = { x: 420, y: 220, width: 1280, height: 720 }
+    expect(watcher.isGameForeground()).toBe(false)
+    watcher.poll()
+    watcher.poll()
+    expect(changes).toHaveBeenCalledTimes(2)
+    expect(watcher.status().gameRect).toEqual(state.client)
+    expect(watcher.isGameForeground()).toBe(true)
+    state.minimized = true
+    expect(watcher.isGameForeground()).toBe(false)
+    watcher.poll()
+    expect(watcher.status().gameRect).toBeUndefined()
+    expect(watcher.status().foreground).toBe(false)
+    expect(watcher.focusGame()).toBe(false)
+  })
+
+  it('discards permission as soon as the stream changes game on the same PID and window', () => {
+    const { watcher, state, api } = desktop(true)
+    watcher.poll()
+    state.title = 'Another Game on GeForce NOW'
+    expect(watcher.isGameForeground()).toBe(false)
+    state.fg = own
+    expect(watcher.focusGame()).toBe(false)
+    expect(api.setForeground).not.toHaveBeenCalled()
+    watcher.poll()
+    expect(watcher.status().running).toBe(false)
+  })
+
+  it('requires another poll after a named window is replaced, even on repeated action checks', () => {
+    const { watcher, state } = desktop(true)
+    watcher.poll()
+    state.pid++
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.focusGame()).toBe(false)
+    watcher.poll()
+    expect(watcher.isGameForeground()).toBe(true)
+  })
+
+  it('tracks the foreground local client even with a previously active stream', () => {
+    const { watcher, state } = desktop(true)
+    state.localRunning = true
+    watcher.poll()
+    expect(watcher.status().cloud).toBe('detected')
+    state.fg = local
+    watcher.poll()
+    expect(watcher.status().cloud).toBeUndefined()
+    expect(watcher.status().gameRect?.x).toBe(0)
+    expect(watcher.isGameForeground()).toBe(true)
+    expect(watcher.isClipboardTargetActive()).toBe(true)
+    state.fg = exchange
+    watcher.poll()
+    expect(watcher.isClipboardTargetActive()).toBe(true)
+  })
+})
+
+describe('Generic GeForce NOW session binding', () => {
+  function candidate() {
+    const d = desktop(true)
+    d.state.title = 'NVIDIA GeForce NOW'
+    d.watcher.poll()
+    return d
+  }
+
+  it('requires a deliberate bind from Grimoire, can return focus, then releases immediately', () => {
+    const { watcher, state, api } = candidate()
+    expect(watcher.status()).toMatchObject({ running: false, foreground: false, cloud: 'candidate' })
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.focusGame()).toBe(false)
+    state.fg = own
+    watcher.poll()
+    expect(watcher.bindGeForceNow()).toBe(true)
+    expect(watcher.status()).toMatchObject({ running: true, foreground: false, cloud: 'bound' })
+    expect(watcher.focusGame()).toBe(true)
+    expect(api.setForeground).toHaveBeenCalledWith(stream)
+    state.fg = stream
+    watcher.poll()
+    expect(watcher.isGameForeground()).toBe(true)
+    expect(watcher.isClipboardTargetActive()).toBe(false)
+    watcher.unbindGeForceNow()
+    expect(watcher.status().cloud).toBe('candidate')
+    expect(watcher.isGameForeground()).toBe(false)
+  })
+
+  it('retains a link across Alt+Tab while refusing reads until the original stream is restored', () => {
+    const { watcher, state } = candidate()
+    state.fg = own
+    state.minimized = true
+    expect(watcher.bindGeForceNow()).toBe(true)
+    expect(watcher.status().gameRect).toBeUndefined()
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.focusGame()).toBe(false)
+    state.fg = stream
+    state.minimized = false
+    watcher.poll()
+    expect(watcher.isGameForeground()).toBe(true)
+    state.fg = other
+    expect(watcher.isGameForeground()).toBe(false)
+    watcher.poll()
+    expect(watcher.status().cloud).toBe('bound')
+    state.title = 'Another Game on GeForce NOW'
+    watcher.poll()
+    expect(watcher.status().cloud).toBeUndefined()
+    expect(watcher.focusGame()).toBe(false)
+  })
+
+  it('expires a candidate after one minute out of the foreground', () => {
+    vi.useFakeTimers()
+    const { watcher, state } = candidate()
+    state.fg = own
+    vi.advanceTimersByTime(61000)
+    expect(watcher.bindGeForceNow()).toBe(false)
+    watcher.poll()
+    expect(watcher.status().cloud).toBeUndefined()
+  })
+
+  it('rejects binding while focus is on another app, or when the title or process changed', () => {
+    const { watcher, state } = candidate()
+    state.fg = other
+    expect(watcher.bindGeForceNow()).toBe(false)
+    state.fg = own
+    state.pid++
+    expect(watcher.bindGeForceNow()).toBe(false)
+    state.title = 'Another Game on GeForce NOW'
+    expect(watcher.bindGeForceNow()).toBe(false)
+  })
+
+  it.each(['pid', 'hwnd', 'title', 'image', 'rect', 'disabled', 'error'])(
+    'revokes an explicit bind on %s change without transferring approval',
+    (change) => {
+      const { watcher, state, api } = candidate()
+      expect(watcher.bindGeForceNow()).toBe(true)
+      if (change === 'pid') state.pid++
+      if (change === 'hwnd') state.fg = second
+      if (change === 'title') state.title = 'GeForce NOW'
+      if (change === 'image') state.image = 'chrome.exe'
+      if (change === 'rect') state.client = null
+      if (change === 'disabled') watcher.setGeForceNow(false)
+      if (change === 'error')
+        api.windowTitle.mockImplementation(() => {
+          throw new Error('window closed')
+        })
+      expect(watcher.isGameForeground()).toBe(false)
+      watcher.poll()
+      expect(watcher.status().running).toBe(false)
+      expect(watcher.status().cloud).not.toBe('bound')
+    }
+  )
+
+  it('does not bind a tiny utility window', () => {
+    const { watcher, state } = candidate()
+    state.client = { x: 10, y: 10, width: 120, height: 30 }
+    expect(watcher.bindGeForceNow()).toBe(false)
+    watcher.poll()
+    expect(watcher.status().cloud).toBeUndefined()
+  })
+})

@@ -45,9 +45,11 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   const [saved, setSaved] = useState('')
+  const [cloud, setCloud] = useState('')
   const [info, setInfo] = useState('')
   const [raw, setRaw] = useState('')
   const generation = useRef(0)
+  const [files, setFiles] = useState<string[]>([])
   const [fromPage, setFromPage] = useState(!!buildKey)
   async function action(fn: () => Promise<void>) {
     setBusy(true)
@@ -62,10 +64,15 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
     }
   }
   async function preview(
-    source: { key: string; variant?: number; pageUrl?: string } | { file: true } | { code: string }
+    source:
+      | { key: string; variant?: number; pageUrl?: string }
+      | { file: true }
+      | { code: string }
+      | { filename: string }
   ) {
     const current = ++generation.current
     setSaved('')
+    setCloud('')
     if (!('file' in source)) setPlan(null)
     await action(async () => {
       for (let pass = 0; pass < 14 && current === generation.current; pass++) {
@@ -88,6 +95,10 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
   useEffect(() => {
     const el = modal.current!
     el.showModal()
+    void poe2
+      .invoke('planner:local')
+      .then(setFiles)
+      .catch(() => setFiles([]))
     if (buildKey) void preview({ key: buildKey, variant, pageUrl })
     return () => {
       generation.current++
@@ -124,6 +135,34 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
         </button>
       </header>
       <div className="plan-content">
+        {files.length > 0 && (
+          <div className="native-shelf">
+            <select
+              disabled={busy}
+              className="field-select"
+              aria-label="Installed PoE 2 builds"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) void preview({ filename: e.target.value })
+              }}
+            >
+              <option value="">Open installed builds · {files.length}</option>
+              {files.map((file) => (
+                <option value={file} key={file}>
+                  {file}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => void preview({ file: true })}
+            >
+              Browse…
+            </button>
+          </div>
+        )}
         {plan && (
           <>
             <div className="native-title">
@@ -190,13 +229,28 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
               />
             </details>
             <div className="native-dest">
-              <small>{saved ? 'SAVED TO' : 'NEW FILE IN'}</small>
+              <small>{saved ? 'SAVED TO' : 'GAME PLANNER FOLDER'}</small>
               <div className="selectable">{saved || plan.directory}</div>
               {saved
                 ? 'Select the new build in PoE 2’s Build Planner.'
                 : 'Existing files are kept. Matching names get a numbered copy.'}
             </div>
             <div className="native-actions">
+              {!fromPage && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void action(async () => {
+                      await poe2.invoke('planner:import', plan.code)
+                      close()
+                    })
+                  }
+                >
+                  {plan.passives ? 'Add to Library & view tree' : 'Add to Library'}
+                </button>
+              )}
               <button
                 type="button"
                 disabled={busy || !!saved}
@@ -226,6 +280,17 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
               >
                 Open folder
               </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || !!cloud}
+                title="Save a copy in Downloads and open the official upload page. You choose what to upload."
+                onClick={() =>
+                  void action(async () => setCloud((await poe2.invoke('planner:cloud', plan.code)) ?? ''))
+                }
+              >
+                {cloud ? '✓ Exported' : 'GeForce NOW · Export'}
+              </button>
               {fromPage && buildKey && pageUrl && (
                 <button
                   type="button"
@@ -248,6 +313,13 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
               )}
             </div>
           </>
+        )}
+        {cloud && (
+          <div className="native-success" role="status">
+            Choose this file on the PoE 2 website, then subscribe to the build. No file was sent automatically.
+            <br />
+            {cloud}
+          </div>
         )}
         {busy && <div role="status">Preparing build…</div>}
         {info && (

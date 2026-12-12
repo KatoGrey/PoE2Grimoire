@@ -14,7 +14,7 @@ import { buildPoe2Sheet } from './sheet'
 // https://www.pathofexile.com/developer/docs/game#build-planner
 const MAX_BYTES = 2 * 1024 * 1024
 const level = z.number().int().min(0).max(100)
-const interval = z.union([level, z.tuple([level, level]).refine(([min, max]) => min <= max)])
+const interval = z.union([level, z.tuple([level]), z.tuple([level, level]).refine(([min, max]) => min <= max)])
 const text = z
   .string()
   .max(65536)
@@ -78,11 +78,13 @@ const format = z.strictObject({
   inventory_slots: z.array(slot).optional()
 })
 
-const classes = PLANNER_CLASSES.flatMap(([, className, asc]) =>
-  Object.entries(asc).map(([id, name]) => ({ className, id, name }))
+export type NativeBuild = z.infer<typeof format>
+
+const classes = PLANNER_CLASSES.flatMap(([classId, className, asc]) =>
+  Object.entries(asc).map(([id, name]) => ({ classId, className, id, name }))
 )
 const key = (s: string) => s.replace(/[^a-z0-9]/gi, '').toLowerCase()
-function getAscendancy(raw?: string | number) {
+export function getAscendancy(raw?: string | number) {
   return typeof raw === 'string'
     ? classes.find((a) => key(a.id) === key(raw) || key(a.name) === key(raw))
     : undefined
@@ -210,6 +212,7 @@ function passiveHints(variant: Poe2PlannerVariant, tree: unknown, sheet: Poe2Bui
       if (
         last &&
         Array.isArray(last.level_interval) &&
+        last.level_interval.length === 2 &&
         last.level_interval[1] + 1 === interval[0] &&
         last.weapon_set === node.weapon_set &&
         last.additional_text === node.additional_text
@@ -245,7 +248,7 @@ function treeHints(
       continue
     }
     const skill = obj(skills[native])
-    if (skill.is_ascendancy_root || Array.isArray(skill.starting_node)) continue
+    if (skill.is_just_icon || skill.is_ascendancy_root || Array.isArray(skill.starting_node)) continue
     const pick = source.attributes?.[String(id)]
     let option = ''
     if (pick !== undefined && skill.variant_type === 'GenericAttribute') {
@@ -360,7 +363,7 @@ function skillHints(sheet: Poe2BuildSheet, variant: Poe2PlannerVariant, warnings
 }
 
 // Both flask cells belong to Flask1. Charm cells follow the flasks in the belt row.
-const locations: Record<GearSlotKey, [string, number?]> = {
+export const nativeLocations: Record<GearSlotKey, [string, number?]> = {
   Weapon: ['Weapon1'],
   Offhand: ['Offhand1'],
   Weapon2: ['Weapon2'],
@@ -383,7 +386,7 @@ const locations: Record<GearSlotKey, [string, number?]> = {
 function gearHints(gear: Poe2GearItem[], interval: Range) {
   const slots: z.infer<typeof slot>[] = []
   for (const item of gear) {
-    const [inventory_id, slot_x = 0] = locations[item.slot]
+    const [inventory_id, slot_x = 0] = nativeLocations[item.slot]
     const priorities = [...item.priority.required, ...item.priority.optional].map((s) => s.label)
     const stats = priorities.length ? priorities : item.explicits
     const hint = summary(
@@ -437,6 +440,8 @@ export function makeNativePlan(
   tree: unknown,
   lookup?: GameDataLookup
 ): NativePlan {
+  // Imported native builds can contain hints the sheet cannot represent.
+  if (doc.nativeCode) return parseNativePlan(doc.nativeCode)
   const variant = doc.profile?.data.profiles[sheet.variantIndex]
   if (!variant) throw new Error('Capture a Maxroll planner profile before exporting.')
   const warnings: string[] = []

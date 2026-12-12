@@ -23,7 +23,59 @@ export function chooseTitle(lines: string[], known: { has(key: string): boolean 
   }
 }
 
-export function buildHints(state: CompanionState, gear: Poe2GearItem[]): Map<string, InlayHint> {
+/** A cached hit must be usable by the same matcher when the cursor returns. */
+export function readableTitle(area: Box, line: Box) {
+  return line.width >= 6 && line.height >= 6 && line.width <= area.height * 0.65
+}
+
+/** Parse a whole stack label such as “12x Divine Orb”. Do not match fragments of prose. */
+export function stackLabel(text: string) {
+  const match = /^([1-9]\d{0,4}|[1-9]\d?,\d{3})\s*[x×]\s+(.+)$/i.exec(text.trim())
+  if (match) return { stack: Number(match[1].replace(',', '')), name: match[2] }
+}
+
+type Kind = 'base' | 'unique' | 'other'
+type Title = { line: TextLine; key: string; kind: Kind; distance: number; stack?: number }
+
+export function nearestTitle(cursor: Point, lines: TextLine[], classify: (key: string) => Kind | undefined) {
+  const titles: Title[] = []
+  for (const line of lines) {
+    const prefix = stackLabel(line.text)
+    const key = marketKey(prefix?.name ?? line.text)
+    if (key.length < 3) continue
+    const kind = classify(key)
+    if (!kind) continue
+    const dx = Math.max(line.x - cursor.x, 0, cursor.x - line.x - line.width)
+    const dy = Math.max(line.y - cursor.y, 0, cursor.y - line.y - line.height)
+    titles.push({ line, key, kind, distance: dx * dx + dy * dy, stack: prefix?.stack })
+  }
+  titles.sort((a, b) => a.distance - b.distance)
+  const [first, second] = titles
+  if (!first || (second && second.distance === first.distance && second.key !== first.key)) return
+  if (first.kind !== 'base') return first
+
+  // Unique items show a two-line header. A unique elsewhere in the viewport
+  // must never outrank a closer currency, skill or unrelated piece of gear.
+  const base = first.line
+  const center = base.x + base.width / 2
+  const header = titles.find(({ kind, line }) => {
+    if (kind !== 'unique') return false
+    const gap = base.y - (line.y + line.height)
+    const h = Math.max(line.height, base.height)
+    return gap >= -0.15 * h && gap <= h && Math.abs(line.x + line.width / 2 - center) <= h
+  })
+  return header ?? first
+}
+
+export function gearTip(cloud: boolean) {
+  return cloud ? 'Open Market to compare prices.' : 'Copy the item with Ctrl+C to compare its modifiers.'
+}
+
+export function buildHints(
+  state: CompanionState,
+  gear: Poe2GearItem[],
+  cloud = false
+): Map<string, InlayHint> {
   const hints = new Map<string, InlayHint>()
   const step = state.skillStep
   for (const group of step?.groups ?? []) {
@@ -56,8 +108,18 @@ export function buildHints(state: CompanionState, gear: Poe2GearItem[]): Map<str
       name: item.name,
       caption: item.slotLabel + ' · Build target',
       icon: item.icon,
-      detail: item.notes || stats.join(' · ') || 'Copy the item with Ctrl+C to compare its modifiers.'
+      detail: item.notes || stats.join(' · ') || gearTip(cloud)
     })
+  }
+  for (const node of state.passiveNextSteps ?? []) {
+    const k = marketKey(node.name)
+    if (!hints.has(k) && ['notable', 'keystone'].includes(node.kind))
+      hints.set(k, {
+        name: node.name,
+        icon: node.icon,
+        caption: 'Passive tree · Step ' + node.order,
+        detail: node.stats.slice(0, 3).join(' · ') || 'On your upcoming path'
+      })
   }
   return hints
 }

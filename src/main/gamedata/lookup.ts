@@ -6,6 +6,7 @@ import { PLANNER_CLASSES } from '@shared/classes'
 
 type Obj = Record<string, unknown>
 
+import {passiveStats} from './passive-stats'
 const ICON_BASE = 'https://assets-ng.maxroll.gg/poe2/icons/'
 const TRADE_FILTERS:Record<string,string>={
   'filters.weapon_filters.crit':'Critical Hit Chance',
@@ -89,6 +90,8 @@ export interface ResolvedPassiveNode {
   isClassStart?: boolean
   isAscendancy?: boolean
   isAscendancyStart?: boolean
+  isGenericAttribute?: boolean
+  isJustIcon?: boolean
   ascendancyName?: string
   icon?: string
 }
@@ -412,10 +415,14 @@ function parseUncutKind(raw: unknown): 'skill' | 'support' | 'spirit' | undefine
 }
 
 /** Map the split Maxroll tree fields once for both the sheet and the canvas. */
-export function normalizePassiveSkill(entry: Obj): Obj {
+export function normalizePassiveSkill(entry: Obj): Obj & { isGenericAttribute?: boolean } {
   const asc = nonEmpty(entry.ascendancy)
+  // Split Maxroll trees use the same choice map for travel nodes and other variants.
+  // Legacy numeric trees may have no variant information at all.
+  const hasVariantInfo = typeof entry.skill_id === 'string' || typeof entry.variant_type === 'string'
   return {
     ...entry,
+    isGenericAttribute: hasVariantInfo ? entry.variant_type === 'GenericAttribute' : undefined,
     isClassStart: entry.isClassStart ?? Array.isArray(entry.starting_node),
     isAscendancyStart: entry.isAscendancyStart ?? entry.is_ascendancy_root,
     isNotable: entry.isNotable ?? entry.is_notable,
@@ -911,6 +918,7 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     return emotionNames.get(s) ?? emotionNames.get(s.toLowerCase()) ?? humanizeMetadataId(s)
   }
 
+  const describePassive=passiveStats(data.translations)
   const passiveNodes = new Map<number, ResolvedPassiveNode>()
   const anointById = new Map<number, AnointRecipe>()
   const anointByName = new Map<string, AnointRecipe>()
@@ -921,7 +929,8 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     const prev = passiveNodes.get(id)
 
     const name = nonEmpty(entry.name) ?? prev?.name ?? `Passive ${id}`
-    const stats = stringList(entry.stats)
+    const stats = isObj(entry.stats) ? describePassive(entry.stats) : stringList(entry.stats)
+    if (typeof entry.granted_skill==='string')stats.push('Grants '+humanizeMetadataId(entry.granted_skill).replace(/^Skill Gem (Ascendancy )?/i,''))
     const mergedStats = stats.length > 0 ? stats : prev?.stats ?? []
 
     const node: ResolvedPassiveNode = {
@@ -948,6 +957,9 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     if (isClassStart) node.isClassStart = true
     if (isAscendancy) node.isAscendancy = true
     if (isAscendancyStart) node.isAscendancyStart = true
+    const isGenericAttribute = entry.isGenericAttribute ?? prev?.isGenericAttribute
+    if (typeof isGenericAttribute === 'boolean') node.isGenericAttribute = isGenericAttribute
+    if (entry.is_just_icon === true || prev?.isJustIcon) node.isJustIcon = true
     if (ascendancyName) node.ascendancyName = ascendancyName
     if (icon) node.icon = icon
 

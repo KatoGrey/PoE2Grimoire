@@ -485,7 +485,9 @@ export type PassiveNodeKind =
   | 'jewel'
   | 'mastery'
 
+export type PassiveTreeMode='main'|'atlas'
 export interface PassiveNodeView {
+  flavourText?:string
   id: number
   name: string
   kind: PassiveNodeKind
@@ -520,6 +522,8 @@ export interface PassiveEdgeView {
 }
 
 export interface PassiveStepSummary {
+  additions?: {id:number; weaponSet?:1|2}[]
+  refunds?: number[]
   index: number
   name: string
   addedCount: number
@@ -848,7 +852,9 @@ export interface CompanionState {
   skillStep?: SkillStep
   checkedGems: Record<string, boolean>
   duplicateSupports: Record<string, string[]>
+  passivePosition?: {id:number;name:string;order:number;total:number;confirmed:boolean;icon?:string}
   passiveNextSteps?: Array<{
+    icon?:string
     id: number
     name: string
     kind: PassiveNodeKind

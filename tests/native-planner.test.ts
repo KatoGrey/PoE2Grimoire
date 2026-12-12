@@ -137,6 +137,21 @@ it('exports the selected profile with native skill IDs and weapon sets after ref
   expect(parseNativePlan(plan.code).code).toBe(plan.code)
 })
 
+it('uses zero in the context of each passive variant and excludes mastery art', () => {
+  const guide = structuredClone(doc)
+  guide.profile!.data.profiles[1].passives = {
+    history: [4, 1, 2, 3],
+    attributes: { 1: 0, 2: 0, 3: 0 }
+  }
+  const data = { ...tree, passive_skills: { ...tree.passive_skills, oldNode: { is_just_icon: true } } }
+  const plan = makeNativePlan(guide, buildPoe2Sheet(guide, 1, lookup), data, lookup)
+  expect(JSON.parse(plan.code).passives).toMatchObject([
+    { id: 'attack_speed25', additional_text: 'Allocation step 1' },
+    { id: 'dexterity5', additional_text: expect.stringContaining('Choose Strength') },
+    { id: 'AscendancyShadow1Notable7', additional_text: expect.stringContaining('Choose Veil of Night') }
+  ])
+})
+
 it('warns on unmapped IDs and never invents native passive, ascendancy, or skill IDs', () => {
   const sheet = buildPoe2Sheet(doc, 1, lookup)
   sheet.skillSteps[0].groups[0].active.id = 'Unknown'

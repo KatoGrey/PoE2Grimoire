@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CompanionMode } from '@shared/poe2-types'
-import {
-  PanelCompanionWatcher,
-  type PanelKeyPort
-} from '../src/main/live/panel-companion'
+import { PanelCompanionWatcher, type PanelKeyPort } from '../src/main/live/panel-companion'
 
 const VK_RETURN = 0x0d
 const VK_SHIFT = 0x10
@@ -506,4 +503,69 @@ describe('PanelCompanionWatcher', () => {
     expect(watcher.chatOpen).toBe(false)
     expect(toggles).toEqual([])
   })
+})
+
+it('samples short Enter presses at the OCR cadence even while panels are disabled', () => {
+  vi.useFakeTimers()
+  const rig = createRig()
+  const watcher = new PanelCompanionWatcher(rig.port, { enabled: false, skillsKey: 'G', passivesKey: 'P' })
+  watcher.start()
+  try {
+    rig.down.add(VK_RETURN)
+    vi.advanceTimersByTime(22)
+    rig.down.clear()
+    vi.advanceTimersByTime(22)
+    expect(watcher.chatOpen).toBe(true)
+    rig.down.add(VK_ESCAPE)
+    vi.advanceTimersByTime(22)
+    expect(watcher.chatOpen).toBe(false)
+  } finally {
+    watcher.stop()
+  }
+})
+
+it('restores the chat guard after Alt+Tab until Enter or Esc closes chat', () => {
+  const rig = createRig()
+  const watcher = new PanelCompanionWatcher(rig.port, { enabled: true, skillsKey: 'G', passivesKey: 'P' })
+  const toggle = vi.fn()
+  watcher.on('toggle', toggle)
+  rig.down.add(VK_RETURN)
+  watcher.tick()
+  rig.down.clear()
+  rig.foreground = false
+  watcher.tick()
+  expect(watcher.chatOpen).toBe(false)
+  rig.foreground = true
+  watcher.tick()
+  expect(watcher.chatOpen).toBe(true)
+  rig.down.add(VK_G)
+  watcher.tick()
+  expect(toggle).not.toHaveBeenCalled()
+  rig.down.clear()
+  rig.down.add(VK_ESCAPE)
+  watcher.tick()
+  expect(watcher.chatOpen).toBe(false)
+  rig.down.clear()
+  rig.down.add(VK_G)
+  watcher.tick()
+  expect(toggle).toHaveBeenCalledWith('skills')
+})
+
+it('does not replay Enter or a panel key held while returning from another app', () => {
+  const rig = createRig(false)
+  const watcher = new PanelCompanionWatcher(rig.port, { enabled: true, skillsKey: 'G', passivesKey: 'P' })
+  const toggle = vi.fn()
+  watcher.on('toggle', toggle)
+  watcher.tick()
+  rig.down.add(VK_RETURN)
+  rig.foreground = true
+  watcher.tick()
+  expect(watcher.chatOpen).toBe(false)
+  rig.foreground = false
+  rig.down.clear()
+  watcher.tick()
+  rig.down.add(VK_G)
+  rig.foreground = true
+  watcher.tick()
+  expect(toggle).not.toHaveBeenCalled()
 })

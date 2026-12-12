@@ -67,7 +67,12 @@ export interface Invokes {
   'checks:clear': ()=>void
   'checks:open': (id:string)=>void
   'checks:hold': (id:string,held:boolean)=>void
-  'planner:preview': (source:{key:string;variant?:number;pageUrl?:string}|{code:string}|{file:true})=>import('./native-planner').PlannerPreview|null
+  'planner:local':()=>string[]
+  'planner:preview': (source:{key:string;variant?:number;pageUrl?:string}|{code:string}|{file:true}|{filename:string})=>import('./native-planner').PlannerPreview|null
+  'cloud:bind': (enabled:boolean)=>boolean
+  'planner:import': (code:string)=>{key:string;warnings:string[];mappedPassives:number}
+  'planner:cloud': (code:string)=>string|null
+  'library:marker': (key:string,variant:number,id:number|null,ascendancy?:boolean)=>void
   'planner:save': (code:string)=>string
   'planner:copy': (code:string)=>void
   'planner:folder': ()=>void
@@ -124,7 +129,7 @@ export interface Invokes {
   openBuildSection: (key: string, subTab: BuildSubTab, variant?: number) => void
 
   'build:get': (key: string, variantIndex?: number) => Poe2BuildSheet | null
-  'build:tree': (key: string, variantIndex?: number, stepIndex?: number) => PassiveTreeViewModel | null
+  'build:tree': (key: string, variantIndex?: number, stepIndex?: number,mode?:'main'|'atlas') => PassiveTreeViewModel | null
   'build:diff': (key: string, fromVariant: number, toVariant: number) => VariantDiff | null
 
   'character:patch': (patch: Partial<Character>) => Character

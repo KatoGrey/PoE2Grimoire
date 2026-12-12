@@ -88,6 +88,8 @@ export interface PassiveNodeMeta {
   isClassStart?: boolean
   isAscendancy?: boolean
   isAscendancyStart?: boolean
+  isGenericAttribute?: boolean
+  isJustIcon?: boolean
   ascendancyName?: string
 }
 
@@ -200,10 +202,11 @@ export function replayPassiveHistory(
   if (passiveVariant && isObj(passiveVariant.attributes)) {
     for (const [k, v] of Object.entries(passiveVariant.attributes)) {
       const id = finiteNum(k)
+      if (id === undefined) continue
+      const meta = describeNode?.(id)
+      if (meta?.isGenericAttribute === false || meta?.isJustIcon) continue
       const choice = parseAttributeChoice(v)
-      if (id !== undefined && choice) {
-        attributes.set(id, choice)
-      }
+      if (choice) attributes.set(id, choice)
     }
   }
 
@@ -224,16 +227,17 @@ export function replayPassiveHistory(
     let addedCount = 0
     let removedCount = 0
     const stepAddedIds: number[] = []
+    const refunds:number[]=[]
 
     for (const item of Array.isArray(step.remove) ? step.remove : []) {
       const id = finiteNum(isObj(item) ? item.id : item)
       if (id === undefined) continue
-      if (working.delete(id)) removedCount++
+      if (working.delete(id)) { removedCount++; refunds.push(id) }
     }
 
     for (const item of Array.isArray(step.add) ? step.add : []) {
       const id = finiteNum(isObj(item) ? item.id : item)
-      if (id === undefined) continue
+      if (id === undefined || describeNode?.(id)?.isJustIcon) continue
       const set = isObj(item) ? finiteNum(item.set) : undefined
       const existing = working.get(id)
       if (!existing) {
@@ -247,6 +251,7 @@ export function replayPassiveHistory(
     }
 
     for (const id of numberList(step.set1)) {
+      if (describeNode?.(id)?.isJustIcon) continue
       const existing = working.get(id)
       if (!existing) {
         working.set(id, { id, order: nextOrder++, stepIndex: idx, weaponSet: 1 })
@@ -258,6 +263,7 @@ export function replayPassiveHistory(
     }
 
     for (const id of numberList(step.set2)) {
+      if (describeNode?.(id)?.isJustIcon) continue
       const existing = working.get(id)
       if (!existing) {
         working.set(id, { id, order: nextOrder++, stepIndex: idx, weaponSet: 2 })
@@ -284,6 +290,8 @@ export function replayPassiveHistory(
       name: nonEmpty(step.name) ?? `Step ${idx + 1}`,
       addedCount,
       removedCount,
+      additions: stepAddedIds.map(id=>({id,weaponSet:working.get(id)?.weaponSet})),
+      refunds,
       cumulativePoints: counts.totalPoints,
       keyNodes
     })
@@ -334,6 +342,7 @@ export function replayPassiveHistory(
 }
 
 interface ParsedTreeNode {
+  flavourText?:string
   id: number
   name: string
   kind: PassiveNodeKind
@@ -347,6 +356,7 @@ interface ParsedTreeNode {
   isNotable: boolean
   isClassStart: boolean
   isAscendancyStart: boolean
+  isGenericAttribute?: boolean
   group?: number
   orbit?: number
   orbitAngle?: number
@@ -354,6 +364,7 @@ interface ParsedTreeNode {
   groupY?: number
   radius?: number
   connections: number[]
+  arcs?: Map<number,number>
 }
 
 function orbitAngleRadians(orbitIndex: number, skillsInOrbit: number): number {
@@ -395,7 +406,7 @@ function resolveNodeKind(entry: Obj): {
   const isKeystone = entry.isKeystone === true || entry.keystone === true
   const isNotable = entry.isNotable === true || entry.notable === true
   const isJewel = entry.isJewelSocket === true || entry.jewelSocket === true || entry.isJewel === true
-  const isMastery = entry.isMastery === true || entry.mastery === true
+  const isMastery = entry.isMastery === true || entry.mastery === true || entry.is_just_icon === true
   const ascendancyName = nonEmpty(entry.ascendancyName ?? entry.ascendancy)
   const isAscendancy = entry.isAscendancy === true || isAscendancyStart || Boolean(ascendancyName)
 
@@ -419,8 +430,8 @@ function resolveNodeKind(entry: Obj): {
   }
 }
 
-function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
-  const result = new Map<number, ParsedTreeNode>()
+function parseTreeGraph(treeData: unknown) {
+  const result = { graph: new Map<number, ParsedTreeNode>(), decorations: new Set<number>() }
   if (!isObj(treeData)) return result
 
   const passiveTree = isObj(treeData.passive_tree) ? treeData.passive_tree : treeData
@@ -469,6 +480,11 @@ function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
     const skillRef = nonEmpty(nodeObj.skill_id) ?? finiteNum(nodeObj.skill)
     const skillData = skillRef !== undefined ? skillsByKey.get(String(skillRef)) : skillsByKey.get(String(id))
     const merged = normalizePassiveSkill(skillData ? { ...skillData, ...nodeObj } : nodeObj)
+    if (merged.is_just_icon === true) {
+      result.decorations.add(id)
+      // Some empty mastery placeholders sit exactly on top of genuine allocations.
+      if (!nonEmpty(merged.icon)) continue
+    }
 
     const groupId = finiteNum(merged.group ?? merged.parent) ?? nodeToGroup.get(id)
     const orbit = finiteNum(merged.orbit ?? merged.radius)
@@ -521,14 +537,23 @@ function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
       x,
       y,
       stats: stringList(merged.stats),
+      flavourText:nonEmpty(merged.flavour_text),
       isAscendancy: flags.isAscendancy,
       isKeystone: flags.isKeystone,
       isNotable: flags.isNotable,
       isClassStart: flags.isClassStart,
       isAscendancyStart: flags.isAscendancyStart,
+      isGenericAttribute: merged.isGenericAttribute,
       connections
     }
 
+    if(Array.isArray(merged.connections))for(const c of merged.connections){
+      if(!isObj(c))continue
+      const to=finiteNum(c.id), orbit=finiteNum(c.radius)
+      if(to===undefined||orbit===undefined)continue
+      parsed.arcs??=new Map()
+      parsed.arcs.set(to, Math.sign(orbit)*(orbitRadii[Math.abs(orbit)]??0))
+    }
     const icon = formatIconUrl(nonEmpty(merged.icon))
     if (icon) parsed.icon = icon
     if (flags.ascendancyName) parsed.ascendancyName = flags.ascendancyName
@@ -541,7 +566,7 @@ function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
     if (orbitAngle !== undefined) parsed.orbitAngle = orbitAngle
     if (radius !== undefined) parsed.radius = radius
 
-    result.set(id, parsed)
+    result.graph.set(id, parsed)
   }
 
   return result
@@ -599,28 +624,23 @@ export function buildPassiveTreeView(
   variantIndex: number,
   treeData: unknown,
   stepIndex?: number,
-  level?:number
+  level?:number,
+  lookup?:import('../gamedata/lookup').GameDataLookup,
+  mode:import('@shared/poe2-types').PassiveTreeMode='main'
 ): PassiveTreeViewModel {
   const raw=pickProfileVariant(doc,variantIndex)
   const variant=raw?forLevel(raw,level):raw
-  const passiveVariant = selectPassiveVariant(variant)
-  const graph = parseTreeGraph(treeData)
+  const atlas=mode==='atlas'
+  const passiveVariant = selectPassiveVariant(atlas?{passives:variant?.atlas} as Poe2PlannerVariant:variant)
+  const source=isObj(treeData)?treeData:{}
+  const branch=atlas?source.atlas_passive_tree:source.passive_tree
+  const { graph, decorations } = parseTreeGraph(atlas?{...source,passive_tree:branch??{}}:treeData)
+  const roots=new Set(isObj(branch)?numberList(branch.root_passives):[])
+  for(const id of roots){const n=graph.get(id);if(n){n.isClassStart=true;n.kind='classStart'}}
 
   const replay = replayPassiveHistory(passiveVariant, {
     stepIndex,
-    describeNode: (id) => {
-      const node = graph.get(id)
-      if (!node) return undefined
-      return {
-        name: node.name,
-        isKeystone: node.isKeystone,
-        isNotable: node.isNotable,
-        isClassStart: node.isClassStart,
-        isAscendancy: node.isAscendancy,
-        isAscendancyStart: node.isAscendancyStart,
-        ascendancyName: node.ascendancyName
-      }
-    }
+    describeNode: (id) => decorations.has(id) ? { isJustIcon: true } : graph.get(id) ?? lookup?.passiveNode(id)
   })
 
   const rawJewels = isObj(passiveVariant?.jewels) ? passiveVariant.jewels : {}
@@ -637,17 +657,19 @@ export function buildPassiveTreeView(
       inferredAscendancy = parsed.ascendancyName
     }
 
+    const resolved=lookup?.passiveNode(parsed.id)
     const viewNode: PassiveNodeView = {
       id: parsed.id,
       name: parsed.name,
       kind: parsed.kind,
       x: parsed.x,
       y: parsed.y,
-      stats: parsed.stats,
+      stats: resolved?.stats.length ? resolved.stats : parsed.stats,
       taken
     }
 
-    if (parsed.icon) viewNode.icon = parsed.icon
+    if(parsed.flavourText)viewNode.flavourText=parsed.flavourText
+    if (resolved?.icon || parsed.icon) viewNode.icon = resolved?.icon ?? parsed.icon
     if (parsed.ascendancyName) viewNode.ascendancyName = parsed.ascendancyName
     if (alloc) {
       viewNode.order = alloc.order
@@ -703,7 +725,21 @@ export function buildPassiveTreeView(
         }
       }
 
-      if (
+      const signed=fromNode.arcs?.get(toId)
+      if(signed!==undefined){
+        const dx=toNode.x-fromNode.x,dy=toNode.y-fromNode.y
+        const distance=Math.hypot(dx,dy),r=Math.abs(signed)
+        if(distance>0 && distance<2*r){
+          const offset=Math.sign(signed)*Math.sqrt(r*r-distance*distance/4)/distance
+          const x=(fromNode.x+toNode.x)/2+offset*dy
+          const y=(fromNode.y+toNode.y)/2-offset*dx
+          const a=Math.atan2(fromNode.y-y,fromNode.x-x)
+          const b=Math.atan2(toNode.y-y,toNode.x-x)
+          const diff=(b-a+TWO_PI)%TWO_PI
+          const start=diff<=Math.PI?a:b
+          Object.assign(edge,{curved:true,groupX:x,groupY:y,radius:r,startAngle:start,endAngle:start+Math.min(diff,TWO_PI-diff)})
+        }
+      }else if (
         fromNode.group !== undefined &&
         fromNode.group === toNode.group &&
         fromNode.orbit !== undefined &&
@@ -745,7 +781,7 @@ export function buildPassiveTreeView(
     doc.ascendancy ??
     doc.profile?.ascendancy
   const resolvedAsc = rawAsc ? resolvePoe2Ascendancy(rawAsc).ascendancy ?? rawAsc : undefined
-  const ascendancyName = resolvedAsc ?? inferredAscendancy
+  const ascendancyName = atlas?undefined:resolvedAsc ?? inferredAscendancy
 
   const bounds = computeBounds(nodes)
   let ascendancyBounds: { minX: number; maxX: number; minY: number; maxY: number } | undefined

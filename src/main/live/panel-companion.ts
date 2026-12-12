@@ -36,9 +36,10 @@ const VK_RWIN = 0x5c
 
 const MODIFIER_VKS = new Set<number>([VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN])
 const RESERVED_VKS = new Set<number>([...MODIFIER_VKS, VK_RETURN, VK_ESCAPE])
-const DEFAULT_POLL_MS = 50
+// Match the hover reader’s sample interval so a short Enter tap can suppress G/P scans.
+const DEFAULT_POLL_MS = 20
 
-function resolveSingleVk(keyName: string): number | null {
+export function resolveSingleVk(keyName: string): number | null {
   const vks = hotkeyToVks(keyName)
   if (vks.length !== 1) return null
   return RESERVED_VKS.has(vks[0]) ? null : vks[0]
@@ -70,6 +71,7 @@ export class PanelCompanionWatcher extends EventEmitter<PanelCompanionEventMap> 
   private passivesVk: number | null
   private openMode: CompanionMode | null = null
   private _chatOpen = false
+  private resuming = false
   private readonly prevDown = new Map<number, boolean>()
   private timer: ReturnType<typeof setInterval> | null = null
 
@@ -91,7 +93,7 @@ export class PanelCompanionWatcher extends EventEmitter<PanelCompanionEventMap> 
 
   /** Whether PoE 2's in-game chat box is currently tracked as open. */
   get chatOpen(): boolean {
-    return this._chatOpen
+    return this._chatOpen && this.port.isGameForeground()
   }
 
   /** Update watcher configuration immediately (rebinds keys, enable/disable, pin, poll rate). */
@@ -126,8 +128,8 @@ export class PanelCompanionWatcher extends EventEmitter<PanelCompanionEventMap> 
     if (patch.pinned !== undefined) this.config.pinned = patch.pinned
 
     if (!this.config.enabled) {
-      this._chatOpen = false
-      this.prevDown.clear()
+      if (this.skillsVk !== null) this.prevDown.delete(this.skillsVk)
+      if (this.passivesVk !== null) this.prevDown.delete(this.passivesVk)
     }
 
     if (this.timer && this.config.pollMs !== prevPollMs) {
@@ -154,18 +156,21 @@ export class PanelCompanionWatcher extends EventEmitter<PanelCompanionEventMap> 
       this.timer = null
     }
     this._chatOpen = false
+    this.resuming = false
     this.prevDown.clear()
   }
 
   /** Single deterministic key-edge detection step. */
   tick(): void {
-    if (!this.config.enabled) return
+    // The OCR shortcuts still need the chat guard when panel companions are off.
+    if (!this.config.enabled && !this.config.chatSafe) return
 
     if (!this.port.isGameForeground()) {
-      this._chatOpen = false
+      // Alt+Tab does not close the in-game chat. Keep the guard until Enter/Esc.
+      this.resuming = true
       this.prevDown.clear()
       const keepOpen = this.port.shouldKeepOpen ? this.port.shouldKeepOpen() : false
-      if (!keepOpen && this.openMode !== null && !this.config.pinned) {
+      if (this.config.enabled && !keepOpen && this.openMode !== null && !this.config.pinned) {
         this.openMode = null
         this.emit('close')
       }
@@ -181,18 +186,24 @@ export class PanelCompanionWatcher extends EventEmitter<PanelCompanionEventMap> 
     // when modifiers are released or chat closes.
     const enterPressed = this.pollEdge(VK_RETURN)
     const escPressed = this.pollEdge(VK_ESCAPE)
-    const skillsPressed = this.skillsVk !== null ? this.pollEdge(this.skillsVk) : false
+    const skillsPressed = this.config.enabled && this.skillsVk !== null ? this.pollEdge(this.skillsVk) : false
     const passivesPressed =
-      this.passivesVk !== null && this.passivesVk !== this.skillsVk
+      this.config.enabled && this.passivesVk !== null && this.passivesVk !== this.skillsVk
         ? this.pollEdge(this.passivesVk)
         : false
+
+    if (this.resuming) {
+      // Treat keys already held on focus return as baseline, not fresh edges.
+      this.resuming = false
+      return
+    }
 
     if (escPressed && !ctrlDown && !altDown && !winDown) {
       if (this._chatOpen) {
         this._chatOpen = false
         return
       }
-      if (this.openMode !== null && this.config.autoCloseOnEsc) {
+      if (this.config.enabled && this.openMode !== null && this.config.autoCloseOnEsc) {
         this.openMode = null
         this.emit('close')
         return

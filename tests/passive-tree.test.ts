@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildPassiveTreeView } from '../src/main/build/passive-tree'
+import { buildPassiveTreeView, replayPassiveHistory } from '../src/main/build/passive-tree'
 import type { GuideDoc } from '@shared/types'
 
 function makeSampleTreeData() {
@@ -133,6 +133,68 @@ function makePassiveDoc(): GuideDoc {
 }
 
 describe('buildPassiveTreeView', () => {
+  it('uses zero-based choices only on GenericAttribute nodes in a split tree', () => {
+    const doc = makePassiveDoc()
+    doc.profile!.data.profiles[0].passives = {
+      history: [1, 2, 3, 4, 5],
+      attributes: { 1: 0, 2: 1, 3: 2, 4: 0, 5: 0 }
+    }
+    const tree = {
+      passive_tree: {
+        nodes: {
+          1: { skill_id: 'dexterity5' }, 2: { skill_id: 'travel2' }, 3: { skill_id: 'travel3' },
+          4: { skill_id: 'alternate' }, 5: { skill_id: 'ordinary' }
+        }
+      },
+      passive_skills: {
+        dexterity5: { variant_type: 'GenericAttribute' },
+        travel2: { variant_type: 'GenericAttribute' },
+        travel3: { variant_type: 'GenericAttribute' },
+        alternate: { variant_type: 'AscendancyChoice', is_notable: true, ascendancy: 'Shadow1' },
+        ordinary: { name: 'Reduced Detection' }
+      }
+    }
+    const view = buildPassiveTreeView(doc, 0, tree)
+    expect(view.nodes.map(n => n.attributeChoice)).toEqual(['str', 'dex', 'int', undefined, undefined])
+    expect(view.attributeTotals).toEqual({ str: 1, dex: 1, int: 1 })
+  })
+
+  it('omits blank ornaments and keeps visible mastery art off the allocation path', () => {
+    const doc = makePassiveDoc()
+    doc.profile!.data.profiles[0].passives = {
+      history: [{ add: [1, 2, 3], set1: [2], set2: [3] }]
+    }
+    const tree = {
+      passive_tree: {
+        nodes: {
+          1: { skill_id: 'ordinary', x: 1, y: 1, out: [2] },
+          2: { skill_id: 'blank', x: 1, y: 1 },
+          3: { skill_id: 'art', x: 2, y: 2 }
+        }
+      },
+      passive_skills: {
+        ordinary: { name: 'Real node' },
+        blank: { is_just_icon: true, icon: '' },
+        art: { is_just_icon: true, icon: 'passives/one', mastery: { effects: [] } }
+      }
+    }
+    const view = buildPassiveTreeView(doc, 0, tree)
+    expect(view.nodes.map(n => n.id)).toEqual([1, 3])
+    expect(view.nodes[1]).toMatchObject({ kind: 'mastery', taken: false })
+    expect(view.edges).toHaveLength(0)
+    expect(view.allocationOrder).toEqual([1])
+    expect(view.totalPoints).toBe(1)
+    expect(view.steps[0].addedCount).toBe(1)
+  })
+
+  it('filters non-attribute choices from replay before counting even without a history', () => {
+    const replay = replayPassiveHistory({ attributes: { 1: 0, 2: 0, 3: 1 } }, {
+      describeNode: id => ({ isGenericAttribute: id === 1 })
+    })
+    expect([...replay.attributes]).toEqual([[1, 'str']])
+    expect(replay.attributeTotals).toEqual({ str: 1, dex: 0, int: 0 })
+  })
+
   it('computes 2D coordinates from orbitRadii & skillsPerOrbit including GGG 16-node non-uniform angles', () => {
     const view = buildPassiveTreeView(makePassiveDoc(), 0, makeSampleTreeData())
 

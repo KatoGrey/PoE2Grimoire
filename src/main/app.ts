@@ -15,7 +15,10 @@ import { Inlays } from './live/inlays'
 import { Market, type Category } from './live/market'
 import { ExchangeHistory, listedPrice } from './live/exchange-history'
 import { copiedStack, priceTarget } from '@shared/price'
-import { plannerLink,passiveStepAt } from '@shared/progression'
+import { plannerLink } from '@shared/progression'
+import {passiveRoute} from '@shared/passive-route'
+import {listPlans,readPlan} from './build/planner-shelf'
+import {importNativePlan} from './build/native-import'
 import { makeNativePlan, parseNativePlan,saveNativePlan } from './build/native-planner'
 import { readFile,stat } from 'node:fs/promises'
 import type { ParsedClipboardEntry,PriceInfo } from '@shared/poe2-types'
@@ -75,7 +78,7 @@ import { GameWatcher, type WatchStatus } from './game-watch'
 import { GAME_DATA_KINDS, GameDataStore } from './gamedata/store'
 import { HotkeyManager, findAllEe2Conflicts } from './hotkeys'
 import { Library, sanitizeImportedDoc, type RemovedLibraryItem } from './library'
-import { PanelCompanionWatcher } from './live/panel-companion'
+import { PanelCompanionWatcher,resolveSingleVk } from './live/panel-companion'
 import { attachPlannerToGuide } from './maxroll/capture'
 import { Importer } from './maxroll/importer'
 import { dataPath, ensureDir, isShots, isTest } from './paths'
@@ -202,29 +205,19 @@ export interface PassiveCompanionProgress {
 export function computePassiveCompanionSteps(
   tree: PassiveTreeViewModel,
   characterLevel: number,
-  windowSize = 10
+  windowSize = 10,
+  marker?:number,
+  progress=passiveRoute(tree,Number.isFinite(characterLevel)?Math.trunc(characterLevel):1,0,marker)
 ): PassiveCompanionProgress {
-  const nodeMap = new Map(tree.nodes.map((n) => [n.id, n]))
-  const orderedPlayable = tree.allocationOrder
-    .map((id, idx) => {
-      const node = nodeMap.get(id)
-      if (!node) return null
-      if (node.kind === 'classStart' || node.kind === 'ascendancyStart') return null
-      return { node, order: node.order ?? idx + 1 }
-    })
-    .filter((x): x is { node: PassiveTreeViewModel['nodes'][number]; order: number } => x !== null)
-
-  const level = Number.isFinite(characterLevel) ? Math.trunc(characterLevel) : 1
-  const aligned=passiveStepAt(tree.steps,level)
-  const offset=tree.steps.length>0&&orderedPlayable.every(p=>p.node.stepIndex!==undefined)
-    ? orderedPlayable.filter(p=>p.node.stepIndex!<=(aligned??-1)).length
-    : Math.min(orderedPlayable.length, Math.max(0, level - 1))
+  const orderedPlayable=progress.points.map(node=>({node,order:node.order}))
+  const offset=orderedPlayable.length-progress.upcoming.length
   const slice = orderedPlayable.slice(offset, offset + Math.max(0, windowSize))
   const passiveNextSteps = slice.map(({ node, order }) => ({
     id: node.id,
     name: node.name,
     kind: node.kind,
     stats: node.stats,
+    ...(node.icon ? {icon:node.icon}:{}),
     order,
     ...(node.attributeChoice ? { attributeChoice: node.attributeChoice } : {}),
     ...(node.weaponSet ? { weaponSet: node.weaponSet } : {})
@@ -495,7 +488,7 @@ export class PoE2GrimoireApp {
 
     if (!isTest() && !isShots()) {
       this.startWatchers()
-      if (this.settings.journey.enabled) this.journey.start(this.settings.journey.path)
+      if (this.settings.journey.enabled&&!this.settings.geForceNow) this.journey.start(this.settings.journey.path)
       this.watchEe2ConfigFile()
       this.tray = createTray({
         toggle: () => this.toggleCodex(),
@@ -551,14 +544,14 @@ export class PoE2GrimoireApp {
       return
     }
 
-    this.watcher = new GameWatcher(this.win32, { ownPid: process.pid })
+    this.watcher = new GameWatcher(this.win32, { ownPid: process.pid,geForceNow:this.settings.geForceNow })
     this.watcher.on('change', (st: WatchStatus) => this.onGameChange(st))
     this.watcher.start()
 
     this.panelWatcher = new PanelCompanionWatcher(
       {
         keyDown: (vk) => this.win32?.keyDown(vk) ?? false,
-        isGameForeground: () => this.game.foreground,
+        isGameForeground: () => this.watcher?.isGameForeground()??false,
         shouldKeepOpen: () => this.game.foreground || this.game.ee2Foreground
       },
       {
@@ -575,8 +568,23 @@ export class PoE2GrimoireApp {
 
     this.inlays = new Inlays(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'resources'),'live','TooltipReader.exe'),this.gamedata,{
       game: () => this.gameArea(),
+      hwnd:()=>this.watcher?.streamHandle()??0n,
+      cloud:()=>this.game.cloud==='bound'||this.game.cloud==='detected',
       inspectHeld: () => !!this.win32?.keyDown(0x10) && !!this.win32?.keyDown(0x77),
-      available: () => this.game.foreground && !this.panelWatcher?.chatOpen &&
+      keys:()=>{
+        const held=(vk:number|null)=>!!vk&&!!this.win32?.keyDown(vk)
+        const {inlay,companion}=this.settings
+        const modified=[16,17,18,91,92].some(held)
+        const panels=!!inlay.smartHover && companion.enabled
+        return {
+          skills:panels && held(resolveSingleVk(companion.skillsKey)),
+          passives:panels && held(resolveSingleVk(companion.passivesKey)),
+          cancel:held(27)||held(13)||held(9)||held(1)||held(2),
+          modified, inspectBlocked:[17,16,91,92,0x73,0x20,0x79,0x5a,0x44].some(held),
+          inspect:!!inlay.altInspect && held(0xa4)
+        }
+      },
+      available: () => !!this.watcher?.isGameForeground() && !this.panelWatcher?.chatOpen &&
         (!this.activeBubble || this.activeBubble.source === 'hover') &&
         !this.win32?.keyDown(0x01) && !this.win32?.keyDown(0x11) && !this.win32?.keyDown(0x1b),
       avoid: () => this.reservedWindows(true),
@@ -994,7 +1002,13 @@ export class PoE2GrimoireApp {
 
     const tree = this.passiveTree(entry.key, sheet.variantIndex)
     if (tree && tree.allocationOrder.length > 0) {
-      const progress = computePassiveCompanionSteps(tree, char.level+(entry.passiveBonus??0))
+      const marker=entry.passiveMarkers?.[sheet.variantIndex]
+      const route=passiveRoute(tree,char.level,entry.passiveBonus,marker)
+      const progress=computePassiveCompanionSteps(tree,char.level,10,marker,route)
+      if(route.current){
+        const {id,name,order,icon}=route.current
+        state.passivePosition={id,name,order,icon,total:route.total,confirmed:route.confirmed}
+      }
       state.passiveNextSteps = progress.passiveNextSteps
       if (progress.nextNotable) state.nextNotable = progress.nextNotable
       if (progress.nextKeystone) state.nextKeystone = progress.nextKeystone
@@ -1025,6 +1039,7 @@ export class PoE2GrimoireApp {
   }
 
   closeCompanion(): void {
+    this.inlays?.clear()
     this.companionVisible = false
     this.panelWatcher?.updateConfig({ pinned: false })
     this.panelWatcher?.setOpenMode(null)
@@ -1099,15 +1114,15 @@ export class PoE2GrimoireApp {
     }
   }
 
-  private passiveTree(key: string, variantIndex?: number, stepIndex?: number): PassiveTreeViewModel | null {
+  private passiveTree(key: string, variantIndex?: number, stepIndex?: number,mode:import('@shared/poe2-types').PassiveTreeMode='main'): PassiveTreeViewModel | null {
     const doc = this.library.doc(key) ?? this.library.seenDoc(key)
     if (!doc) return null
     const v = variantIndex ?? this.openVariant(key)
-    const cacheKey = `${key}|${v}|${this.characterStore.value.level}|${stepIndex ?? 'end'}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
+    const cacheKey = `${key}|${v}|${mode}|${this.characterStore.value.level}|${stepIndex ?? 'end'}|${doc.capturedAt}|${this.gameDataUpdatedAt ?? 0}`
     const hit = this.treeCache.get(cacheKey)
     if (hit) return hit
     try {
-      const view = buildPassiveTreeView(doc, v, this.gamedata.get('tree'), stepIndex,this.characterStore.value.level)
+      const view = buildPassiveTreeView(doc, v, this.gamedata.get('tree'), stepIndex,this.characterStore.value.level,this.gamedata.lookup(),mode)
       if (this.treeCache.size > 24) this.treeCache.clear()
       this.treeCache.set(cacheKey, view)
       return view
@@ -1609,7 +1624,7 @@ export class PoE2GrimoireApp {
     if (tab === 'guide') {
       const key = this.uiStore.value.activeKey
       const entry = key ? this.library.entry(key) : undefined
-      if (entry && this.guideSyncedKey !== entry.key) {
+      if (entry?.url && this.guideSyncedKey !== entry.key) {
         this.guideSyncedKey = entry.key
         this.pane('guide').load(entry.url, { scrollY: entry.scrollY })
       }
@@ -1627,7 +1642,7 @@ export class PoE2GrimoireApp {
       tab: nextTab,
       ...(subTab ? { buildSubTab: subTab } : {})
     }))
-    if (nextTab === 'guide' && this.guideSyncedKey !== key) {
+    if (nextTab === 'guide' && entry.url && this.guideSyncedKey !== key) {
       this.guideSyncedKey = key
       this.pane('guide').load(entry.url, { scrollY: entry.scrollY })
     }
@@ -1880,6 +1895,7 @@ export class PoE2GrimoireApp {
     const gameStatus: GameStatus = {
       running: this.game.running,
       foreground: this.game.foreground,
+      cloud:this.game.cloud,
       ...(gameRectDip ? { rect: gameRectDip } : {})
     }
 
@@ -1888,7 +1904,7 @@ export class PoE2GrimoireApp {
       library: this.library.list(),
       fullscreen: this.codex?.fullscreen ?? false,
       recentChecks: this.recentChecks,
-      journey: this.journey.snapshot(),
+      journey: this.settings.geForceNow?undefined:this.journey.snapshot(),
       activeKey: ui.activeKey,
       tab: ui.tab,
       buildSubTab: ui.buildSubTab,
@@ -2034,6 +2050,8 @@ export class PoE2GrimoireApp {
         name === 'inlay:toggle' ||
         name === 'toggleGemChecked' ||
         name === 'openBuildSection' ||
+        name === 'build:tree' ||
+        name === 'library:marker' ||
         name === 'library:skillStep'
       )
     }
@@ -2093,11 +2111,39 @@ export class PoE2GrimoireApp {
       if(this.bubbleTimer)clearTimeout(this.bubbleTimer)
       this.bubbleTimer=held?null:setTimeout(()=>this.dismissBubble(),this.settings.ee2.bubbleDurationMs)
     })
+    this.handle('cloud:bind',enable=>{
+      if(!this.watcher||!this.settings.geForceNow)return false
+      if(enable===true)return this.watcher.bindGeForceNow()
+      this.watcher.unbindGeForceNow()
+      return true
+    })
+    this.handle('planner:import',async code=>{
+      const plan=parseNativePlan(code)
+      if(plan.passives&&!this.gamedata.get('tree'))await this.refreshGameData()
+      const {doc,warnings,mappedPassives}=importNativePlan(code,this.gamedata.get('tree'))
+      this.library.add(doc)
+      this.sheetCache.clear()
+      this.treeCache.clear()
+      this.openGuide(doc.key,'build',mappedPassives?'tree':'skills')
+      this.toast({id:'native',text:warnings[0]||('Saved '+doc.title+' in Library'),tone:warnings.length?'bad':'good'})
+      return {key:doc.key,warnings,mappedPassives}
+    })
+    this.handle('planner:cloud',async code=>{
+      const plan=parseNativePlan(code)
+      const file=await saveNativePlan(isTest()||isShots()?this.plannerDirectory:app.getPath('downloads'),plan)
+      if(!isTest()&&!isShots()){
+        if(this.codex.fullscreen)this.hideCodex(false)
+        shell.showItemInFolder(file)
+        await shell.openExternal('https://pathofexile2.com/my-account/builds/upload')
+      }
+      return file
+    })
+    this.handle('planner:local',()=>listPlans(this.plannerDirectory))
     this.handle('planner:preview',async source=>{
       const directory=this.plannerDirectory
       if('key' in source) {
         const key=source.key
-        if(!/^(?:guide|planner):[a-z0-9_-]+$/i.test(key))throw new Error('Invalid build reference.')
+        if(!/^(?:guide|planner|native):[a-z0-9_-]+$/i.test(key))throw new Error('Invalid build reference.')
         const doc=this.library.doc(key)
         if(!doc?.profile) return null
         const url=source.pageUrl?parseMaxrollPoe2Url(source.pageUrl):null
@@ -2117,7 +2163,8 @@ export class PoE2GrimoireApp {
         const file=choice.filePaths[0]
         if(!/\.build$/i.test(file)||(await stat(file)).size>2097152)throw new Error('Choose a .build file under 2 MiB.')
         code=await readFile(file,'utf8')
-      }else code=source.code
+      }else if('filename' in source)code=await readPlan(directory,source.filename)
+      else code=source.code
       return {...parseNativePlan(code),directory,variants:[],stages:[]}
     })
     this.handle('planner:copy',code=>clipboard.writeText(parseNativePlan(code).code))
@@ -2177,8 +2224,12 @@ export class PoE2GrimoireApp {
       const next = patchSettings(before, patch)
       this.settingsStore.set(next)
 
-      if(patch.journey){
-        if(next.journey.enabled) this.journey.start(next.journey.path)
+      if(patch.geForceNow!==undefined){
+        this.inlays?.clear()
+        this.watcher?.setGeForceNow(!!next.geForceNow)
+      }
+      if(patch.journey||patch.geForceNow!==undefined){
+        if(next.journey.enabled&&!next.geForceNow) this.journey.start(next.journey.path)
         else this.journey.stop()
       }
       if (patch.uiScale !== undefined && !this.codex.win.webContents.isLoading()) {
@@ -2324,6 +2375,21 @@ export class PoE2GrimoireApp {
       this.pushCompanionUpdate()
       this.pushState()
     })
+    this.handle('library:marker',(key,variant,id,ascendancy=false)=>{
+      const entry=this.library.entry(key)
+      if(!entry||!Number.isInteger(variant)||!entry.variants.some(v=>v.index===variant))return
+      const field=ascendancy?'ascendancyMarkers':'passiveMarkers'
+      const passiveMarkers={...entry[field]}
+      if(id===null)delete passiveMarkers[variant]
+      else {
+        const tree=this.passiveTree(key,variant)
+        if(!tree||!Number.isInteger(id)||!passiveRoute(tree,1,0,undefined,undefined,ascendancy?'ascendancy':'main').pointById.has(id))return
+        passiveMarkers[variant]=id
+      }
+      this.library.patch(key,{[field]:passiveMarkers})
+      this.pushCompanionUpdate()
+      this.pushState()
+    })
     this.handle('library:points',(key,bonus)=>{
       if(!this.library.has(key)||!Number.isInteger(bonus))return
       this.library.patch(key,{passiveBonus:Math.max(-99,Math.min(80,bonus))})
@@ -2362,6 +2428,7 @@ export class PoE2GrimoireApp {
       this.pushState()
     })
     this.handle('library:refresh', async (key) => {
+      if(key.startsWith('native:'))return {ok:false,error:'To update a local plan, choose its .build file again.'}
       const entry = this.library.entry(key)
       if (!entry) return { ok: false, error: 'That build is no longer in your Grimoire.' }
       if (this.settings.importer) {
@@ -2439,8 +2506,8 @@ export class PoE2GrimoireApp {
     })
 
     this.handle('build:get', (key, variantIndex) => this.sheet(key, variantIndex))
-    this.handle('build:tree', (key, variantIndex, stepIndex) =>
-      this.passiveTree(key, variantIndex, stepIndex)
+    this.handle('build:tree', (key, variantIndex, stepIndex, mode) =>
+      this.passiveTree(key, variantIndex, stepIndex,mode==='atlas'?'atlas':'main')
     )
     this.handle('build:diff', (key, fromVariant, toVariant) => {
       const fromSheet = this.sheet(key, fromVariant)
@@ -2633,10 +2700,15 @@ export class PoE2GrimoireApp {
       if (!data || data.app !== 'PoE2Grimoire' || !Array.isArray(data.library) || !Array.isArray(data.docs)) {
         throw new Error("That file isn't a PoE2Grimoire backup.")
       }
+      if(!this.gamedata.get('tree')&&data.docs.some(d=>typeof d?.nativeCode==='string'))await this.refreshGameData()
       const saved = data.library as Array<Partial<LibraryEntry>>
       let added = 0
       for (const rawDoc of (data.docs as unknown[]).slice(0, 500)) {
-        const doc = sanitizeImportedDoc(rawDoc)
+        let doc = sanitizeImportedDoc(rawDoc)
+        if(rawDoc&&typeof rawDoc==='object'&&'nativeCode' in rawDoc && typeof rawDoc.nativeCode==='string'){
+          try {doc=importNativePlan(rawDoc.nativeCode,this.gamedata.get('tree')).doc}
+          catch{continue}
+        }
         if (!doc) continue
         if (this.library.has(doc.key)) continue
         this.library.add(doc)
@@ -2648,6 +2720,8 @@ export class PoE2GrimoireApp {
             ...(typeof meta.variant === 'number' && Number.isFinite(meta.variant)
               ? { variant: Math.max(0, Math.trunc(meta.variant)) }
               : {}),
+            ...(meta.ascendancyMarkers&&typeof meta.ascendancyMarkers==='object'?{ascendancyMarkers:Object.fromEntries(Object.entries(meta.ascendancyMarkers).filter(([k,v])=>/^\d{1,4}$/.test(k)&&Number.isSafeInteger(v)))}:{}),
+            ...(meta.passiveMarkers&&typeof meta.passiveMarkers==='object'?{passiveMarkers:Object.fromEntries(Object.entries(meta.passiveMarkers).filter(([k,v])=>/^\d{1,4}$/.test(k)&&Number.isSafeInteger(v)))}:{}),
             ...(typeof meta.passiveBonus === 'number' && Number.isInteger(meta.passiveBonus)?{passiveBonus:Math.max(-99,Math.min(80,meta.passiveBonus))}:{}),
             ...(typeof meta.skillStep === 'number' && Number.isFinite(meta.skillStep)
               ? { skillStep: Math.max(0, Math.trunc(meta.skillStep)) }

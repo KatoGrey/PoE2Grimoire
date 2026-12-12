@@ -64,6 +64,7 @@ export interface TocItem {
 
 /** Everything persisted on disk for one captured Maxroll PoE 2 guide or planner. */
 export interface GuideDoc {
+  nativeCode?: string
   /** 'guide:<slug>' for build guides, 'planner:<id>' for bare planner links. */
   key: string
   url: string
@@ -105,6 +106,9 @@ export interface LibraryEntry {
   /** Selected leveling skill step index for this build. */
   skillStep?: number
   passiveBonus?:number
+  /** Saved last allocated passive, keyed by planner variant. */
+  passiveMarkers?:Record<number,number>
+  ascendancyMarkers?:Record<number,number>
   /** Checked gear checklist entries (`${variant}:${slot}` -> true). */
   checkedGear: Record<string, boolean>
   /** Checked gem checklist entries (`${variant}:${gemId}` or `${step}:${group}:${gemId}` -> true). */
@@ -229,7 +233,8 @@ export interface Ee2Settings {
 
 export interface Settings {
   journey: {enabled:boolean; path:string}
-  inlay: { hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
+  geForceNow?: boolean
+  inlay: { smartHover?:boolean; altInspect?:boolean; hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
   hotkeys: Hotkeys
   /** Only hold global hotkeys while Path of Exile 2 or PoE2Grimoire is foreground. */
   hotkeysOnlyInGame: boolean
@@ -359,6 +364,7 @@ export interface DisplayInfo {
 }
 
 export interface GameStatus {
+  cloud?:'candidate'|'detected'|'bound'
   running: boolean
   foreground: boolean
   /** PoE 2 window rectangle in DIPs when running. */

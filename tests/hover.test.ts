@@ -1,8 +1,15 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { priceRows, Market } from '../src/main/live/market'
-import { chooseTitle, inlayPosition, buildHints, tooltipStack, intersection } from '../src/main/live/hover'
+import {
+  nearestTitle,
+  chooseTitle,
+  inlayPosition,
+  buildHints,
+  tooltipStack,
+  intersection
+} from '../src/main/live/hover'
 import { normalizeSettings } from '../src/main/settings'
-import type { CompanionState } from '@shared/poe2-types'
+import type { CompanionState, Poe2GearItem } from '@shared/poe2-types'
 
 const rates = {
   core: { primary: 'exalted' },
@@ -10,7 +17,12 @@ const rates = {
   lines: [{ id: 'divine', primaryValue: 80 }]
 }
 it('joins ids, rejects bad rates and preserves variant ranges', () => {
-  expect(priceRows(rates).get('divineorb')).toEqual({ name: 'Divine Orb', low: 80, high: 80, unit: 'exalted' })
+  expect(priceRows(rates).get('divineorb')).toEqual({
+    name: 'Divine Orb',
+    low: 80,
+    high: 80,
+    unit: 'exalted'
+  })
   expect(
     priceRows({
       core: { primary: 'divine' },
@@ -90,4 +102,54 @@ it('respects the open companion and a tooltip together at ultrawide resolution',
     const overlap = intersection(blocked, b)
     expect(overlap.width * overlap.height).toEqual(0)
   }
+})
+
+describe('cursor-local title selection', () => {
+  const point = { x: 640, y: 330 }
+  const item = { x: 580, y: 318, width: 120, height: 22, text: 'Divine Orb' }
+  const unique = { x: 565, y: 288, width: 150, height: 24, text: 'Astramentis' }
+  const base = { ...item, text: 'Stellar Amulet' }
+  const classify = (key: string) => {
+    if (key === 'divineorb') return 'other'
+    if (key === 'stellaramulet') return 'base'
+    if (key === 'astramentis') return 'unique'
+  }
+  it('keeps a nearby currency ahead of a distant or vertically adjacent unique', () => {
+    expect(nearestTitle(point, [{ ...unique, x: 250 }, item], classify)?.key).toBe('divineorb')
+    expect(nearestTitle(point, [unique, item], classify)?.key).toBe('divineorb')
+  })
+  it('pairs a base only with an immediately preceding centered unique', () => {
+    expect(nearestTitle(point, [base, unique], classify)?.key).toBe('astramentis')
+    for (const moved of [{ x: 410 }, { y: 180 }, { y: 340 }]) {
+      expect(nearestTitle(point, [base, { ...unique, ...moved }], classify)?.key).toBe('stellaramulet')
+    }
+  })
+  it('compares distance from text edges and rejects indistinguishable candidates', () => {
+    expect(nearestTitle({ x: 581, y: 320 }, [{ ...unique, x: 510, y: 264 }, item], classify)?.key).toBe(
+      'divineorb'
+    )
+    expect(nearestTitle(point, [base, item], classify)).toBeUndefined()
+  })
+  it('parses exact, well-formed stack prefixes without searching arbitrary text', () => {
+    expect(nearestTitle(point, [{ ...item, text: '12x Divine Orb' }], classify)).toMatchObject({
+      key: 'divineorb',
+      stack: 12
+    })
+    expect(nearestTitle(point, [{ ...item, text: '1,200 × Divine Orb' }], classify)).toMatchObject({
+      key: 'divineorb',
+      stack: 1200
+    })
+    for (const text of ['0x Divine Orb', '1,,2x Divine Orb', 'Buy 12x Divine Orb', '12x Divine Orb now']) {
+      expect(nearestTitle(point, [{ ...item, text }], classify)).toBeUndefined()
+    }
+  })
+})
+
+it('suggests Market instead of clipboard inspection for streamed build gear', () => {
+  const gear = [
+    { name: 'Stellar Amulet', slotLabel: 'Amulet', priority: { required: [], optional: [] } }
+  ] as unknown as Poe2GearItem[]
+  const state = {} as CompanionState
+  expect(buildHints(state, gear, true).get('stellaramulet')?.detail).toContain('Market')
+  expect(buildHints(state, gear).get('stellaramulet')?.detail).toContain('Ctrl+C')
 })

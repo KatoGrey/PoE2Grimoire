@@ -12,11 +12,13 @@ import {
 } from '@r/lib/bridge'
 
 import { Art, GemDetail, useInspect } from '@r/components/Art'
+import { Trail } from './Trail'
 import { InlayControls } from '@r/components/InlayControls'
 
 export function Companion() {
   const { inspect, clear, tooltip } = useInspect()
   const appState = useAppState()
+  const [trailFocus, setTrailFocus] = useState<number>()
   const [companion, setCompanion] = useState<CompanionState | null>(null)
   const frameRef = useRef<HTMLDivElement | null>(null)
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -109,9 +111,7 @@ export function Companion() {
   const spiritReserved = activeStep?.totalSpirit ?? 0
   const rawSpiritTotal = appState?.character.spirit.total
   const spiritBudget =
-    typeof rawSpiritTotal === 'number' && Number.isFinite(rawSpiritTotal)
-      ? Math.max(0, rawSpiritTotal)
-      : 100
+    typeof rawSpiritTotal === 'number' && Number.isFinite(rawSpiritTotal) ? Math.max(0, rawSpiritTotal) : 100
   const overSpirit = spiritReserved > spiritBudget
 
   const { totalSupports, missingSupports } = useMemo(() => {
@@ -143,8 +143,7 @@ export function Companion() {
     isSupport: boolean
   ): void => {
     if (!guideKey || !activeStep) return
-    const perGroup =
-      isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
+    const perGroup = isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
     toggleStepGemCheckedSynced(
       guideKey,
       checkedGems,
@@ -226,8 +225,8 @@ export function Companion() {
         <div className="comp-empty">
           <div className="font-display comp-empty-title">No Active Build Followed</div>
           <div className="comp-empty-desc">
-            Open PoE2Grimoire (<span className="kbd">F6</span>), capture a Maxroll PoE 2 guide, and follow a build
-            variant to populate your live Skills &amp; Passives companion.
+            Open PoE2Grimoire (<span className="kbd">F6</span>), capture a Maxroll PoE 2 guide, and follow a
+            build variant to populate your live Skills &amp; Passives companion.
           </div>
           <button
             type="button"
@@ -275,7 +274,15 @@ export function Companion() {
             </div>
 
             <div className="comp-status-row">
-              {guideKey&&totalSteps>1&&buildMeta.entry?.skillStep!==undefined&&<button type="button" className="btn btn-sm" onClick={()=>void poe2.invoke('library:skillStep',guideKey,null)}>Match Lv {charLevel}</button>}
+              {guideKey && totalSteps > 1 && buildMeta.entry?.skillStep !== undefined && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void poe2.invoke('library:skillStep', guideKey, null)}
+                >
+                  Match Lv {charLevel}
+                </button>
+              )}
               <span
                 className={`pill num ${overSpirit ? 'pill-bad' : 'pill-spirit'}`}
                 title={`Reserved Spirit: ${spiritReserved} / Character Spirit budget: ${spiritBudget}`}
@@ -287,7 +294,10 @@ export function Companion() {
                 <span
                   className="pill pill-bad"
                   title={dupEntries
-                    .map(([id, skills]) => `${supportNameById.get(id.trim().toLowerCase()) ?? id}: ${skills.join(', ')}`)
+                    .map(
+                      ([id, skills]) =>
+                        `${supportNameById.get(id.trim().toLowerCase()) ?? id}: ${skills.join(', ')}`
+                    )
                     .join('\n')}
                 >
                   ⚠ {dupEntries.length} Dup Support{dupEntries.length > 1 ? 's' : ''}
@@ -335,7 +345,7 @@ export function Companion() {
                       <button
                         type="button"
                         className={`comp-active-row ${activeChecked ? 'checked' : ''}`}
-                        onMouseEnter={e => inspect(e.currentTarget, <GemDetail gem={group.active} />)}
+                        onMouseEnter={(e) => inspect(e.currentTarget, <GemDetail gem={group.active} />)}
                         onMouseLeave={clear}
                         onClick={() =>
                           handleToggleGem(group, groupIndex, group.active.id, !activeChecked, false)
@@ -348,28 +358,27 @@ export function Companion() {
                         aria-pressed={activeChecked}
                       >
                         <span className="comp-active-left">
-                          <Art icon={group.active.icon} name={group.active.name} size={34}/>
+                          <Art icon={group.active.icon} name={group.active.name} size={34} />
                           <span className="comp-active-name">{group.active.name}</span>
                           {group.active.kind === 'spirit' && (
                             <span className="comp-mini-tag spirit">Spirit</span>
                           )}
-                          {group.active.kind === 'meta' && (
-                            <span className="comp-mini-tag meta">Meta</span>
-                          )}
+                          {group.active.kind === 'meta' && <span className="comp-mini-tag meta">Meta</span>}
                           {group.weaponSet === 1 && <span className="comp-wset set-1">Set I</span>}
                           {group.weaponSet === 2 && <span className="comp-wset set-2">Set II</span>}
                         </span>
 
                         <span className="comp-active-right">
-                          {groupSpirit > 0 && (
-                            <span className="comp-spirit-num num">{groupSpirit} Sp</span>
-                          )}
+                          {groupSpirit > 0 && <span className="comp-spirit-num num">{groupSpirit} Sp</span>}
                           {group.supports.length > 0 && (
                             <span className="comp-sup-progress num">
                               {checkedSupCount}/{group.supports.length}
                             </span>
                           )}
-                          <span className={`comp-check-box ${activeChecked ? 'checked' : ''}`} aria-hidden="true">
+                          <span
+                            className={`comp-check-box ${activeChecked ? 'checked' : ''}`}
+                            aria-hidden="true"
+                          >
                             {activeChecked ? '✓' : ''}
                           </span>
                         </span>
@@ -393,7 +402,12 @@ export function Companion() {
                             return (
                               <button
                                 key={`${sup.id}-${supIdx}`}
-                                onMouseEnter={e => inspect(e.currentTarget, <GemDetail gem={sup} label={'Link to ' + group.active.name}/>)}
+                                onMouseEnter={(e) =>
+                                  inspect(
+                                    e.currentTarget,
+                                    <GemDetail gem={sup} label={'Link to ' + group.active.name} />
+                                  )
+                                }
                                 onMouseLeave={clear}
                                 type="button"
                                 className={[
@@ -404,9 +418,7 @@ export function Companion() {
                                 ]
                                   .filter(Boolean)
                                   .join(' ')}
-                                onClick={() =>
-                                  handleToggleGem(group, groupIndex, sup.id, !supChecked, true)
-                                }
+                                onClick={() => handleToggleGem(group, groupIndex, sup.id, !supChecked, true)}
                                 aria-label={[
                                   `#${supIdx + 1} ${sup.name}`,
                                   tierRoman ? `Tier ${tierRoman}` : '',
@@ -418,7 +430,7 @@ export function Companion() {
                                   .join(' · ')}
                                 aria-pressed={supChecked}
                               >
-                                <Art icon={sup.icon} name={sup.name} size={22}/>
+                                <Art icon={sup.icon} name={sup.name} size={22} />
                                 <span className="comp-sup-idx num">{supIdx + 1}</span>
                                 <span className="comp-sup-name">{sup.name}</span>
                                 {tierRoman && <span className="comp-tier-tag">{tierRoman}</span>}
@@ -451,9 +463,7 @@ export function Companion() {
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() =>
-                void poe2.invoke('openBuildSection', guideKey, 'skills', buildMeta.variantIndex)
-              }
+              onClick={() => void poe2.invoke('openBuildSection', guideKey, 'skills', buildMeta.variantIndex)}
             >
               Open Skills
             </button>
@@ -461,6 +471,35 @@ export function Companion() {
         </>
       ) : (
         <>
+          {companion?.passivePosition && (
+            <div className="comp-footer">
+              <Art icon={companion.passivePosition.icon} name={companion.passivePosition.name} size={28} />
+              <div style={{ flex: 1 }}>
+                <div className="comp-footer-hint">
+                  {companion.passivePosition.confirmed ? 'My marker' : 'Level estimate'} ·{' '}
+                  {companion.passivePosition.order}/{companion.passivePosition.total}
+                </div>
+                {companion.passivePosition.name}
+              </div>
+              {companion.passivePosition.confirmed && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void poe2.invoke('library:marker', guideKey, buildMeta.variantIndex, null)}
+                >
+                  Auto
+                </button>
+              )}
+            </div>
+          )}
+          {buildMeta.entry && (
+            <Trail
+              entry={buildMeta.entry}
+              variant={buildMeta.variantIndex}
+              level={charLevel}
+              focus={trailFocus}
+            />
+          )}
           {/* Passives Mode: Next Notable & Keystone Milestones */}
           {(companion?.nextNotable || companion?.nextKeystone) && (
             <div className="comp-milestones">
@@ -469,8 +508,8 @@ export function Companion() {
                   <div className="comp-milestone-top">
                     <span className="comp-milestone-kind">Next Notable</span>
                     <span className="comp-milestone-dist num">
-                      {companion.nextNotable.stepsAway}{' '}
-                      {companion.nextNotable.stepsAway === 1 ? 'pt' : 'pts'} away
+                      {companion.nextNotable.stepsAway} {companion.nextNotable.stepsAway === 1 ? 'pt' : 'pts'}{' '}
+                      away
                     </span>
                   </div>
                   <div className="comp-milestone-name">{companion.nextNotable.name}</div>
@@ -485,8 +524,8 @@ export function Companion() {
                   <div className="comp-milestone-top">
                     <span className="comp-milestone-kind">Next Keystone</span>
                     <span className="comp-milestone-dist num">
-                      {companion.nextKeystone.stepsAway}{' '}
-                      {companion.nextKeystone.stepsAway === 1 ? 'pt' : 'pts'} away
+                      {companion.nextKeystone.stepsAway} {companion.nextKeystone.stepsAway === 1 ? 'pt' : 'pts'}{' '}
+                      away
                     </span>
                   </div>
                   <div className="comp-milestone-name">{companion.nextKeystone.name}</div>
@@ -511,8 +550,24 @@ export function Companion() {
             ) : (
               <div className="comp-passive-list">
                 {passiveSteps.map((step) => (
-                  <div key={`${step.order}-${step.id}`} className={`comp-passive-row kind-${step.kind}`}>
-                    <span className="comp-passive-order num">#{step.order}</span>
+                  <div
+                    onPointerEnter={() => setTrailFocus(step.id)}
+                    onPointerLeave={() => setTrailFocus(undefined)}
+                    key={`${step.order}-${step.id}`}
+                    className={`comp-passive-row kind-${step.kind}`}
+                  >
+                    <button
+                      type="button"
+                      title="Mark through this step in Grimoire"
+                      className="btn btn-sm"
+                      style={{ padding: 3, display: 'grid', justifyItems: 'center' }}
+                      onClick={() =>
+                        void poe2.invoke('library:marker', guideKey, buildMeta.variantIndex, step.id)
+                      }
+                    >
+                      <Art icon={step.icon} name={step.name} size={24} />
+                      <span className="comp-passive-order num">#{step.order}</span>
+                    </button>
                     <div className="comp-passive-main">
                       <div className="comp-passive-head">
                         <span className="comp-passive-name">{step.name}</span>
@@ -546,15 +601,11 @@ export function Companion() {
 
           {/* Passives Footer */}
           <footer className="comp-footer">
-            <span className="comp-footer-hint num">
-              Lv {charLevel} · Next {passiveSteps.length} passive node{passiveSteps.length === 1 ? '' : 's'}
-            </span>
+            <span className="comp-footer-hint num">Lv {charLevel} · Click an icon to mark progress</span>
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() =>
-                void poe2.invoke('openBuildSection', guideKey, 'tree', buildMeta.variantIndex)
-              }
+              onClick={() => void poe2.invoke('openBuildSection', guideKey, 'tree', buildMeta.variantIndex)}
             >
               Open Tree
             </button>
