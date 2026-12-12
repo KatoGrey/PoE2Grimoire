@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
+import { manualSkillStep } from '@shared/skill-selection'
 import type { GearSlotKey, Poe2BuildVariantRef, Poe2PlannerProfile } from '@shared/poe2-types'
 import type { GuideDoc, LibraryEntry, TocItem } from '@shared/types'
 import { resolvePoe2Ascendancy } from './gamedata/lookup'
@@ -112,17 +113,55 @@ export function sanitizeImportedDoc(raw: unknown): GuideDoc | null {
   return doc
 }
 
+function validIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function sanitizedSteps(raw: unknown): Record<number, number> {
+  const steps: Record<number, number> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return steps
+  for (const [key, step] of Object.entries(raw)) {
+    const variant = Number(key)
+    if (validIndex(variant) && String(variant) === key && validIndex(step)) steps[variant] = step
+  }
+  return steps
+}
+
+/** Preserve a legacy selection before leaving its variant or editing a different one. */
+function savedSteps(entry: LibraryEntry): Record<number, number> {
+  const steps = { ...entry.skillStepsByVariant }
+  const step = manualSkillStep(entry, entry.variant)
+  if (step !== undefined) steps[entry.variant] = step
+  return steps
+}
+
+function hasVariant(entry: LibraryEntry, variant: number) {
+  return validIndex(variant) && (entry.variants.length === 0
+    ? variant === entry.variant
+    : entry.variants.some(v => v.index === variant))
+}
+
 function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
-  return {
+  const variant = validIndex(raw.variant) ? raw.variant : 0
+  const steps = raw.skillStepsByVariant === undefined ? undefined : sanitizedSteps(raw.skillStepsByVariant)
+  const entry: LibraryEntry = {
     ...raw,
     tags: sanitizeTags(raw.tags),
-    variants: Array.isArray(raw.variants) ? raw.variants : [],
-    variant: typeof raw.variant === 'number' && Number.isFinite(raw.variant) ? Math.max(0, Math.trunc(raw.variant)) : 0,
+    variants: Array.isArray(raw.variants) ? raw.variants.filter(v => validIndex(v?.index)) : [],
+    variant,
+    skillStepsByVariant: steps,
+    skillStep: manualSkillStep({ ...raw, variant, skillStepsByVariant: steps }, variant),
     checkedGear: raw.checkedGear && typeof raw.checkedGear === 'object' ? raw.checkedGear : {},
     checkedGems: raw.checkedGems && typeof raw.checkedGems === 'object' ? raw.checkedGems : {},
     ...(raw.checkedQuests && typeof raw.checkedQuests === 'object' ? { checkedQuests: raw.checkedQuests } : {}),
     notes: typeof raw.notes === 'string' ? raw.notes : ''
   }
+  if (!hasVariant(entry, variant)) {
+    entry.skillStepsByVariant = savedSteps(entry)
+    entry.variant = entry.variants[0].index
+    entry.skillStep = entry.skillStepsByVariant[entry.variant]
+  }
+  return entry
 }
 
 function mergePreservingProfile(prev: GuideDoc | undefined, doc: GuideDoc): GuideDoc {
@@ -287,7 +326,7 @@ export class Library {
 
   patch(
     key: string,
-    patch: Partial<Pick<LibraryEntry, 'customName' | 'variant' | 'skillStep' | 'passiveBonus' | 'passiveMarkers' | 'ascendancyMarkers' | 'scrollY' | 'notes'>>
+    patch: Partial<Pick<LibraryEntry, 'customName' | 'variant' | 'skillStep' | 'skillStepsByVariant' | 'passiveBonus' | 'passiveMarkers' | 'ascendancyMarkers' | 'scrollY' | 'notes'>>
   ): void {
     this.store.update((list) =>
       list.map((e) => {
@@ -295,8 +334,17 @@ export class Library {
         const next: LibraryEntry = { ...e, ...patch }
         if (patch.customName !== undefined && !patch.customName.trim()) delete next.customName
         if ('customName' in patch && patch.customName === undefined) delete next.customName
-        if ('variant' in patch && (patch.variant === undefined || !Number.isFinite(patch.variant))) {
-          next.variant = e.variant
+        if ('variant' in patch || 'skillStep' in patch || 'skillStepsByVariant' in patch) {
+          const requested = patch.variant ?? e.variant
+          const variant = hasVariant(e, requested) ? requested : e.variant
+          const steps = 'skillStepsByVariant' in patch ? sanitizedSteps(patch.skillStepsByVariant) : savedSteps(e)
+          if ('skillStep' in patch && validIndex(requested)) {
+            if (patch.skillStep === undefined) delete steps[requested]
+            else if (validIndex(patch.skillStep)) steps[requested] = patch.skillStep
+          }
+          next.variant = variant
+          next.skillStep = steps[variant]
+          next.skillStepsByVariant = Object.keys(steps).length ? steps : undefined
         }
         return next
       })
@@ -304,16 +352,21 @@ export class Library {
   }
 
   setVariant(key: string, variantIndex: number): void {
-    if (!Number.isFinite(variantIndex)) return
-    const idx = Math.max(0, Math.trunc(variantIndex))
-    if(this.entry(key)?.variant!==idx)this.patch(key, { variant: idx, skillStep:undefined })
+    const entry = this.entry(key)
+    if (entry && entry.variant !== variantIndex && hasVariant(entry, variantIndex)) {
+      this.patch(key, { variant: variantIndex })
+    }
   }
 
-  setSkillStep(key: string, stepIndex: number|null): void {
-    if(stepIndex===null){ this.patch(key,{skillStep:undefined});return }
-    if (!Number.isFinite(stepIndex)) return
-    const idx = Math.max(0, Math.trunc(stepIndex))
-    this.patch(key, { skillStep: idx })
+  setSkillStep(key: string, stepIndex: number | null, variant?: number): void {
+    const entry = this.entry(key)
+    if (!entry || (stepIndex !== null && !validIndex(stepIndex))) return
+    const target = variant ?? entry.variant
+    if (!hasVariant(entry, target)) return
+    const steps = savedSteps(entry)
+    if (stepIndex === null) delete steps[target]
+    else steps[target] = stepIndex
+    this.patch(key, { skillStepsByVariant: steps })
   }
 
   toggleGear(key: string, variantIndex: number, slot: GearSlotKey, checked: boolean): void {
@@ -387,6 +440,10 @@ export class Library {
       variants,
       variant,
       capturedAt: typeof doc.capturedAt === 'number' && Number.isFinite(doc.capturedAt) ? doc.capturedAt : e.capturedAt
+    }
+    if (variant !== e.variant) {
+      refreshed.skillStepsByVariant = savedSteps(e)
+      refreshed.skillStep = refreshed.skillStepsByVariant[variant]
     }
 
     if (doc.className) refreshed.className = doc.className

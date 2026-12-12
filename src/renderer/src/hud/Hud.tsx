@@ -1,3 +1,4 @@
+import {manualSkillStep} from '@shared/skill-selection'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
 import { useRates } from '@r/lib/quotes'
@@ -290,7 +291,7 @@ export function HudPinCard({ pin, entry, builds, loading, charLevel, unlocked, o
     const steps = sheet?.skillSteps ?? []
     // Switching variants resets the guide's manual step. Never borrow the new
     // variant's selection for a card saved against a different one.
-    const manual = entry?.variant === pin.variant ? entry.skillStep : undefined
+    const manual = manualSkillStep(entry,pin.variant)
     const stepIdx =
       pin.stepIndex ??
       (manual !== undefined && steps[manual] ? manual : selectSkillStepIndexForLevel(steps, charLevel))

@@ -1,3 +1,4 @@
+import {manualSkillStep} from '@shared/skill-selection'
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { findCommands, parseExchangeQuery } from '@shared/command-search'
 import { TAB_LABELS, TAB_ORDER, TOOL_ORDER } from '@shared/tabs'
@@ -232,7 +233,7 @@ export function Palette({
     currentGuide,
     state.following?.variant,
     entry?.variant,
-    entry?.skillStep,
+    manualSkillStep(entry,state.following?.variant??entry?.variant??0),
     entry?.capturedAt,
     state.character.level,
     state.gameData.updatedAt

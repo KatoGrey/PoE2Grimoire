@@ -103,8 +103,10 @@ export interface LibraryEntry {
   variants: Poe2BuildVariantRef[]
   /** 0-based active variant index into the planner profile. */
   variant: number
-  /** Selected leveling skill step index for this build. */
+  /** Manual step for the selected variant, also read from older libraries. */
   skillStep?: number
+  /** Manual step by original planner profile index. Missing entries follow character level. */
+  skillStepsByVariant?: Record<number, number>
   passiveBonus?:number
   /** Saved last allocated passive, keyed by planner variant. */
   passiveMarkers?:Record<number,number>

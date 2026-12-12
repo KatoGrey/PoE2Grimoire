@@ -103,7 +103,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
     return () => clearInterval(timer)
   }, [j?.startedAt])
   const open = (sub: BuildSubTab) =>
-    key ? void poe2.invoke('library:open', key, { tab: 'build', subTab: sub }) : go('library')
+    key ? void poe2.invoke('openBuildSection',key,sub,variant) : go('library')
   const pin = (kind: 'journey' | 'skills' | 'gear') => {
     const card: Pin | undefined =
       kind === 'journey' ? { id: 'live-journey', kind } : entry && buildPin(kind, entry.key, variant)

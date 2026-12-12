@@ -37,6 +37,7 @@ import type {
 } from '@shared/ipc'
 import { LAYOUT_PRESETS, fitLayout } from '@shared/layout'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
+import {manualSkillStep} from '@shared/skill-selection'
 import {pinnedBuildSheets,upsertPin} from '@shared/hud-pins'
 import {canEquip} from '@shared/gear-comparison'
 import {leftPlaySession,shouldShowHud} from '@shared/overlay-control'
@@ -372,7 +373,6 @@ export class PoE2GrimoireApp {
 
   private companionVisible = false
   private companionMode: CompanionMode = 'skills'
-  private companionStepOverride: { key: string; variant: number; stepIndex: number } | null = null
 
   private activeBubble: BubblePayload | null = null
   private equippedCheckId?:string
@@ -643,7 +643,7 @@ export class PoE2GrimoireApp {
           passiveProgress,
           anointPassiveName,
           characterLevel: char.level,
-          stepIndex: entry.skillStep,
+          stepIndex: manualSkillStep(entry,sheet.variantIndex),
           checkedGems: entry.checkedGems,
           ee2Rules: this.ee2Status.config?.mapStats
         }
@@ -937,7 +937,7 @@ export class PoE2GrimoireApp {
       if (!this.settings.ee2.showGemAdvisor) return
       const advice = adviseForGem(ev.entry, sheet, {
         characterLevel: char.level,
-        stepIndex: entry.skillStep,
+        stepIndex: manualSkillStep(entry,sheet.variantIndex),
         variantIndex: sheet.variantIndex,
         checkedGems: entry.checkedGems,
         lookup: this.gamedata.lookup()
@@ -1011,16 +1011,11 @@ export class PoE2GrimoireApp {
     const steps = sheet.skillSteps
     const totalSteps = steps.length
 
+    const manual=manualSkillStep(entry,sheet.variantIndex)
     let stepIndex = 0
     if (totalSteps > 0) {
-      if (
-        this.companionStepOverride &&
-        this.companionStepOverride.key === entry.key &&
-        this.companionStepOverride.variant === sheet.variantIndex
-      ) {
-        stepIndex = Math.max(0, Math.min(totalSteps - 1, this.companionStepOverride.stepIndex))
-      } else if (entry.skillStep !== undefined) {
-        stepIndex = Math.max(0, Math.min(totalSteps - 1, entry.skillStep))
+      if (manual !== undefined && manual<totalSteps) {
+        stepIndex = Math.max(0, Math.min(totalSteps - 1, manual))
       } else {
         stepIndex = selectSkillStepForLevel(steps, char.level)
       }
@@ -1801,7 +1796,7 @@ export class PoE2GrimoireApp {
     const ctx = this.currentBuildContext()
     if (ctx && q) {
       const { entry, sheet } = ctx
-      const activeStep = entry.skillStep ?? selectSkillStepForLevel(sheet.skillSteps, this.characterStore.value.level)
+      const activeStep = manualSkillStep(entry,sheet.variantIndex) ?? selectSkillStepForLevel(sheet.skillSteps, this.characterStore.value.level)
       const steps = sheet.skillSteps.slice()
       if (activeStep>0 && steps[activeStep]) steps.unshift(...steps.splice(activeStep,1))
       for (const step of steps) {
@@ -2183,7 +2178,7 @@ export class PoE2GrimoireApp {
       this.library.add(doc)
       this.sheetCache.clear()
       this.treeCache.clear()
-      this.openGuide(doc.key,'build',mappedPassives?'tree':'skills')
+      this.openGuide(doc.key,'build',mappedPassives?'tree':plan.skills?'skills':'gear')
       this.toast({id:'native',text:warnings[0]||('Saved '+doc.title+' in Library'),tone:warnings.length?'bad':'good'})
       return {key:doc.key,warnings,mappedPassives}
     })
@@ -2213,7 +2208,7 @@ export class PoE2GrimoireApp {
         if(!sheet) throw new Error('Reopen this guide on Maxroll to capture its planner.')
         const plan=makeNativePlan(doc,sheet,this.gamedata.get('tree'),this.gamedata.lookup())
         return {...plan,directory,variant:sheet.variantIndex,variants:sheet.variants,
-          stages:sheet.skillSteps.map(step=>({name:step.name,minLevel:step.minLevel,skills:step.groups.filter(g=>g.enabled!==false).length}))}
+          stages:sheet.skillSteps.map(step=>({name:step.name,minLevel:step.minLevel,maxLevel:step.maxLevel,skills:step.groups.filter(g=>g.enabled!==false).length}))}
       }
       let code:string
       if('file' in source) {
@@ -2434,7 +2429,6 @@ export class PoE2GrimoireApp {
     })
     this.handle('library:variant', (key, variantIndex) => {
       this.library.setVariant(key, variantIndex)
-      this.companionStepOverride = null
       this.pushCompanionUpdate()
       this.pushState()
     })
@@ -2459,10 +2453,9 @@ export class PoE2GrimoireApp {
       this.pushCompanionUpdate()
       this.pushState()
     })
-    this.handle('library:skillStep', (key, stepIndex) => {
+    this.handle('library:skillStep', (key, stepIndex,variant) => {
       // Manual HUD pins keep their step even when the guide returns to level matching.
-      this.library.setSkillStep(key, stepIndex)
-      this.companionStepOverride = null
+      this.library.setSkillStep(key, stepIndex,variant)
       this.pushCompanionUpdate()
       this.pushState()
     })
@@ -2474,7 +2467,6 @@ export class PoE2GrimoireApp {
         followingKey: key,
         followingVariant: Math.max(0, Math.trunc(variantIndex))
       }))
-      this.companionStepOverride = null
       this.pushCompanionUpdate()
       this.pushState()
     })
@@ -2525,7 +2517,7 @@ export class PoE2GrimoireApp {
         if (ctx && ctx.entry.key === key) {
           const advice = adviseForGem(this.lastBubbleGem.entry, ctx.sheet, {
             characterLevel: this.characterStore.value.level,
-            stepIndex: ctx.entry.skillStep,
+            stepIndex: manualSkillStep(ctx.entry,ctx.sheet.variantIndex),
             variantIndex: ctx.sheet.variantIndex,
             checkedGems: ctx.entry.checkedGems,
             lookup: this.gamedata.lookup()
@@ -2631,12 +2623,7 @@ export class PoE2GrimoireApp {
       const ctx = this.currentBuildContext()
       if (!ctx) return
       const idx = Math.max(0, Math.trunc(stepIndex))
-      this.companionStepOverride = {
-        key: ctx.entry.key,
-        variant: ctx.sheet.variantIndex,
-        stepIndex: idx
-      }
-      this.library.setSkillStep(ctx.entry.key, idx)
+      this.library.setSkillStep(ctx.entry.key, idx,ctx.sheet.variantIndex)
       this.pushCompanionUpdate()
       this.pushState()
     })
@@ -2795,6 +2782,7 @@ export class PoE2GrimoireApp {
             ...(meta.ascendancyMarkers&&typeof meta.ascendancyMarkers==='object'?{ascendancyMarkers:Object.fromEntries(Object.entries(meta.ascendancyMarkers).filter(([k,v])=>/^\d{1,4}$/.test(k)&&Number.isSafeInteger(v)))}:{}),
             ...(meta.passiveMarkers&&typeof meta.passiveMarkers==='object'?{passiveMarkers:Object.fromEntries(Object.entries(meta.passiveMarkers).filter(([k,v])=>/^\d{1,4}$/.test(k)&&Number.isSafeInteger(v)))}:{}),
             ...(typeof meta.passiveBonus === 'number' && Number.isInteger(meta.passiveBonus)?{passiveBonus:Math.max(-99,Math.min(80,meta.passiveBonus))}:{}),
+            ...(meta.skillStepsByVariant ? {skillStepsByVariant:meta.skillStepsByVariant}:{}),
             ...(typeof meta.skillStep === 'number' && Number.isFinite(meta.skillStep)
               ? { skillStep: Math.max(0, Math.trunc(meta.skillStep)) }
               : {})

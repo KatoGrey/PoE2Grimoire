@@ -113,7 +113,7 @@ export interface Invokes {
   'library:rename': (key: string, name: string) => void
   'library:reorder': (keys: string[]) => void
   'library:variant': (key: string, variantIndex: number) => void
-  'library:skillStep': (key: string, stepIndex: number|null) => void
+  'library:skillStep': (key: string, stepIndex: number|null,variant?:number) => void
   'library:follow': (key: string, variantIndex: number) => void
   'library:toggleGear': (key: string, variantIndex: number, slot: GearSlotKey, checked: boolean) => void
   'library:toggleQuest': (key: string, questId: string, checked: boolean) => void

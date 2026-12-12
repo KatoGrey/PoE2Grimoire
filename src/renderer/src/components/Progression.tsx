@@ -1,3 +1,4 @@
+import {manualSkillStep} from '@shared/skill-selection'
 import { useState, useEffect } from 'react'
 import type { AppState, LibraryEntry } from '@shared/types'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
@@ -20,7 +21,7 @@ export function Progression({
   useEffect(() => setDraft(String(level)), [level])
   const steps = sheet.skillSteps
   const auto = selectSkillStepForLevel(steps, level)
-  const chosen = entry.skillStep
+  const chosen = manualSkillStep(entry,sheet.variantIndex)
   const manual = chosen !== undefined && !!steps[chosen]
   const current = steps[manual ? chosen : auto]
   const next = nextMilestone(steps, level)
@@ -36,7 +37,7 @@ export function Progression({
         v.findIndex((item) => item.index === sheet.variantIndex)
       )
     ]
-  const applyStep = (i: number | null) => void poe2.invoke('library:skillStep', entry.key, i)
+  const applyStep = (i: number | null) => void poe2.invoke('library:skillStep', entry.key, i,sheet.variantIndex)
   const applyLevel = (n: number) => {
     if (!Number.isFinite(n) || n <= 0) {
       setDraft(String(level))

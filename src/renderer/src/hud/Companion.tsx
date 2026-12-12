@@ -1,3 +1,4 @@
+import {manualSkillStep} from '@shared/skill-selection'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CompanionMode, CompanionState, SkillGroup } from '@shared/poe2-types'
 import {
@@ -274,11 +275,11 @@ export function Companion() {
             </div>
 
             <div className="comp-status-row">
-              {guideKey && totalSteps > 1 && buildMeta.entry?.skillStep !== undefined && (
+              {guideKey && totalSteps > 1 && manualSkillStep(buildMeta.entry,buildMeta.variantIndex) !== undefined && (
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => void poe2.invoke('library:skillStep', guideKey, null)}
+                  onClick={() => void poe2.invoke('library:skillStep', guideKey, null,buildMeta.variantIndex)}
                 >
                   Match Lv {charLevel}
                 </button>
