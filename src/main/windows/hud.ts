@@ -21,8 +21,8 @@ export function applyHudIgnoreMouseEvents(
 }
 
 /**
- * Glance HUD window: pins drawn over Path of Exile 2. Click-through while locked; holding the
- * peek key (or unlocking in Settings) makes it draggable/clickable without stealing game focus.
+ * Locked pins are always click-through, including while Ctrl is held for inventory actions.
+ * Unlocking in Settings enables dragging without stealing game focus.
  */
 export class HudWindow {
   readonly win: BrowserWindow
@@ -32,7 +32,7 @@ export class HudWindow {
   private placing = false
   private last: { settings: Settings; gameRect?: Rectangle } | null = null
   private locked = true
-  private interactive = false
+
   private noActivate: NoActivateHook | null = null
   private dragAt = 0
   private static readonly DRAG_GRACE_MS = 1500
@@ -103,16 +103,6 @@ export class HudWindow {
     this.applyMouse()
   }
 
-  setInteractive(on: boolean): void {
-    if (this.interactive === on || this.win.isDestroyed()) return
-    this.interactive = on
-    this.applyMouse()
-  }
-
-  get isInteractive(): boolean {
-    return this.interactive
-  }
-
   get isLocked(): boolean {
     return this.locked
   }
@@ -123,7 +113,7 @@ export class HudWindow {
 
   private applyMouse(): void {
     if (this.win.isDestroyed()) return
-    const ignore = this.locked && !this.interactive
+    const ignore = this.locked
     applyHudIgnoreMouseEvents(this.win, ignore)
   }
 
@@ -152,7 +142,7 @@ export class HudWindow {
   }
 
   private get mayDrag(): boolean {
-    return !this.locked || this.interactive
+    return !this.locked
   }
 
   private dragging(): boolean {
@@ -241,7 +231,6 @@ export class HudWindow {
   }
 
   hide(): void {
-    this.setInteractive(false)
     if (!this.win.isDestroyed() && this.win.isVisible()) this.win.hide()
   }
 

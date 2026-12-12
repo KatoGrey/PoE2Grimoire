@@ -565,6 +565,24 @@
     height: 14px;
   }
 }
+.gr-peek-strip {
+ display:flex;
+ flex-wrap:wrap;
+ justify-content:space-between;
+ gap:0 8px;
+ padding:4px 10px;
+ font-size:13px;
+ line-height:1.3;
+ background:#20322d;
+ color:#b1ead0;
+ border-bottom:1px solid #87c2a855;
+}
+.gr-peek-strip b {color:#fff2d6}
+@media (max-width: 452px) {
+ .codex-shell .codex-brand .codex-subtitle {display:none}
+ .codex-shell .codex-header .codex-title{font-size:11px}
+ .codex-shell .codex-brand {gap:4px}
+}
 @media (max-width: 410px) {
   .codex-header .codex-title-wrap,
   .codex-tabs .gr-mark {

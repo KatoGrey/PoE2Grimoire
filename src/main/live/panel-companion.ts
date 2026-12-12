@@ -3,6 +3,7 @@
 
 import { EventEmitter } from 'node:events'
 import type { CompanionMode } from '@shared/poe2-types'
+import { panelKey } from '@shared/shortcuts'
 import { hotkeyToVks } from '../ee2/clipboard-watch'
 
 /* ------------------------------------------------------------------ */
@@ -40,7 +41,9 @@ const RESERVED_VKS = new Set<number>([...MODIFIER_VKS, VK_RETURN, VK_ESCAPE])
 const DEFAULT_POLL_MS = 20
 
 export function resolveSingleVk(keyName: string): number | null {
-  const vks = hotkeyToVks(keyName)
+  const key = panelKey(keyName)
+  if (!key) return null
+  const vks = hotkeyToVks(key)
   if (vks.length !== 1) return null
   return RESERVED_VKS.has(vks[0]) ? null : vks[0]
 }

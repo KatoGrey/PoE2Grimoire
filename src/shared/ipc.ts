@@ -6,7 +6,7 @@ import type {
   CompanionState,
   Ee2Status,
   GearSlotKey,
-  ParsedEquipment,
+
   PassiveTreeViewModel,
   Poe2BuildSheet,
   VariantDiff
@@ -50,13 +50,15 @@ export interface Toast {
 }
 
 /** Main -> renderer one-shot commands. */
+export type BuildFocus = {kind:'gear';slot:GearSlotKey}|{kind:'gem';id:string}|{kind:'node';name:string}
 export type UiCommand =
   | { type: 'show' }
   | { type: 'hide'; gen: number }
   | { type: 'palette' }
   | { type: 'tab'; tab: Tab }
-  | { type: 'buildSubTab'; subTab: BuildSubTab; key?: string; variant?: number }
+  | { type: 'buildSubTab'; subTab: BuildSubTab; key?: string; variant?: number; focus?:BuildFocus }
   | { type: 'settings' }
+  | {type:'exchange';from:string;quantity:number}
   | { type:'inspectTrade'; id:string }
 
 /** Renderer -> main request/response IPC handlers. */
@@ -66,6 +68,7 @@ export interface Invokes {
   'economy:explore': (request:import('./economy').EconomyRequest)=>import('./economy').EconomyResponse
   'trade:open': (url:string)=>void
   'checks:clear': ()=>void
+  'checks:exchange':(id:string)=>void
   'checks:open': (id:string)=>void
   'checks:hold': (id:string,held:boolean)=>void
   'planner:local':()=>string[]
@@ -85,6 +88,7 @@ export interface Invokes {
   'ui:buildSubTab': (subTab: BuildSubTab) => void
   /** true: the player is typing in the panel (takes keyboard); false: done typing. */
   'ui:keyboard': (want: boolean) => void
+  'ui:pause': () => void
   'ui:toggle': () => void
   /** Renderer finished exit transition: hide window and return focus to Path of Exile 2. */
   'ui:hidden': (gen?: number) => void
@@ -121,13 +125,13 @@ export interface Invokes {
   /** Toggle checked state for a build gem from SkillsView or the live Skills Companion. */
   toggleGemChecked: (key: string, gemKey: string, checked: boolean) => void
   /** Equip a copied item directly from the Ctrl+D Sidecar Bubble or Plan view into My Gear. */
-  equipCopiedItem: (slot: GearSlotKey, item: ParsedEquipment) => Character
+  equipCopiedItem: (slot: GearSlotKey, checkId: string) => Character
   /** Re-read Exiled Exchange 2 config.json and recompute hotkey conflicts. */
   syncEe2Config: () => Ee2Status
   /** Dismiss the active Ctrl+D / Ctrl+C sidecar bubble. */
   dismissBubble: () => void
   /** Open the main overlay panel on a specific Build sub-tab (e.g. Gear, Skills, Tree, Plan). */
-  openBuildSection: (key: string, subTab: BuildSubTab, variant?: number) => void
+  openBuildSection: (key: string, subTab: BuildSubTab, variant?: number,focus?:BuildFocus) => void
 
   'build:get': (key: string, variantIndex?: number) => Poe2BuildSheet | null
   'build:tree': (key: string, variantIndex?: number, stepIndex?: number,mode?:'main'|'atlas') => PassiveTreeViewModel | null

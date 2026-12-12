@@ -1,0 +1,106 @@
+.gr-command.palette-box {
+  max-width: 620px;
+  background: linear-gradient(130deg, #211c19, #101015 42%);
+  border-top-color: var(--bronze-gilt);
+}
+.gr-command .palette-input-row {
+  color: var(--bronze-sheen);
+  background: linear-gradient(90deg, #3c3124b3, #17171c);
+  padding: 14px;
+  gap: 11px;
+}
+.gr-command input.palette-input {
+  min-width: 0;
+  font-size: 1.16rem;
+  padding: 3px 0;
+  color: var(--ink-bright);
+}
+.gr-command input::placeholder {
+  color: #c4b8a7;
+}
+.gr-command .palette-results {
+  flex: auto;
+  max-height: min(59vh, 570px);
+}
+.gr-command .cmd-mark {
+  display: grid;
+  place-items: center;
+  color: var(--bronze-gilt);
+  width: 34px;
+  flex: none;
+}
+.gr-command .cmd-mark svg {
+  width: 21px;
+  height: 21px;
+}
+.gr-command .palette-row-main {
+  flex: 1;
+}
+.gr-command .palette-row-sub {
+  font-size: 0.93rem;
+  color: #bdaea0;
+}
+.gr-command .palette-row.selected {
+  background: linear-gradient(95deg, #a27a383b, #aa8b5211);
+  box-shadow: inset 2px 0 var(--bronze-gilt);
+}
+.gr-command .palette-kind {
+  font-size: 0.72rem;
+  color: #e4cb9d;
+}
+.gr-command footer {
+  padding: 7px 14px;
+  color: var(--ink-dim);
+  font-size: 0.9rem;
+  border-top: 1px solid var(--bronze-dark);
+}
+.gr-command .cmd-empty,
+.gr-command .cmd-info {
+  padding: 22px;
+  line-height: 1.4;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cmd-info div {
+  flex: 1;
+}
+.cmd-info h3 {
+  color: var(--rarity-unique, #df975e);
+}
+.gr-command .kbd {
+  cursor: pointer;
+}
+.search-preview {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  flex-wrap: wrap;
+  color: var(--bronze-sheen);
+  background: #392b1e;
+  border: 1px solid var(--bronze-mid);
+}
+.skills-view .skill-chain-card[data-highlight='true'] {
+  border-color: var(--bronze-gilt);
+  box-shadow: inset 2px 0 var(--bronze-gilt);
+  background: #b2944912;
+}
+@media (max-width: 480px) {
+  .gr-command .palette-input-row {
+    gap: 6px;
+    padding: 9px;
+  }
+  .gr-command input.palette-input {
+    font-size: 1rem;
+  }
+  .gr-command .palette-row {
+    gap: 6px;
+    padding-inline: 4px;
+  }
+  .gr-command .palette-kind {
+    letter-spacing: 0;
+    font-size: 0.66rem;
+  }
+}

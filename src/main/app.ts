@@ -36,6 +36,8 @@ import type {
 } from '@shared/ipc'
 import { LAYOUT_PRESETS, fitLayout } from '@shared/layout'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
+import {canEquip} from '@shared/gear-comparison'
+import {leftPlaySession,shouldShowHud} from '@shared/overlay-control'
 import { PEEK_VK, peekWindowState } from '@shared/peek'
 import type {
   BubblePayload,
@@ -76,7 +78,7 @@ import { ClipboardWatcher, type ClipboardEntryEvent } from './ee2/clipboard-watc
 import { defaultEe2ConfigPath, readEe2Config } from './ee2/config-reader'
 import { GameWatcher, type WatchStatus } from './game-watch'
 import { GAME_DATA_KINDS, GameDataStore } from './gamedata/store'
-import { HotkeyManager, findAllEe2Conflicts } from './hotkeys'
+import { HotkeyManager, findAllEe2Conflicts, assertShortcutEdit } from './hotkeys'
 import { Library, sanitizeImportedDoc, type RemovedLibraryItem } from './library'
 import { PanelCompanionWatcher,resolveSingleVk } from './live/panel-companion'
 import { attachPlannerToGuide } from './maxroll/capture'
@@ -371,6 +373,7 @@ export class PoE2GrimoireApp {
   private companionStepOverride: { key: string; variant: number; stepIndex: number } | null = null
 
   private activeBubble: BubblePayload | null = null
+  private equippedCheckId?:string
   private lastBubbleGem: { entry: ParsedSkillGem | ParsedSupportGem | ParsedUncutGem; source: BubblePayload['source'] } | null = null
   private bubbleTimer: NodeJS.Timeout | null = null
 
@@ -396,8 +399,7 @@ export class PoE2GrimoireApp {
   private peekKeyHeld = false
   private peekActive = false
   private peekShown = { on: false, held: false }
-  private overlayPoll: NodeJS.Timeout | null = null
-  private overlayHeld = false
+  private overlaysPaused = false
 
   get settings(): Settings {
     return this.settingsStore.value
@@ -493,13 +495,20 @@ export class PoE2GrimoireApp {
       this.tray = createTray({
         toggle: () => this.toggleCodex(),
         setMode: (m) => this.setMode(m),
-        toggleCompanion: () => this.toggleCompanion('skills'),
+        pause: (on) => this.setOverlaysPaused(on),
+        disablePeek: () => this.setPeek(false),
+        toggleCompanion: () => {
+          this.setOverlaysPaused(false)
+          this.toggleCompanion('skills')
+        },
         settings: () => {
+          this.setOverlaysPaused(false)
           this.showCodex(true)
           this.command({ type: 'settings' })
         },
         quit: () => app.quit()
       })
+      this.tray?.update(this.overlaysPaused,this.settings.peek)
       screen.on('display-metrics-changed', () => this.redock())
       screen.on('display-added', () => this.redock())
       screen.on('display-removed', () => this.redock())
@@ -523,17 +532,19 @@ export class PoE2GrimoireApp {
   private startWatchers(): void {
     this.hotkeys = new HotkeyManager(globalShortcut, {
       workspace: () => {
+        if (this.overlaysPaused) return
         if(this.codex.fullscreen && this.codex.isVisible() && !this.hiding) this.hideCodex(true)
         else { this.setTab('home'); this.setFullscreen(true) }
       },
       toggleCodex: () => this.toggleCodex(),
-      toggleHud: () => this.toggleHud(),
+      toggleHud: () => { if (!this.overlaysPaused) this.toggleHud() },
       openSearch: () => {
+        if (this.overlaysPaused) return
         this.showCodex(true)
         this.takeKeyboard('ui')
         this.command({ type: 'palette' })
       },
-      togglePeek: () => this.setPeek(!this.settings.peek)
+      togglePeek: () => { if (!this.overlaysPaused) this.setPeek(!this.settings.peek) }
     })
 
     try {
@@ -582,15 +593,16 @@ export class PoE2GrimoireApp {
         const {inlay,companion}=this.settings
         const modified=[16,17,18,91,92].some(held)
         const panels=!!inlay.smartHover && companion.enabled
+        const skills=panels && held(resolveSingleVk(companion.skillsKey))
+        const passives=panels && held(resolveSingleVk(companion.passivesKey))
         return {
-          skills:panels && held(resolveSingleVk(companion.skillsKey)),
-          passives:panels && held(resolveSingleVk(companion.passivesKey)),
-          cancel:held(27)||held(13)||held(9)||held(1)||held(2),
+          skills,passives,
+          cancel:held(27)||held(13)||(held(9)&&!skills&&!passives)||held(1)||held(2),
           modified, inspectBlocked:[17,16,91,92,0x73,0x20,0x79,0x5a,0x44].some(held),
           inspect:!!inlay.altInspect && held(0xa4)
         }
       },
-      available: () => !!this.watcher?.isGameForeground() && !this.panelWatcher?.chatOpen &&
+      available: () => !this.overlaysPaused && !!this.watcher?.isGameForeground() && !this.panelWatcher?.chatOpen &&
         (!this.activeBubble || this.activeBubble.source === 'hover') &&
         !this.win32?.keyDown(0x01) && !this.win32?.keyDown(0x11) && !this.win32?.keyDown(0x1b),
       avoid: () => this.reservedWindows(true),
@@ -616,6 +628,7 @@ export class PoE2GrimoireApp {
         }
       },
       show: (cursor,title,hint,type,stack) => {
+        if (this.overlaysPaused) return
         const at=Date.now()
         const side=this.bubble.showAt(cursor,'ctrl-c',{title,game:this.gameArea(),avoid:this.reservedWindows()})
         this.presentBubble({id:'hover-'+at,at,source:'hover',side,kind:'inlay',hint})
@@ -641,7 +654,8 @@ export class PoE2GrimoireApp {
 
   private configureInlays(): void {
     const league=this.settings.inlay.league || this.ee2Status.config?.leagueId || this.characterStore.value.league || 'Standard'
-    this.inlays?.configure(this.settings.inlay,league)
+    const options=this.settings.inlay
+    this.inlays?.configure(this.overlaysPaused?{...options,hover:false,prices:false}:options,league)
   }
 
   private requestPrice(type:Category,name:string,stack?:number):void {
@@ -664,6 +678,7 @@ export class PoE2GrimoireApp {
 
   private syncClipboardWatcher(): void {
     const want =
+      !this.overlaysPaused &&
       Boolean(this.win32) &&
       this.settings.ee2.watchClipboard &&
       !isTest() &&
@@ -735,10 +750,7 @@ export class PoE2GrimoireApp {
       (this.codex.fullscreen || this.settings.autoHide) &&
       this.codex.currentMode === 'overlay' &&
       this.codex.isVisible() &&
-      !st.foreground &&
-      !st.ownForeground &&
-      !st.ee2Foreground &&
-      (prev.foreground || prev.ownForeground)
+      leftPlaySession(prev, st)
     ) {
       this.hideCodex(false)
     }
@@ -762,7 +774,7 @@ export class PoE2GrimoireApp {
       this.game.foreground ||
       this.game.ownForeground ||
       this.codexFocused
-    const res = this.hotkeys.apply(this.settings.hotkeys, active, this.ee2Status.config)
+    const res = this.hotkeys.apply(this.settings.hotkeys, active, this.ee2Status.config, this.overlaysPaused)
     const errChanged = res.errors.join('\n') !== this.hotkeyErrors.join('\n')
     const conflictChanged = JSON.stringify(res.conflicts) !== JSON.stringify(this.ee2Status.conflicts)
     this.hotkeyErrors = res.errors
@@ -854,6 +866,7 @@ export class PoE2GrimoireApp {
   }
 
   private onClipboardEntry(ev: ClipboardEntryEvent): void {
+    if (this.overlaysPaused) return
     this.ee2Status = {
       ...this.ee2Status,
       lastClipboardAt: ev.at,
@@ -1035,6 +1048,7 @@ export class PoE2GrimoireApp {
   }
 
   toggleCompanion(mode?: CompanionMode, fromGameKey = false): void {
+    if (this.overlaysPaused) return
     const targetMode = mode ?? this.companionMode
     if (this.companionVisible && (!mode || mode === this.companionMode)) {
       this.closeCompanion()
@@ -1228,6 +1242,7 @@ export class PoE2GrimoireApp {
 
   private setPeek(on: boolean): void {
     this.settingsStore.update((s) => ({ ...s, peek: on }))
+    this.tray?.update(this.overlaysPaused,on)
     this.updateFade()
     this.pushState()
   }
@@ -1291,7 +1306,30 @@ export class PoE2GrimoireApp {
     this.updateFade()
   }
 
+  /** Pause lasts until the player resumes. Keep G/P chat guard state across the pause. */
+  private setOverlaysPaused(on:boolean):void {
+    if(this.overlaysPaused===on)return
+    this.overlaysPaused=on
+    this.updateHotkeys()
+    this.tray?.update(on,this.settings.peek)
+    if(on){
+      this.dismissBubble()
+      this.closeCompanion()
+      this.hideGen++
+      if(this.codex.isVisible()||this.hiding)this.finishHide()
+    }
+    this.syncClipboardWatcher()
+    this.configureInlays()
+    this.updateHud()
+    this.pushState()
+  }
+
   toggleCodex(): void {
+    if (this.overlaysPaused) {
+      this.setOverlaysPaused(false)
+      this.showCodex(true)
+      return
+    }
     if (this.codex.currentMode === 'window') {
       if (this.codex.isVisible() && this.codexFocused && !this.hiding) {
         if (this.game.running) this.watcher?.focusGame()
@@ -1306,7 +1344,7 @@ export class PoE2GrimoireApp {
   }
 
   showCodex(focus: boolean): void {
-    if (!this.codex || this.codex.win.isDestroyed()) return
+    if (this.overlaysPaused || !this.codex || this.codex.win.isDestroyed()) return
     const wasHiding = this.hiding
     if (this.hiding) {
       this.hiding = false
@@ -1318,7 +1356,7 @@ export class PoE2GrimoireApp {
     if (this.codex.currentMode === 'overlay') this.codex.redock(this.settings, this.game.gameRect)
     this.codex.setOpacity(1)
     this.codex.show(focus)
-    this.syncPeek()
+    this.updateFade()
     if (!wasVisible || wasHiding) this.command({ type: 'show' })
     this.updateHud()
     this.pushState()
@@ -1354,6 +1392,7 @@ export class PoE2GrimoireApp {
   }
 
   private setMode(mode: CodexMode): void {
+    this.setOverlaysPaused(false)
     this.settingsStore.update((s) => ({ ...s, mode }))
     this.codex.setFullscreen(false,this.settings,this.game.gameRect)
     this.applyPassive(true)
@@ -1407,50 +1446,19 @@ export class PoE2GrimoireApp {
     if (!this.hud || isShots()) return
     const s = this.settings
     const pins = this.pinsStore.value
-    const unlocked = !s.hud.locked
+
     const overlayOpen =
       !this.codex.win.isDestroyed() &&
       this.codex.currentMode === 'overlay' &&
       this.codex.isVisible() &&
       !this.hiding
-    const pinsShown = s.hud.enabled && this.uiStore.value.hudOn && pins.length > 0
-    const want =
-      pinsShown &&
-      (unlocked ||
-        (!overlayOpen && (this.game.foreground || (this.game.running && this.game.ownForeground))))
+    const want = shouldShowHud({
+      paused:this.overlaysPaused,enabled:s.hud.enabled,on:this.uiStore.value.hudOn,
+      hasPins:pins.length>0,locked:s.hud.locked,overlayOpen,
+      playing:this.game.foreground || (this.game.running && this.game.ownForeground)
+    })
     if (want) this.hud.show()
     else this.hud.hide()
-    this.syncOverlayPoll()
-  }
-
-  private syncOverlayPoll(): void {
-    const hudUp = Boolean(this.hud && this.hud.visible)
-    if (hudUp && this.win32) {
-      if (!this.overlayPoll) this.overlayPoll = setInterval(() => this.pollOverlay(), 50)
-      return
-    }
-    if (this.overlayPoll) clearInterval(this.overlayPoll)
-    this.overlayPoll = null
-    this.setOverlayHeld(false)
-  }
-
-  private pollOverlay(): void {
-    let held = false
-    try {
-      held = Boolean(this.win32?.keyDown(PEEK_VK[this.settings.peekKey]))
-    } catch {
-      held = false
-    }
-    this.setOverlayHeld(held)
-  }
-
-  private setOverlayHeld(held: boolean): void {
-    if (this.hud && !this.hud.win.isDestroyed()) {
-      this.hud.setInteractive(held && this.hud.visible)
-    }
-    if (held === this.overlayHeld) return
-    this.overlayHeld = held
-    this.pushState()
   }
 
   private addPin(pin: Pin): void {
@@ -1805,6 +1813,7 @@ export class PoE2GrimoireApp {
           add({
             kind: item.rarity === 'unique' ? 'unique' : 'item',
             id: `${item.slot}:${item.name}`,
+            slot:item.slot,
             name: item.name,
             rarity: item.rarity,
             icon: item.icon,
@@ -1818,6 +1827,7 @@ export class PoE2GrimoireApp {
               kind: 'rune',
               id: rune.id,
               name: rune.name,
+              slot:item.slot,
               icon: rune.icon,
               subtitle: rune.effect ?? `Socketed in ${item.slotLabel}`,
               guideKey: entry.key
@@ -1829,6 +1839,7 @@ export class PoE2GrimoireApp {
             kind: 'anoint',
             id: String(item.anoint.passiveId || item.anoint.passiveName),
             name: item.anoint.passiveName,
+            slot:item.slot,
             subtitle: item.anoint.emotions.join(' + ') || 'Amulet Anoint',
             guideKey: entry.key
           })
@@ -2070,6 +2081,7 @@ export class PoE2GrimoireApp {
         name === 'state:get' ||
         name === 'bubble:size' ||
         name === 'economy:explore' ||
+        name === 'checks:exchange' ||
         name === 'checks:open' ||
         name === 'checks:hold' ||
         name === 'dismissBubble' ||
@@ -2109,6 +2121,15 @@ export class PoE2GrimoireApp {
       if(this.codex.fullscreen) this.hideCodex(false)
     })
     this.handle('checks:clear',()=>{ this.recentChecks=[]; this.pushState() })
+    this.handle('checks:exchange',id=>{
+      const check=this.activeBubble
+      if(this.overlaysPaused||!check||check.id!==id||check.copied?.kind!=='currency'||check.source==='hover')return
+      const from=check.copied.name,quantity=copiedStack(check.copied)??1
+      this.dismissBubble()
+      this.setTab('market')
+      this.showCodex(true)
+      this.pushState(()=>this.command({type:'exchange',from,quantity}))
+    })
     this.handle('checks:open',id=>{
       const check=this.activeBubble?.id===id?this.activeBubble:this.recentChecks.find(p=>p.id===id)
       if(!check || check.source==='hover')return
@@ -2199,6 +2220,7 @@ export class PoE2GrimoireApp {
     this.handle('ui:keyboard', (want) =>
       want ? this.takeKeyboard('ui') : this.releaseKeyboard(true, 'ui')
     )
+    this.handle('ui:pause', () => this.setOverlaysPaused(true))
     this.handle('ui:toggle', () => this.toggleCodex())
     this.handle('ui:hidden', (gen) => this.finishHide(gen))
     this.handle('ui:mode', (mode) => this.setMode(mode))
@@ -2234,6 +2256,7 @@ export class PoE2GrimoireApp {
     this.handle('settings:patch', (patch) => {
       const before = this.settings
       const next = patchSettings(before, patch)
+      assertShortcutEdit(before, next, this.ee2Status.config, this.hotkeys)
       this.settingsStore.set(next)
 
       if(patch.geForceNow!==undefined || patch.geForceNowBrowser!==undefined){
@@ -2302,6 +2325,7 @@ export class PoE2GrimoireApp {
       ) {
         this.updateFade()
       }
+      if (patch.peek !== undefined) this.tray?.update(this.overlaysPaused,next.peek)
       if (patch.hotkeys || patch.hotkeysOnlyInGame !== undefined) {
         this.updateHotkeys()
       }
@@ -2486,11 +2510,19 @@ export class PoE2GrimoireApp {
       this.pushState()
     })
 
-    this.handle('equipCopiedItem', (slot, item) => {
+    this.handle('equipCopiedItem', (slot, checkId) => {
+      const active=this.activeBubble
+      if(active?.kind!=='equipment'||checkId!==active.id||this.equippedCheckId===checkId)
+        throw new Error('Copy the item again before changing My Gear.')
+      const item=active.verdict.item
+      const character=this.characterStore.value
+      const current=evaluateItemVerdict(item,this.currentBuildContext()?.sheet,{character,equipped:character.equipped})
+      if(!canEquip(current,slot))throw new Error('This slot is unavailable.')
       const next = this.characterStore.update((c) => {
         const equipped: Partial<Record<GearSlotKey, ParsedEquipment>> = { ...c.equipped, [slot]: item }
         return recomputeCharacterFromEquipped({ ...c, equipped })
       })
+      this.equippedCheckId=checkId
       this.refreshActiveEquipmentBubble(next)
       this.toast({ id: `equip-${slot}`, text: `Equipped ${item.name || item.baseType} to ${slot}`, tone: 'good', ttlMs: 4000 })
       this.pushState()
@@ -2500,7 +2532,7 @@ export class PoE2GrimoireApp {
     this.handle('syncEe2Config', () => this.syncEe2Config())
     this.handle('dismissBubble', () => this.dismissBubble())
 
-    this.handle('openBuildSection', (key, subTab, variant) => {
+    this.handle('openBuildSection', (key, subTab, variant, focus) => {
       if (this.library.has(key)) {
         if (variant !== undefined) this.library.setVariant(key, variant)
         this.openGuide(key, 'build', subTab)
@@ -2512,6 +2544,7 @@ export class PoE2GrimoireApp {
         type: 'buildSubTab',
         subTab,
         key,
+        focus,
         ...(variant !== undefined ? { variant } : {})
       }
       this.pushState(() => this.command(cmd))
@@ -2797,7 +2830,7 @@ export class PoE2GrimoireApp {
     if (this.bubbleTimer) clearTimeout(this.bubbleTimer)
     if (this.hideTimer) clearTimeout(this.hideTimer)
     if (this.pendingLoad) clearTimeout(this.pendingLoad.timer)
-    if (this.overlayPoll) clearInterval(this.overlayPoll)
+
     this.stopPeekPoll()
     this.hotkeys?.dispose()
 

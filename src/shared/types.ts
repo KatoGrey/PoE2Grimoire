@@ -449,6 +449,7 @@ export interface LookupResult {
   attribute?: Poe2Attribute
   icon?: string
   subtitle?: string
+  slot?:import('./poe2-types').GearSlotKey
   description?: string
   guideKey?: string
 }

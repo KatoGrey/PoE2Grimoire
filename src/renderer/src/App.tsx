@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TAB_LABELS, TAB_ORDER, TOOL_ORDER, tabForDigit } from '@shared/tabs'
+import { PEEK_KEY_LABELS } from '@shared/peek'
+import { focusBuild } from '@r/lib/build-focus'
+import { openMarket } from '@r/lib/market-intent'
 import { Economy } from '@r/views/Economy'
 import { Journey } from '@r/views/Journey'
 import { Trade } from '@r/views/Trade'
@@ -91,6 +94,10 @@ export function App() {
       } else if (cmd.type === 'settings') {
         setPaletteOpen(false)
         setSettingsOpen(true)
+      } else if(cmd.type==='exchange'){
+        setPaletteOpen(false)
+        setSettingsOpen(false)
+        openMarket({mode:'exchange',seed:{from:cmd.from,quantity:cmd.quantity}})
       } else if (cmd.type === 'inspectTrade') {
         setPaletteOpen(false)
         setSettingsOpen(false)
@@ -99,6 +106,7 @@ export function App() {
         setSettingsOpen(false)
         void poe2.invoke('ui:tab', cmd.tab)
       } else if (cmd.type === 'buildSubTab') {
+        focusBuild(cmd.key,cmd.variant,cmd.focus)
         setPaletteOpen(false)
         setSettingsOpen(false)
         void poe2.invoke('ui:tab', 'build')
@@ -297,6 +305,12 @@ export function App() {
         </div>
 
         <div className="codex-actions">
+          <button className="chrome-btn gr-pause" type="button" onClick={()=>void poe2.invoke('ui:pause')}
+            aria-label="Pause all overlays" title={'Pause overlays and item checks · Resume with '+settings.hotkeys.toggleCodex+' or the tray'}>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden>
+              <path d="M3.5 2.5H6.5V13.5H3.5zM9.5 2.5H12.5V13.5H9.5z" />
+            </svg>
+          </button>
           <button className="chrome-btn expand-gr" type="button" onClick={()=>void poe2.invoke('ui:fullscreen',!state.fullscreen)}
             title={state.fullscreen?'Return to previous layout':'Fullscreen companion ('+settings.hotkeys.workspace+')'}>
             <Sigil name={state.fullscreen?'collapse':'expand'}/><span>{state.fullscreen?'Restore':'Fullscreen'}</span>
@@ -402,11 +416,7 @@ export function App() {
         </nav>
 
         <div className="codex-status-strip">
-          {state.peek?.on && (
-            <span className="pill pill-accent" title="Peek click-through mode active">
-              Peek{state.peek.held ? ' (Held)' : ''}
-            </span>
-          )}
+
           <span
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             title={
@@ -423,6 +433,10 @@ export function App() {
         </div>
       </div>
 
+      {state.peek?.on && <div className="gr-peek-strip">
+        <span>Peek · {state.peek.held?'Interactive':'Click-through'}</span>
+        <span>Hold <b>{PEEK_KEY_LABELS[settings.peekKey]}</b> to use · {settings.hotkeys.togglePeek} exits</span>
+      </div>}
       <InlayControls state={state} openSettings={() => setSettingsOpen(true)} />
 
       {/* Active View Body */}
@@ -446,7 +460,7 @@ export function App() {
         {tab === 'browse' && <WebPane which="browse" state={state} occluded={modalOpen} />}
 
         {/* Modals & Notifications */}
-        {paletteOpen && <Palette onClose={() => setPaletteOpen(false)} />}
+        {paletteOpen && <Palette state={state} onSettings={()=>setSettingsOpen(true)} onClose={() => setPaletteOpen(false)} />}
         {settingsOpen && <Settings state={state} onClose={() => setSettingsOpen(false)} />}
         <Toasts />
       </main>

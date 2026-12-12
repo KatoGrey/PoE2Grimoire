@@ -1,4 +1,5 @@
-import { useMemo } from 'react'
+import {useBuildFocus} from '@r/lib/build-focus'
+import { useMemo, useState,useRef,useEffect } from 'react'
 import type { Poe2BuildSheet, SkillGroup } from '@shared/poe2-types'
 import type { Character, LibraryEntry } from '@shared/types'
 import { GemBadge } from '@r/components/GemBadge'
@@ -25,7 +26,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
     [steps, character.level]
   )
 
-  const activeStepIndex = useMemo(() => {
+  const currentStepIndex = useMemo(() => {
     if (steps.length === 0) return -1
     if (entry.skillStep !== undefined && entry.skillStep >= 0 && entry.skillStep < steps.length) {
       return entry.skillStep
@@ -33,6 +34,18 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
     return autoStepIndex
   }, [steps.length, entry.skillStep, autoStepIndex])
 
+  const [preview,setPreview]=useState<{step:number;group:number}>()
+  const groupCard=useRef<HTMLDivElement>(null)
+  useEffect(()=>{setPreview(undefined)},[entry.key,sheet.variantIndex,currentStepIndex])
+  useBuildFocus('gem',entry.key,sheet.variantIndex,({id})=>{
+    const groupAt=(step:number)=>steps[step]?.groups.findIndex(g=>g.active.id===id||g.supports.some(s=>s.id===id))??-1
+    const step=groupAt(currentStepIndex)>=0?currentStepIndex:steps.findIndex((_,i)=>groupAt(i)>=0)
+    if(step>=0)setPreview({step,group:groupAt(step)})
+  })
+  useEffect(()=>{
+    if(preview)groupCard.current?.scrollIntoView({block:'nearest'})
+  },[preview])
+  const activeStepIndex = preview?.step??currentStepIndex
   const activeStep = activeStepIndex >= 0 ? steps[activeStepIndex] : undefined
   const isGemling = isGemlingAscendancy(sheet.ascendancy)
 
@@ -48,6 +61,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
   const spiritPct = spiritBudget > 0 ? Math.min(100, Math.round((spiritReserved / spiritBudget) * 100)) : 0
 
   const selectStep = (idx: number): void => {
+    setPreview(undefined)
     void poe2.invoke('library:skillStep', entry.key, idx)
   }
 
@@ -79,6 +93,11 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
 
   return (
     <div className="skills-view">
+      {preview&&preview.step!==currentStepIndex&&<div className="search-preview">
+        Preview · {activeStep?.name}
+        <button className="btn btn-sm" onClick={()=>setPreview(undefined)}>Return to {steps[currentStepIndex]?.name||'current step'}</button>
+        <button className="btn btn-sm" onClick={()=>selectStep(preview.step)}>Use this step</button>
+      </div>}
       {/* Leveling Step Selector + Live Companion Launcher */}
       <div className="skills-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 200 }}>
@@ -192,6 +211,8 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
             return (
               <div
                 key={group.id}
+                data-highlight={preview?.group===groupIndex}
+                ref={preview?.group===groupIndex?groupCard:undefined}
                 className={`skill-chain-card ${group.enabled === false ? 'disabled' : ''}`}
               >
                 <div

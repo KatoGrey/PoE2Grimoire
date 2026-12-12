@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { ShortcutSettings } from '@r/components/ShortcutSettings'
 import { HUD_ANCHORS, LAYOUT_PRESETS, describeScreen } from '@shared/layout'
 import { PEEK_KEYS, PEEK_KEY_LABELS, PEEK_OPACITY_MAX, PEEK_OPACITY_MIN } from '@shared/peek'
 import type { Poe2GameDataKind } from '@shared/poe2-types'
@@ -54,59 +55,13 @@ export function Settings({ state, onClose }: SettingsProps) {
   const [syncingEe2, setSyncingEe2] = useState(false)
   const [refreshingData, setRefreshingData] = useState(false)
   const [customPathDraft, setCustomPathDraft] = useState(settings.ee2.customConfigPath ?? '')
-  const [skillsKeyDraft, setSkillsKeyDraft] = useState(settings.companion.skillsKey)
-  const [passivesKeyDraft, setPassivesKeyDraft] = useState(settings.companion.passivesKey)
-  const [hotkeysDraft, setHotkeysDraft] = useState(settings.hotkeys)
-  const skipBlurFieldRef = useRef<string | null>(null)
 
   useEffect(() => {
     setCustomPathDraft(settings.ee2.customConfigPath ?? '')
   }, [settings.ee2.customConfigPath])
 
-  useEffect(() => {
-    setSkillsKeyDraft(settings.companion.skillsKey)
-  }, [settings.companion.skillsKey])
-
-  useEffect(() => {
-    setPassivesKeyDraft(settings.companion.passivesKey)
-  }, [settings.companion.passivesKey])
-
-  useEffect(() => {
-    setHotkeysDraft(settings.hotkeys)
-  }, [
-    settings.hotkeys.toggleCodex,
-    settings.hotkeys.toggleHud,
-    settings.hotkeys.openSearch,
-    settings.hotkeys.workspace,
-    settings.hotkeys.togglePeek
-  ])
-
   const patch = (p: Partial<SettingsModel>): void => {
     void poe2.invoke('settings:patch', p)
-  }
-
-  const commitSkillsKey = (): void => {
-    const next = skillsKeyDraft.trim().toUpperCase() || 'G'
-    setSkillsKeyDraft(next)
-    if (next !== settings.companion.skillsKey) {
-      patch({ companion: { ...settings.companion, skillsKey: next } })
-    }
-  }
-
-  const commitPassivesKey = (): void => {
-    const next = passivesKeyDraft.trim().toUpperCase() || 'P'
-    setPassivesKeyDraft(next)
-    if (next !== settings.companion.passivesKey) {
-      patch({ companion: { ...settings.companion, passivesKey: next } })
-    }
-  }
-
-  const commitHotkey = (field: keyof SettingsModel['hotkeys']): void => {
-    const next = hotkeysDraft[field].trim()
-    setHotkeysDraft((cur) => ({ ...cur, [field]: next }))
-    if (next !== settings.hotkeys[field]) {
-      patch({ hotkeys: { ...settings.hotkeys, [field]: next } })
-    }
   }
 
   const handleSyncEe2 = async (): Promise<void> => {
@@ -665,7 +620,7 @@ export function Settings({ state, onClose }: SettingsProps) {
           {tab === 'companions' && (
             <>
               <section className="settings-section">
-                <div className="settings-section-title">In-Game Panel Companions (G / P)</div>
+                <div className="settings-section-title">In-game panel companions</div>
 
                 <div className="setting-row">
                   <div className="setting-row-copy">
@@ -676,80 +631,6 @@ export function Settings({ state, onClose }: SettingsProps) {
                     checked={settings.companion.enabled}
                     onChange={(v) => patch({ companion: { ...settings.companion, enabled: v } })}
                     label="Enable Companions"
-                  />
-                </div>
-
-                <div className="setting-row">
-                  <div className="setting-row-copy">
-                    <span className="setting-label">In-Game Skills Key</span>
-                    <span className="setting-hint">Default PoE 2 key: G</span>
-                  </div>
-                  <input
-                    type="text"
-                    className="field-input"
-                    style={{ width: 76, textAlign: 'center', textTransform: 'uppercase' }}
-                    maxLength={8}
-                    value={skillsKeyDraft}
-                    onChange={(e) => setSkillsKeyDraft(e.target.value.toUpperCase())}
-                    onBlur={() => {
-                      if (skipBlurFieldRef.current === 'skillsKey') {
-                        skipBlurFieldRef.current = null
-                        return
-                      }
-                      commitSkillsKey()
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        commitSkillsKey()
-                        skipBlurFieldRef.current = 'skillsKey'
-                        e.currentTarget.blur()
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        e.nativeEvent.stopPropagation()
-                        skipBlurFieldRef.current = 'skillsKey'
-                        setSkillsKeyDraft(settings.companion.skillsKey)
-                        e.currentTarget.blur()
-                      }
-                    }}
-                  />
-                </div>
-
-                <div className="setting-row">
-                  <div className="setting-row-copy">
-                    <span className="setting-label">In-Game Passive Tree Key</span>
-                    <span className="setting-hint">Default PoE 2 key: P</span>
-                  </div>
-                  <input
-                    type="text"
-                    className="field-input"
-                    style={{ width: 76, textAlign: 'center', textTransform: 'uppercase' }}
-                    maxLength={8}
-                    value={passivesKeyDraft}
-                    onChange={(e) => setPassivesKeyDraft(e.target.value.toUpperCase())}
-                    onBlur={() => {
-                      if (skipBlurFieldRef.current === 'passivesKey') {
-                        skipBlurFieldRef.current = null
-                        return
-                      }
-                      commitPassivesKey()
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        commitPassivesKey()
-                        skipBlurFieldRef.current = 'passivesKey'
-                        e.currentTarget.blur()
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        e.nativeEvent.stopPropagation()
-                        skipBlurFieldRef.current = 'passivesKey'
-                        setPassivesKeyDraft(settings.companion.passivesKey)
-                        e.currentTarget.blur()
-                      }
-                    }}
                   />
                 </div>
 
@@ -768,7 +649,7 @@ export function Settings({ state, onClose }: SettingsProps) {
                 <div className="setting-row">
                   <div className="setting-row-copy">
                     <span className="setting-label">Chat-Safe Mode</span>
-                    <span className="setting-hint">Ignore G / P while PoE 2 chat box is toggled open with Enter</span>
+                    <span className="setting-hint">Ignore panel keys while PoE 2 chat is open</span>
                   </div>
                   <Toggle
                     checked={settings.companion.chatSafe}
@@ -903,11 +784,11 @@ export function Settings({ state, onClose }: SettingsProps) {
               </section>
 
               <section className="settings-section">
-                <div className="settings-section-title">Global Overlay Hotkeys</div>
+                <div className="settings-section-title">Keyboard shortcuts</div>
                 <div className="setting-row">
                   <div className="setting-row-copy">
                     <span className="setting-label">Only Hold Hotkeys While PoE 2 Is Active</span>
-                    <span className="setting-hint">Releases F6/F7 automatically when alt-tabbed to other apps</span>
+                    <span className="setting-hint">Release shortcuts when switching to another app</span>
                   </div>
                   <Toggle
                     checked={settings.hotkeysOnlyInGame}
@@ -915,52 +796,7 @@ export function Settings({ state, onClose }: SettingsProps) {
                     label="Only Hold Hotkeys In Game"
                   />
                 </div>
-                {(
-                  [
-                    ['toggleCodex', 'Toggle Codex Panel'],
-                    ['toggleHud', 'Toggle HUD Pins'],
-                    ['workspace', 'Fullscreen companion'],
-                    ['openSearch', 'Open Quick Search'],
-                    ['togglePeek', 'Toggle Peek Mode']
-                  ] as const
-                ).map(([field, label]) => (
-                  <div key={field} className="setting-row">
-                    <span className="setting-label">{label}</span>
-                    <input
-                      type="text"
-                      className="field-input"
-                      style={{ width: 120, textAlign: 'center' }}
-                      value={hotkeysDraft[field]}
-                      onChange={(e) =>
-                        setHotkeysDraft((cur) => ({ ...cur, [field]: e.target.value }))
-                      }
-                      onBlur={() => {
-                        const key = `hotkey:${field}`
-                        if (skipBlurFieldRef.current === key) {
-                          skipBlurFieldRef.current = null
-                          return
-                        }
-                        commitHotkey(field)
-                      }}
-                      onKeyDown={(e) => {
-                        const key = `hotkey:${field}`
-                        if (e.key === 'Enter') {
-                          e.preventDefault()
-                          commitHotkey(field)
-                          skipBlurFieldRef.current = key
-                          e.currentTarget.blur()
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          e.nativeEvent.stopPropagation()
-                          skipBlurFieldRef.current = key
-                          setHotkeysDraft((cur) => ({ ...cur, [field]: settings.hotkeys[field] }))
-                          e.currentTarget.blur()
-                        }
-                      }}
-                    />
-                  </div>
-                ))}
+                <ShortcutSettings settings={settings} config={ee2.config} />
 
                 {hotkeyErrors.length > 0 && (
                   <div className="ee2-conflict-box">

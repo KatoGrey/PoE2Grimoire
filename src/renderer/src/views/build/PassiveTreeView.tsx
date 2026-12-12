@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useBuildFocus } from '@r/lib/build-focus'
 import type { PassiveNodeView as Node, PassiveTreeViewModel, Poe2BuildSheet } from '@shared/poe2-types'
 import type { LibraryEntry } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
@@ -324,6 +325,14 @@ function TreeMap({
     preview !== undefined ? 'Preview' : route.confirmed ? 'My marker' : trial ? 'Trials' : 'Level estimate'
   const step = tree.steps[route.step]
   const regionName = region === 'ascendancy' ? selectedAsc : atlas ? 'Atlas' : 'Passives'
+  useBuildFocus('node',entry.key,sheet.variantIndex,({name})=>{
+    if(atlas){onAtlas();return false}
+    const live=tree.nodes.filter(n=>n.name?.toLowerCase()===name.toLowerCase()&&(!asc(n)||n.ascendancyName===tree.ascendancyName))
+    const p=live.find(n=>n.taken)??live[0]
+    setSearch(name)
+    setIndex(0)
+    if(p){moveTo(p);setDetail(true)}
+  })
   const jump = (p: Node) => {
     moveTo(p)
     setDetail(true)

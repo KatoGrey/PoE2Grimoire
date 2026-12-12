@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GearComparison } from './GearComparison'
-import { verdictForSlot } from '@shared/gear-comparison'
+import { canEquip, verdictForSlot } from '@shared/gear-comparison'
 import { useRates } from '@r/lib/quotes'
 import { Art } from '@r/components/Art'
 import { PricePanel } from '@r/components/PricePanel'
@@ -271,6 +271,7 @@ export function Bubble() {
       </div>}
       {payload.price && (payload.source==='hover'?<PriceLine price={payload.price}/>:<>
         <PricePanel price={payload.price} compact open={()=>void poe2.invoke('checks:open',payload.id)}/>
+        {payload.copied?.kind==='currency'&&<button className="btn btn-sm" onClick={()=>void poe2.invoke('checks:exchange',payload.id)}>Calculate exchange ›</button>}
         <RecentOffers check={payload} history={appState?.recentChecks??[]} snapshot={rates}/>
         <ComparisonSummary check={payload} league={payload.price.league}/>
       </>)}
@@ -278,10 +279,10 @@ export function Bubble() {
         <EquipmentBubbleBody
           icon={payload.icon}
           verdict={payload.verdict}
-
+          checkId={payload.id}
           onViewSlot={
             guideKey
-              ? () => void poe2.invoke('openBuildSection', guideKey, 'gear', buildMeta.variantIndex)
+              ? (slot) => void poe2.invoke('openBuildSection', guideKey, 'gear', buildMeta.variantIndex,slot?{kind:'gear',slot}:undefined)
               : undefined
           }
         />
@@ -325,25 +326,27 @@ function PriceLine({price}: {price: NonNullable<BubblePayload['price']>}) {
 interface EquipmentBubbleProps {
   icon?:string
   verdict: ItemVerdict
-  onViewSlot?: () => void
+  checkId:string
+  onViewSlot?: (slot?:GearSlotKey) => void
 }
 
-function EquipmentBubbleBody({ icon, verdict: original, onViewSlot }: EquipmentBubbleProps) {
+function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: EquipmentBubbleProps) {
   const [slot, setSlot] = useState<GearSlotKey>()
   const [equipped, setEquipped] = useState<GearSlotKey>()
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
   const verdict = verdictForSlot(original,slot)
   const { item } = verdict
-  const equippedDone = !!equipped && equipped === verdict.slot
+  const equippedDone = !!equipped
+  const allowed=!!verdict.slot&&canEquip(original,verdict.slot)
   const scored = verdict.comparison?.scored ?? true
   const tone = scored ? verdict.verdict : 'sidegrade'
   const onEquip = async () => {
-    if (!verdict.slot || pending) return
+    if (!verdict.slot || pending || equippedDone || !allowed) return
     setPending(true)
     setFailed(false)
     try {
-      await poe2.invoke('equipCopiedItem', verdict.slot, item)
+      await poe2.invoke('equipCopiedItem', verdict.slot, checkId)
       setEquipped(verdict.slot)
       setSlot(verdict.slot)
     } catch { setFailed(true) }
@@ -450,14 +453,14 @@ function EquipmentBubbleBody({ icon, verdict: original, onViewSlot }: EquipmentB
             <button
               type="button"
               className={`btn btn-sm ${equippedDone ? 'btn-equipped' : 'btn-primary'}`}
-              disabled={pending || equippedDone}
+              disabled={pending || equippedDone || !allowed}
               onClick={onEquip}
             >
-              {equippedDone ? 'Equipped to My Gear ✓' : 'Equip to My Gear'}
+              {equipped ? 'Saved to '+GEAR_SLOT_LABELS[equipped]+' ✓' : allowed?'Equip to My Gear':'Cannot equip'}
             </button>
           )}
           {onViewSlot && (
-            <button type="button" className="btn btn-sm" onClick={onViewSlot}>
+            <button type="button" className="btn btn-sm" onClick={()=>onViewSlot(verdict.slot)}>
               View Slot
             </button>
           )}

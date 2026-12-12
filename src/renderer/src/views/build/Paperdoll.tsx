@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import {useBuildFocus} from '@r/lib/build-focus'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import {
   GEAR_SLOT_KEYS,
   GEAR_SLOT_LABELS,
@@ -61,6 +62,16 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
     return map
   }, [sheet.gear])
 
+  const overview=useRef<HTMLDivElement>(null)
+  const [missing,setMissing]=useState<GearSlotKey>()
+  useEffect(()=>{ setMissing(undefined) },[entry.key,sheet.variantIndex])
+  useBuildFocus('gear',entry.key,sheet.variantIndex,({slot})=>{
+    setWeaponSet(slot==='Weapon2'||slot==='Offhand2'?2:1)
+    setMissing(gearBySlot.has(slot)?undefined:slot)
+    setPinnedRef({kind:'gear',slot})
+    setHoveredRef(null)
+    requestAnimationFrame(()=>overview.current?.scrollIntoView({block:'nearest'}))
+  })
   const hasSet2 = gearBySlot.has('Weapon2') || gearBySlot.has('Offhand2')
 
   const isChecked = (slot: GearSlotKey): boolean =>
@@ -381,7 +392,11 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
         </div>
 
         {/* Authentic PoE 2 Tooltip Inspector */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div ref={overview} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {missing && <div role="status" className="search-preview">
+            No guide item in {GEAR_SLOT_LABELS[missing]} for this variant.
+            <button className="btn btn-sm" onClick={()=>setMissing(undefined)}>Dismiss</button>
+          </div>}
           {activeInspect ? (
             <>
               <div
