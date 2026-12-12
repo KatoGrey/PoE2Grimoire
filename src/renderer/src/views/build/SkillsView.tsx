@@ -62,7 +62,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
 
   const selectStep = (idx: number): void => {
     setPreview(undefined)
-    void poe2.invoke('library:skillStep', entry.key, idx)
+    void poe2.invoke('library:skillStep', entry.key, idx,sheet.variantIndex)
   }
 
   const handleToggleGem = (
@@ -135,7 +135,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => void poe2.invoke('library:skillStep',entry.key,null)}
+              onClick={() => void poe2.invoke('library:skillStep',entry.key,null,sheet.variantIndex)}
               title={`Jump to recommended step for Level ${character.level}`}
             >
               Follow Lv {character.level}

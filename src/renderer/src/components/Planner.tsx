@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import type { PlannerPreview } from '@shared/native-planner'
-import { plannerLink } from '@shared/progression'
 import { poe2 } from '@r/lib/bridge'
+import { plannerPasteSource, plannerStageAt } from '@r/lib/planner-preview'
 import '../styles/planner.css'
 
 interface Props {
@@ -52,15 +52,16 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
   const [files, setFiles] = useState<string[]>([])
   const [fromPage, setFromPage] = useState(!!buildKey)
   async function action(fn: () => Promise<void>) {
+    const current = generation.current
     setBusy(true)
     setFailure('')
     setInfo('')
     try {
       await fn()
     } catch (e) {
-      setFailure(message(e))
+      if (current === generation.current) setFailure(message(e))
     } finally {
-      setBusy(false)
+      if (current === generation.current) setBusy(false)
     }
   }
   async function preview(
@@ -71,14 +72,14 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
       | { filename: string }
   ) {
     const current = ++generation.current
-    setSaved('')
-    setCloud('')
     if (!('file' in source)) setPlan(null)
     await action(async () => {
       for (let pass = 0; pass < 14 && current === generation.current; pass++) {
         const result = await poe2.invoke('planner:preview', source)
         if (current !== generation.current) return
         if (result) {
+          setSaved('')
+          setCloud('')
           setPlan(result)
           setFromPage('key' in source)
           return
@@ -105,17 +106,17 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
       el.close()
     }
   }, [])
-  const stage =
-    plan?.stages.filter((s) => s.minLevel !== undefined && s.minLevel <= level).at(-1) ?? plan?.stages[0]
+  const stage = plan && plannerStageAt(plan.stages, level)
+  const gggBuildId = plan?.gggBuildId
+  const source = plannerPasteSource(raw)
   function paste() {
-    const url = plannerLink(raw)
-    if (url) {
+    if ('url' in source) {
       void action(async () => {
-        const result = await poe2.invoke('library:addUrl', url)
+        const result = await poe2.invoke('library:addUrl', source.url)
         if (!result.ok) throw new Error(result.error)
         close()
       })
-    } else void preview({ code: raw })
+    } else void preview(source)
   }
   return (
     <dialog
@@ -186,25 +187,77 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
                 </select>
               </label>
             )}
-            <div className="native-counts">
-              {[
-                [plan.passives, 'Passives'],
-                [plan.skills, 'Skill groups'],
-                [plan.supports, 'Links'],
-                [plan.slots, 'Gear hints']
-              ].map(([count, title]) => (
-                <div key={title}>
-                  <b>{count}</b>
-                  <span>{title}</span>
-                </div>
-              ))}
+            {plan.warnings.map((w, i) => (
+              <p className="native-warning" key={i}>
+                {w}
+              </p>
+            ))}
+            <div className="native-actions">
+              {plan.code && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  title="Copy the complete native .build JSON to the clipboard"
+                  onClick={() =>
+                    void action(async () => {
+                      await poe2.invoke('planner:copy', plan.code)
+                      setInfo('Copied native .build JSON')
+                    })
+                  }
+                >
+                  Copy code
+                </button>
+              )}
+              {gggBuildId && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  title={'GGG build ID supplied by Maxroll · ' + gggBuildId}
+                  onClick={() =>
+                    void action(async () => {
+                      await poe2.invoke('app:copy', gggBuildId)
+                      setInfo('Copied GGG build ID · ' + gggBuildId)
+                    })
+                  }
+                >
+                  Copy GGG build ID
+                </button>
+              )}
             </div>
+            {gggBuildId && (
+              <div className="native-dest">
+                <small>GGG BUILD ID FROM MAXROLL</small>
+                <div className="selectable">{gggBuildId}</div>
+              </div>
+            )}
+            {info && (
+              <div className="native-success" role="status">
+                {info}
+              </div>
+            )}
+            {plan.code && (
+              <div className="native-counts">
+                {[
+                  [plan.passives, 'Passives'],
+                  [plan.skills, 'Skill groups'],
+                  [plan.supports, 'Links'],
+                  [plan.slots, 'Gear hints']
+                ].map(([count, title]) => (
+                  <div key={title}>
+                    <b>{count}</b>
+                    <span>{title}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {plan.stages.length > 0 && (
               <section>
                 <small>GUIDE STEPS · YOUR LEVEL {level}</small>
                 {plan.stages.map((s, i) => (
                   <div key={i} className={'native-stage ' + (s === stage ? 'now' : '')}>
-                    <b>{s.minLevel ? 'Lv ' + s.minLevel + '+' : '—'}</b>
+                    <b>{s.minLevel ? 'Lv ' + s.minLevel + (s.maxLevel ? '–' + s.maxLevel : '+') : '—'}</b>
                     <span>
                       {s.name} {s === stage ? ' · current' : ''}
                     </span>
@@ -213,85 +266,73 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
                 ))}
               </section>
             )}
-            {plan.warnings.map((w, i) => (
-              <p className="native-warning" key={i}>
-                {w}
-              </p>
-            ))}
-            <details>
-              <summary>View native build code</summary>
-              <textarea
-                className="field-textarea"
-                rows={6}
-                readOnly
-                value={plan.code}
-                onFocus={(e) => e.target.select()}
-              />
-            </details>
-            <div className="native-dest">
-              <small>{saved ? 'SAVED TO' : 'GAME PLANNER FOLDER'}</small>
-              <div className="selectable">{saved || plan.directory}</div>
-              {saved
-                ? 'Select the new build in PoE 2’s Build Planner.'
-                : 'Existing files are kept. Matching names get a numbered copy.'}
-            </div>
-            <div className="native-actions">
-              {!fromPage && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy}
-                  onClick={() =>
-                    void action(async () => {
-                      await poe2.invoke('planner:import', plan.code)
-                      close()
-                    })
-                  }
-                >
-                  {plan.passives ? 'Add to Library & view tree' : 'Add to Library'}
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={busy || !!saved}
-                className="btn btn-primary"
-                onClick={() => void action(async () => setSaved(await poe2.invoke('planner:save', plan.code)))}
-              >
-                {saved ? '✓ Saved' : 'Save to PoE 2'}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() =>
-                  void action(async () => {
-                    await poe2.invoke('planner:copy', plan.code)
-                    setInfo('Copied native .build JSON')
-                  })
-                }
-              >
-                Copy code
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() => void action(() => poe2.invoke('planner:folder'))}
-              >
-                Open folder
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy || !!cloud}
-                title="Save a copy in Downloads and open the official upload page. You choose what to upload."
-                onClick={() =>
-                  void action(async () => setCloud((await poe2.invoke('planner:cloud', plan.code)) ?? ''))
-                }
-              >
-                {cloud ? '✓ Exported' : 'GeForce NOW · Export'}
-              </button>
-              {fromPage && buildKey && pageUrl && (
+            {plan.code && (
+              <>
+                <details>
+                  <summary>View native build code</summary>
+                  <textarea
+                    className="field-textarea"
+                    rows={6}
+                    readOnly
+                    value={plan.code}
+                    onFocus={(e) => e.target.select()}
+                  />
+                </details>
+                <div className="native-dest">
+                  <small>{saved ? 'SAVED TO' : 'GAME PLANNER FOLDER'}</small>
+                  <div className="selectable">{saved || plan.directory}</div>
+                  {saved
+                    ? 'Select the new build in PoE 2’s Build Planner.'
+                    : 'Existing files are kept. Matching names get a numbered copy.'}
+                </div>
+                <div className="native-actions">
+                  {!fromPage && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          await poe2.invoke('planner:import', plan.code)
+                          close()
+                        })
+                      }
+                    >
+                      Add to Library
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy || !!saved}
+                    className="btn btn-primary"
+                    onClick={() => void action(async () => setSaved(await poe2.invoke('planner:save', plan.code)))}
+                  >
+                    {saved ? '✓ Saved' : 'Save to PoE 2'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => void action(() => poe2.invoke('planner:folder'))}
+                  >
+                    Open folder
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy || !!cloud}
+                    title="Save a copy in Downloads and open the official upload page. You choose what to upload."
+                    onClick={() =>
+                      void action(async () => setCloud((await poe2.invoke('planner:cloud', plan.code)) ?? ''))
+                    }
+                  >
+                    {cloud ? '✓ Exported' : 'GeForce NOW · Export'}
+                  </button>
+                </div>
+              </>
+            )}
+            {fromPage && buildKey && pageUrl && (
+              <div className="native-actions">
                 <button
                   type="button"
                   className="btn"
@@ -310,8 +351,8 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
                 >
                   Follow in Grimoire
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </>
         )}
         {cloud && (
@@ -322,11 +363,6 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
           </div>
         )}
         {busy && <div role="status">Preparing build…</div>}
-        {info && (
-          <div className="native-success" role="status">
-            {info}
-          </div>
-        )}
         {failure && (
           <div className="native-warning" role="alert">
             {failure}
@@ -346,7 +382,7 @@ function PlannerDialog({ buildKey, variant, pageUrl, level, close }: Props & { c
             />
             <div className="native-actions">
               <button type="button" className="btn btn-primary" disabled={!raw.trim()} onClick={paste}>
-                {plannerLink(raw) ? 'Open in Grimoire' : 'Preview code'}
+                {'url' in source ? 'Open in Grimoire' : 'Preview code'}
               </button>
               <button type="button" className="btn" onClick={() => void preview({ file: true })}>
                 Choose .build

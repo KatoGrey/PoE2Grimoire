@@ -286,20 +286,19 @@ function extractPlannerRef(post: Obj): ExtractedPlannerRef | undefined {
 
     const rawIdAttr = attrs ? str(attrs.plannerId) ?? str(attrs.profileId) : undefined
     const attrId = rawIdAttr && PLANNER_ID_RE.test(rawIdAttr) ? rawIdAttr : undefined
-    const plannerId = parsedLink?.kind === 'planner' ? parsedLink.id : profile?.id ?? attrId
-    const visibleVariant =
-      parsedLink?.kind === 'planner' && (!profile || parsedLink.id === profile.id) ? parsedLink.variant : undefined
-
-    if (plannerId || profile) {
-      return { plannerId, visibleVariant, profile }
+    // An edited link can arrive before its embed is refreshed. Keep the link's
+    // visible index for attachPlannerToGuide, which resolves it on the new data.
+    const plannerId = parsedLink?.kind === 'planner' ? parsedLink.id : attrId ?? profile?.id
+    if (plannerId) {
+      const visibleVariant = parsedLink?.kind === 'planner' ? parsedLink.variant : undefined
+      return { plannerId, visibleVariant, profile: profile?.id === plannerId ? profile : undefined }
     }
   }
 
   const directProfile = normaliseProfile(post.plannerProfile)
   const directId = str(post.plannerId)
-  if (directProfile || (directId && PLANNER_ID_RE.test(directId))) {
-    return { plannerId: directProfile?.id ?? directId, profile: directProfile }
-  }
+  const plannerId = directId && PLANNER_ID_RE.test(directId) ? directId : directProfile?.id
+  if (plannerId) return { plannerId, profile: directProfile?.id === plannerId ? directProfile : undefined }
 
   return undefined
 }

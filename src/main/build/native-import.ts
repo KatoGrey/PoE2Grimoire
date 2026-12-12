@@ -9,7 +9,13 @@ import type {
   Poe2PlannerVariant
 } from '@shared/poe2-types'
 import type { GuideDoc } from '@shared/types'
-import { getAscendancy, nativeLocations, parseNativePlan, type NativeBuild } from './native-planner'
+import {
+  getAscendancy,
+  nativeLocations,
+  nativePassiveNodes,
+  parseNativePlan,
+  type NativeBuild
+} from './native-planner'
 
 type Passive = Exclude<NonNullable<NativeBuild['passives']>[number], string>
 type Skill = Exclude<NonNullable<NativeBuild['skills']>[number], string>
@@ -60,15 +66,10 @@ function stage({ minLevel, maxLevel }: Band) {
 /** Invert the same passive_tree node keys consumed by buildPassiveTreeView. Never use
  * a display name, the Atlas, the PassiveSkills table row index or a guessed coordinate. */
 function passiveIndex(tree: unknown): Map<string, number | null> {
-  const data = object(tree)
-  const nodes = object(object(data.passive_tree).nodes ?? data.nodes)
   const result = new Map<string, number | null>()
-  for (const [key, raw] of Object.entries(nodes)) {
-    const node = object(raw)
-    const id = Number(node.id ?? key)
-    if (!Number.isSafeInteger(id) || id < 0 || node.isProxy || typeof node.skill_id !== 'string') continue
-    const previous = result.get(node.skill_id)
-    result.set(node.skill_id, previous === undefined || previous === id ? id : null)
+  for (const [id, skill] of nativePassiveNodes(tree)) {
+    const previous = result.get(skill)
+    result.set(skill, previous === undefined || previous === id ? id : null)
   }
   return result
 }
@@ -90,8 +91,14 @@ function importPassives(build: NativeBuild, tree: unknown, warnings: string[]) {
   const index = source.length ? passiveIndex(tree) : new Map<string, number>()
   const skills = object(object(tree).passive_skills)
   const ascendancies = new Set<string>()
+  let inactive = 0
   const rows = source.flatMap((raw) => {
     const p: Passive = typeof raw === 'string' ? { id: raw } : raw
+    const span = bounds(p.level_interval)
+    if (span.minLevel > span.maxLevel) {
+      inactive++
+      return []
+    }
     const id = index.get(p.id)
     if (id == null) return []
     const skill = object(skills[p.id])
@@ -99,22 +106,19 @@ function importPassives(build: NativeBuild, tree: unknown, warnings: string[]) {
     if (typeof skill.ascendancy === 'string') ascendancies.add(skill.ascendancy)
     return [
       {
-        ...bounds(p.level_interval),
+        ...span,
         id,
         set: p.weapon_set,
         choice: attribute(skill, plain(p.additional_text))
       }
     ]
   })
-  if (source.length && !rows.length) {
-    throw new Error(
-      'No native passive IDs matched the local tree. Load current Maxroll tree data and try again.'
-    )
-  }
-  if (rows.length < source.length) {
-    warnings.push(
-      source.length - rows.length + ' native passive entries lack a unique match in the local tree.'
-    )
+  if (inactive) warnings.push('Some passive entries have no playable levels and were skipped.')
+  const unresolved = source.length - inactive - rows.length
+  if (unresolved && !rows.length) {
+    warnings.push('No passives matched the local tree. Refresh tree data and re-import to restore them.')
+  } else if (unresolved) {
+    warnings.push(unresolved + ' native passive entries lack a unique match in the local tree.')
   }
   const conflicts = new Set<number>()
   const variants: Poe2PlannerPassiveVariantRaw[] = bands(rows).map((band) => {
@@ -155,7 +159,8 @@ function importSkills(build: NativeBuild) {
       return { ...bounds(sup.level_interval, span), id: sup.id, note: plain(sup.additional_text) }
     })
     const note = plain(gem.additional_text)
-    const set = /^Weapon set ([12])$/im.exec(note)?.[1]
+    const primary = note.split(/^Alternate setup$/im, 1)[0]
+    const set = /^Weapon set ([12])$/im.exec(primary)?.[1]
     const weaponSet: 1 | 2 | 'both' = set === '1' ? 1 : set === '2' ? 2 : 'both'
     return { ...span, id: gem.id, supports, note, weaponSet }
   })
@@ -202,13 +207,17 @@ function importGear(build: NativeBuild, warnings: string[]) {
     return [{ ...bounds(hint.level_interval), slot, id }]
   })
   if (rows.length < source.length) warnings.push('Some inventory hints have no matching Grimoire slot.')
+  let overlap = false
   const variants = bands(rows).map((band) => {
     const refs: Record<string, string> = {}
     for (const row of rows) {
-      if (at(row, band.minLevel)) refs[row.slot] ??= row.id
+      if (!at(row, band.minLevel)) continue
+      if (refs[row.slot]) overlap = true
+      else refs[row.slot] = row.id
     }
     return { ...stage(band), items: refs }
   })
+  if (overlap) warnings.push('Overlapping inventory hints use the first item in each slot for that level.')
   return { items, variants }
 }
 
@@ -225,6 +234,15 @@ export function importNativePlan(code: string, tree: unknown, capturedAt = Date.
   const { variants: trees, mappedPassives, asc } = importPassives(build, tree, warnings)
   const steps = importSkills(build)
   const gear = importGear(build, warnings)
+  const hasSkills = steps.some((s) => s.skills.length)
+  const hasGear = gear.variants.some((v) => Object.keys(v.items).length)
+  if (!mappedPassives && !hasSkills && !hasGear) {
+    throw new Error(
+      plan.passives
+        ? 'No usable passives matched the local tree. Check the level ranges and refresh Maxroll tree data.'
+        : 'No usable skills or equipment slots matched this build.'
+    )
+  }
   const className = asc?.className
   const ascendancy = asc?.name ?? plan.ascendancy
   const variant: Poe2PlannerVariant = {

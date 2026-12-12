@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { manualSkillStep } from '@shared/skill-selection'
+import { manualSkillStep, validManualStep } from '@shared/skill-selection'
 import type { GuideDoc, LibraryEntry } from '@shared/types'
 import { Library } from '../src/main/library'
 
@@ -38,6 +38,26 @@ function reload(patch?: Partial<LibraryEntry>) {
   }
   library = new Library(dir)
 }
+
+it('ignores saved steps missing from a refreshed variant without discarding the preference', () => {
+  reload({ variant: 0, skillStep: 0, skillStepsByVariant: { 0: 0, 2: 3 } })
+  expect(validManualStep(entry(), 0, 1)).toBe(0)
+  expect(validManualStep(entry(), 2, 2)).toBeUndefined()
+  expect(validManualStep(entry(), 2, 3)).toBeUndefined()
+  expect(validManualStep(entry(), 2, 4)).toBe(3)
+  expect(manualSkillStep(entry(), 2)).toBe(3)
+})
+
+it('validates legacy step bounds against the requested variant and requires a real step count', () => {
+  const legacy = { variant: 2, skillStep: 1 }
+  expect(validManualStep(legacy, 2, 2)).toBe(1)
+  expect(validManualStep(legacy, 2, 1)).toBeUndefined()
+  expect(validManualStep(legacy, 0, 2)).toBeUndefined()
+  expect(validManualStep(undefined, 2, 2)).toBeUndefined()
+  for (const total of [-1, 0, 2.5, NaN, Infinity]) {
+    expect(validManualStep(legacy, 2, total)).toBeUndefined()
+  }
+})
 
 it('migrates the original manual step on first switch, including step zero and noncontiguous variants', () => {
   reload({ skillStep: 0 })

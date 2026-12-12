@@ -328,7 +328,9 @@ function resolveSkillSteps(
 
       const supports: GemRef[] = []
       for (let i = 1; i < rawGems.length; i++) {
-        const sup = resolveGemEntry(rawGems[i], true, lookup)
+        const gem = rawGems[i]
+        if (isObj(gem) && gem.enabled === false) continue
+        const sup = resolveGemEntry(gem, true, lookup)
         if (sup) supports.push(sup)
       }
 
@@ -752,7 +754,7 @@ function selectEquipmentVariant(variant: Poe2PlannerVariant | undefined): {
   }
 }
 
-function resolveGearAndJewels(
+export function resolveGearAndJewels(
   variant: Poe2PlannerVariant | undefined,
   itemsMap: Record<string, Poe2PlannerItem>,
   lookup: GameDataLookup
@@ -1433,40 +1435,14 @@ function resolveAtlasNodes(
   variant: Poe2PlannerVariant | undefined,
   lookup: GameDataLookup
 ): Array<{ id: number; name: string; stats?: string[] }> {
-  const atlasVariants = variant?.atlas?.variants
-  if (!Array.isArray(atlasVariants) || atlasVariants.length === 0) return []
-  const activeIdx = finiteNum(variant?.atlas?.active)
-  const chosen =
-    activeIdx !== undefined && activeIdx >= 0 && activeIdx < atlasVariants.length
-      ? atlasVariants[activeIdx]
-      : atlasVariants[0]
+  // Use the tree view's history parser for direct and nested Atlas histories.
+  // An explicit starting allocation takes effect before any subsequent edits.
+  const chosen = selectPassiveVariant({ name: 'Atlas', passives: variant?.atlas })
   if (!chosen) return []
-
-  const nodeIds = new Set<number>()
-  if (Array.isArray(chosen.nodes)) {
-    for (const id of chosen.nodes) {
-      const n = finiteNum(id)
-      if (n !== undefined) nodeIds.add(n)
-    }
-  }
-  if (Array.isArray(chosen.history)) {
-    for (const step of chosen.history) {
-      if (Array.isArray(step.remove)) {
-        for (const id of step.remove) {
-          const n = finiteNum(id)
-          if (n !== undefined) nodeIds.delete(n)
-        }
-      }
-      if (Array.isArray(step.add)) {
-        for (const id of step.add) {
-          const n = finiteNum(id)
-          if (n !== undefined) nodeIds.add(n)
-        }
-      }
-    }
-  }
-
-  return Array.from(nodeIds).map((id) => {
+  const source = Array.isArray(chosen.nodes) && Array.isArray(chosen.history)
+    ? { ...chosen, history: [{ add: chosen.nodes }, ...chosen.history] }
+    : chosen
+  return replayPassiveHistory(source).allocatedIds.map((id) => {
     const resolved = lookup.passiveNode(id)
     const out: { id: number; name: string; stats?: string[] } = {
       id,

@@ -2,13 +2,14 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { PLANNER_CLASSES } from '@shared/classes'
+import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
 import { parseStepLevelRange, stageLevels } from '@shared/progression'
 import type { NativePlan } from '@shared/native-planner'
 import type { GearSlotKey, Poe2BuildSheet, Poe2GearItem, Poe2PlannerVariant } from '@shared/poe2-types'
 import type { GuideDoc } from '@shared/types'
 import type { GameDataLookup } from '../gamedata/lookup'
 import { replayPassiveHistory, selectPassiveVariant } from './passive-tree'
-import { buildPoe2Sheet } from './sheet'
+import { resolveGearAndJewels } from './sheet'
 
 // GGG's native format is JSON. PassiveSkills IDs are NOT the numeric tree node keys.
 // https://www.pathofexile.com/developer/docs/game#build-planner
@@ -199,50 +200,104 @@ function progression(
   }))
 }
 
+// Use exactly the same node keys for import and export, regardless of cache shape.
+// Atlas nodes and proxies are never character passive recommendations.
+export function* nativePassiveNodes(tree: unknown): Generator<[number, string]> {
+  const data = obj(tree)
+  const nodes = obj(data.passive_tree).nodes ?? data.nodes
+  if (!nodes || typeof nodes !== 'object') return
+  for (const [key, raw] of Object.entries(nodes)) {
+    const node = obj(raw)
+    const id = Number(node.id ?? key)
+    if (!Number.isSafeInteger(id) || id < 0 || node.isProxy || typeof node.skill_id !== 'string') continue
+    yield [id, node.skill_id]
+  }
+}
+
+type PassiveSource = NonNullable<ReturnType<typeof selectPassiveVariant>>
+type PassiveHint = z.infer<typeof passive>
+
+// A named tree may itself contain a level-by-level history. Only split it when
+// every change can be dated. Ordinary click histories carry no character levels.
+function historyBands(source: PassiveSource, outer: Range, warnings: string[]) {
+  const history = Array.isArray(source.history) ? source.history : []
+  const stages = history.map((raw) => {
+    const step = obj(raw)
+    const meta = stageLevels(step)
+    const name = typeof step.name === 'string' ? step.name : ''
+    return { name, ...parseStepLevelRange(name, meta.min, meta.max) }
+  })
+  if (stages.length && stages.length <= 100 && stages.every((s) => s.minLevel !== undefined)) {
+    return progression(stages, stages.length - 1, 'passive history', warnings).flatMap(({ index, interval }) => {
+      const start = Math.max(interval[0], outer[0])
+      const end = Math.min(interval[1], outer[1])
+      return start <= end ? [{ stepIndex: index, interval: [start, end] as Range }] : []
+    })
+  }
+  const hasRefunds = history.some((step) => {
+    const removed = obj(step).remove
+    return Array.isArray(removed) && removed.length > 0
+  })
+  if (hasRefunds)
+    warnings.push('Passive refunds lack clear level ranges. Only the final allocations for that tree were exported.')
+  return [{ stepIndex: undefined, interval: outer }]
+}
+
 function passiveHints(variant: Poe2PlannerVariant, tree: unknown, sheet: Poe2BuildSheet, warnings: string[]) {
   const groups = variant.passives?.variants
   const sources = groups?.length ? groups : [selectPassiveVariant(variant) ?? {}]
   const bands = progression(sources, variant.passives?.active, 'passive tree', warnings)
-  const passives: z.infer<typeof passive>[] = []
-  const lastById = new Map<string, z.infer<typeof passive>>()
-  for (const { index, interval } of bands) {
-    const nodes = treeHints(sources[index], tree, sheet, warnings)
-    for (const node of nodes) {
-      const last = lastById.get(node.id)
-      if (
-        last &&
-        Array.isArray(last.level_interval) &&
-        last.level_interval.length === 2 &&
-        last.level_interval[1] + 1 === interval[0] &&
-        last.weapon_set === node.weapon_set &&
-        last.additional_text === node.additional_text
-      ) {
-        last.level_interval[1] = interval[1]
-      } else {
+  const nativeIds = new Map(nativePassiveNodes(tree))
+  const passives: PassiveHint[] = []
+  let previous: PassiveHint[] = []
+  for (const band of bands) {
+    const source = sources[band.index]
+    for (const { stepIndex, interval } of historyBands(source, band.interval, warnings)) {
+      const nodes = treeHints(source, tree, sheet, warnings, nativeIds, stepIndex)
+      // The native array is the allocation order. Extending any entry beyond the
+      // common prefix would put it before newly inserted or replaced nodes.
+      let common = 0
+      for (; common < nodes.length && common < previous.length; common++) {
+        const last = previous[common]
+        const node = nodes[common]
+        const span = last.level_interval
+        if (
+          !Array.isArray(span) ||
+          span.length !== 2 ||
+          span[1] + 1 !== interval[0] ||
+          last.id !== node.id ||
+          last.weapon_set !== node.weapon_set ||
+          last.additional_text !== node.additional_text
+        ) break
+        span[1] = interval[1]
+        nodes[common] = last
+      }
+      for (const node of nodes.slice(common)) {
         node.level_interval = [...interval]
-        lastById.set(node.id, node)
         passives.push(node)
       }
+      previous = nodes
     }
   }
   return passives
 }
 
 function treeHints(
-  source: NonNullable<ReturnType<typeof selectPassiveVariant>>,
+  source: PassiveSource,
   tree: unknown,
   sheet: Poe2BuildSheet,
-  warnings: string[]
+  warnings: string[],
+  nativeIds: Map<number, string>,
+  stepIndex?: number
 ) {
-  const replay = replayPassiveHistory(source)
-  const nodes = obj(obj(obj(tree).passive_tree).nodes)
+  const replay = replayPassiveHistory(source, { stepIndex })
   const skills = obj(obj(tree).passive_skills)
   const variants = obj(obj(tree).passive_variants)
   const steps = [0, 0, 0]
   const passives: z.infer<typeof passive>[] = []
   let missing = 0
   for (const { id, weaponSet } of replay.allocations.values()) {
-    const native = obj(nodes[id]).skill_id
+    const native = nativeIds.get(id)
     if (typeof native !== 'string' || !passiveId.safeParse(native).success) {
       missing++
       continue
@@ -419,19 +474,31 @@ function equipmentHints(
 ) {
   const groups = variant.equipment?.variants
   if (!groups?.length) return gearHints(sheet.gear, [0, 100])
-  const bands = progression(groups, variant.equipment?.active, 'gear', warnings)
-  if (bands.length === 1) return gearHints(sheet.gear, bands[0].interval)
-  if (!lookup || !doc.profile) {
+  const items = doc.profile?.data.items
+  if (groups.length > 1 && (!lookup || !items)) {
     warnings.push(
-      'Only the current gear set was exported. Other sets need distinct level ranges and cached game data.'
+      'Only the current gear set was exported. Other sets need cached game data.'
     )
     return gearHints(sheet.gear, [0, 100])
   }
-  // Reuse the same item resolver as the build sheet without changing the user's active gear set.
-  return bands.flatMap(({ interval }) => {
-    const view = buildPoe2Sheet(doc, sheet.variantIndex, lookup, Math.max(1, interval[0]))
-    return gearHints(view.gear, interval)
+  const bands = progression(groups, variant.equipment?.active, 'gear', warnings)
+  return bands.flatMap(({ index, interval }) => {
+    // Selecting by character level can pick a different set when two variants
+    // share a level. Resolve exactly the author's chosen index for every band.
+    if (!lookup || !items || groups.length === 1) return gearHints(sheet.gear, interval)
+    const selected = { ...variant, equipment: { ...variant.equipment, active: index } }
+    return gearHints(resolveGearAndJewels(selected, items, lookup).gear, interval)
   })
+}
+
+function sourceLink(doc: GuideDoc, sheet: Poe2BuildSheet) {
+  if (!webLink(doc.url)) return
+  const parsed = parseMaxrollPoe2Url(doc.url)
+  if (parsed?.kind !== 'planner') return doc.url
+  const visible = sheet.variants.findIndex((v) => v.index === sheet.variantIndex)
+  const link = new URL(doc.url)
+  link.hash = visible >= 0 ? String(visible + 1) : ''
+  return link.href
 }
 
 export function makeNativePlan(
@@ -444,18 +511,46 @@ export function makeNativePlan(
   if (doc.nativeCode) return parseNativePlan(doc.nativeCode)
   const variant = doc.profile?.data.profiles[sheet.variantIndex]
   if (!variant) throw new Error('Capture a Maxroll planner profile before exporting.')
+  const source = parseMaxrollPoe2Url(doc.url)
+  const profileId = doc.profile?.id
+  const linkedId = source?.kind === 'planner' ? source.id : undefined
+  if (profileId && [doc.plannerId, linkedId].some((id) => id && id !== profileId))
+    throw new Error('This guide references a different planner. Reopen it on Maxroll to capture the matching build.')
   const warnings: string[] = []
   const asc = getAscendancy(variant.ascendancy ?? sheet.ascendancy)
   if (!asc && (variant.ascendancy || sheet.ascendancy)) warnings.push('Unrecognized ascendancy omitted.')
   const title = [sheet.title, sheet.variantName].filter(Boolean).join(' - ')
   const passives = passiveHints(variant, tree, sheet, warnings)
+  if (sheet.atlasNodes.length || variant.atlas?.variants?.length)
+    warnings.push('Atlas allocations stay in Grimoire and are omitted from the native character tree.')
   const skills = skillHints(sheet, variant, warnings)
   const inventory_slots = equipmentHints(doc, sheet, variant, warnings, lookup)
+  const name = clean(title, 160).replace(/[\r\n]+/g, ' ') || 'Maxroll build'
+  const author = clean(sheet.author, 160) || undefined
+  const gggBuildId = label.safeParse(sheet.gggBuildId).data
+  if (gggBuildId && !passives.length && !skills.length && !inventory_slots.length) {
+    // The source reference is independently useful even when there is no native
+    // data. An empty code cannot pass the copy, upload or save validators.
+    warnings.push('The source includes a build ID, but there are no usable hints for a .build file.')
+    return {
+      name,
+      author,
+      className: sheet.className,
+      ascendancy: sheet.ascendancy,
+      gggBuildId,
+      code: '',
+      passives: 0,
+      skills: 0,
+      supports: 0,
+      slots: 0,
+      warnings
+    }
+  }
   const plan = parseNativePlan(
     JSON.stringify({
-      name: clean(title, 160).replace(/[\r\n]+/g, ' ') || 'Maxroll build',
-      author: clean(sheet.author, 160) || undefined,
-      link: webLink(doc.url) ? doc.url : undefined,
+      name,
+      author,
+      link: sourceLink(doc, sheet),
       description: summary(sheet.className, sheet.notes.summary),
       ascendancy: asc?.id,
       passives,
@@ -463,7 +558,12 @@ export function makeNativePlan(
       inventory_slots
     })
   )
-  return { ...plan, className: plan.className ?? sheet.className, warnings: [...plan.warnings, ...warnings] }
+  return {
+    ...plan,
+    gggBuildId,
+    className: plan.className ?? sheet.className,
+    warnings: [...new Set([...plan.warnings, ...warnings])]
+  }
 }
 
 export async function saveNativePlan(directory: string, plan: NativePlan): Promise<string> {

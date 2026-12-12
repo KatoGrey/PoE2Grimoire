@@ -4,6 +4,7 @@ import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
 import { manualSkillStep } from '@shared/skill-selection'
 import type { GearSlotKey, Poe2BuildVariantRef, Poe2PlannerProfile } from '@shared/poe2-types'
 import type { GuideDoc, LibraryEntry, TocItem } from '@shared/types'
+import type { NativeImport } from './build/native-import'
 import { resolvePoe2Ascendancy } from './gamedata/lookup'
 import { dataDir } from './paths'
 import { JsonStore, readJson, writeJson } from './store'
@@ -13,6 +14,13 @@ export interface RemovedLibraryItem {
   doc?: GuideDoc
   index: number
 }
+
+// Keep inactive progress in the backed-up guide file. Only the active planner's
+// checks belong in LibraryEntry, which is sent to each overlay window.
+type PlannerProgress = Pick<LibraryEntry,
+  'variant' | 'skillStepsByVariant' | 'checkedGear' | 'checkedGems' | 'passiveMarkers' | 'ascendancyMarkers'
+>
+type StoredGuideDoc = GuideDoc & { plannerProgressById?: Record<string, PlannerProgress> }
 
 /** Extract visible planner variants from a captured PoE 2 GuideDoc. */
 export function visibleVariants(doc: GuideDoc): Poe2BuildVariantRef[] {
@@ -74,7 +82,7 @@ export function sanitizeImportedDoc(raw: unknown): GuideDoc | null {
   const parsedUrl = parseMaxrollPoe2Url(url)
   if (!parsedUrl || parsedUrl.kind === 'other') return null
 
-  const doc: GuideDoc = {
+  const doc: StoredGuideDoc = {
     key,
     url,
     title,
@@ -98,6 +106,8 @@ export function sanitizeImportedDoc(raw: unknown): GuideDoc | null {
   if (r.profile && typeof r.profile === 'object' && !Array.isArray(r.profile)) {
     doc.profile = r.profile as Poe2PlannerProfile
   }
+  const archived = sanitizePlannerProgress(r.plannerProgressById)
+  if (archived) doc.plannerProgressById = archived
   if (Array.isArray(r.guideSections)) {
     const sections: Array<{ id: string; title: string; text: string }> = []
     for (const s of r.guideSections) {
@@ -125,6 +135,27 @@ function sanitizedSteps(raw: unknown): Record<number, number> {
     if (validIndex(variant) && String(variant) === key && validIndex(step)) steps[variant] = step
   }
   return steps
+}
+
+function sanitizePlannerProgress(raw: unknown): StoredGuideDoc['plannerProgressById'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const checks = (value: unknown): Record<string, boolean> =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).filter(([, checked]) => typeof checked === 'boolean'))
+      : {}
+  const output: Record<string, PlannerProgress> = {}
+  for (const [id, item] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9]+$/.test(id) || !item || !validIndex(item.variant)) continue
+    output[id] = {
+      variant: item.variant,
+      skillStepsByVariant: sanitizedSteps(item.skillStepsByVariant),
+      checkedGear: checks(item.checkedGear),
+      checkedGems: checks(item.checkedGems),
+      passiveMarkers: sanitizedSteps(item.passiveMarkers),
+      ascendancyMarkers: sanitizedSteps(item.ascendancyMarkers)
+    }
+  }
+  return Object.keys(output).length ? output : undefined
 }
 
 /** Preserve a legacy selection before leaving its variant or editing a different one. */
@@ -165,8 +196,11 @@ function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
 }
 
 function mergePreservingProfile(prev: GuideDoc | undefined, doc: GuideDoc): GuideDoc {
-  // Never downgrade a profile-bearing guide with one that lost its planner profile.
-  if (prev && prev.profile && !doc.profile) {
+  // A refreshed guide may link a replacement planner before its own payload
+  // arrives. Preserve a cached profile only when its identity is consistent.
+  if (prev?.profile && !doc.profile) {
+    const previousId = prev.plannerId ?? prev.profile.id
+    if (previousId !== prev.profile.id || (doc.plannerId && doc.plannerId !== previousId)) return doc
     return {
       ...doc,
       profile: prev.profile,
@@ -175,6 +209,62 @@ function mergePreservingProfile(prev: GuideDoc | undefined, doc: GuideDoc): Guid
     }
   }
   return doc
+}
+
+/** A replacement can arrive in one capture or as a link followed by a profile.
+ * Save the old progress on the ID change and restore it only upon attachment. */
+function switchPlanner(
+  entry: LibraryEntry, previous: StoredGuideDoc | undefined, incoming: StoredGuideDoc
+): { entry: LibraryEntry; doc: StoredGuideDoc } {
+  const oldId = previous?.profile?.id || previous?.plannerId
+  const newId = incoming.profile?.id || incoming.plannerId
+  const changed = oldId && newId && oldId !== newId
+  const archive = { ...previous?.plannerProgressById }
+  if (changed && entry.hasBuild) {
+    const { variant, checkedGear, checkedGems, passiveMarkers, ascendancyMarkers } = entry
+    const skillStepsByVariant = savedSteps(entry)
+    const progress = { checkedGear, checkedGems, passiveMarkers, ascendancyMarkers, skillStepsByVariant }
+    const initial = previous?.defaultVariant ?? entry.variants[0]?.index ?? 0
+    if (variant !== initial || Object.values(progress).some((v) => v && Object.keys(v).length)) {
+      archive[oldId] = { variant, ...progress }
+    }
+  }
+  const restore = newId && incoming.profile && (changed || !entry.hasBuild) && Object.hasOwn(archive, newId)
+    ? archive[newId] : undefined
+  if (restore && newId) delete archive[newId]
+  const doc = { ...incoming }
+  if (Object.keys(archive).length) doc.plannerProgressById = archive
+  else delete doc.plannerProgressById
+  if (!changed && !restore) return { entry, doc }
+  // Notes, custom names, quest rewards and bonus points belong to the guide.
+  const variant = restore?.variant ?? doc.defaultVariant ?? 0
+  return {
+    doc,
+    entry: {
+      ...entry,
+      hasBuild: !!restore,
+      variant,
+      skillStep: restore?.skillStepsByVariant?.[variant],
+      skillStepsByVariant: restore?.skillStepsByVariant,
+      checkedGear: restore?.checkedGear ?? {},
+      checkedGems: restore?.checkedGems ?? {},
+      passiveMarkers: restore?.passiveMarkers,
+      ascendancyMarkers: restore?.ascendancyMarkers
+    }
+  }
+}
+
+// A node may appear in multiple level bands. Count it only once when checking
+// whether re-importing the same native file would discard resolved passives.
+function nativeNodeCount(doc: GuideDoc): number {
+  const nodes = new Set<number>()
+  for (const band of doc.profile?.data.profiles[0]?.passives?.variants ?? []) {
+    for (const point of band.history ?? []) {
+      const id = typeof point === 'number' ? point : point.id
+      if (validIndex(id)) nodes.add(id)
+    }
+  }
+  return nodes.size
 }
 
 /** Saved Path of Exile 2 build guides plus captured GuideDocs persisted under the user data folder. */
@@ -248,10 +338,7 @@ export class Library {
   /** Remember a freshly captured guide. Updates the saved copy if already in the library. */
   capture(doc: GuideDoc): { added: boolean; updated: boolean } {
     if (this.has(doc.key)) {
-      const merged = mergePreservingProfile(this.doc(doc.key), doc)
-      this.docs.set(merged.key, merged)
-      writeJson(this.fileFor(merged.key), merged)
-      this.store.update((list) => list.map((e) => (e.key === merged.key ? this.refreshEntry(e, merged) : e)))
+      this.add(doc)
       return { added: false, updated: true }
     }
     const mergedSeen = mergePreservingProfile(this.seen.get(doc.key), doc)
@@ -259,14 +346,34 @@ export class Library {
     return { added: false, updated: false }
   }
 
+  addNative(result: NativeImport): NativeImport {
+    const previous = this.has(result.doc.key) ? this.doc(result.doc.key) : undefined
+    if (previous?.nativeCode) {
+      const count = nativeNodeCount(previous)
+      if (count > nativeNodeCount(result.doc)) {
+        return {
+          doc: previous,
+          mappedPassives: count,
+          warnings: ['Kept your saved build because fewer passives matched. Refresh tree data to try again.']
+        }
+      }
+    }
+    this.add(result.doc)
+    return result
+  }
+
   /** Add a captured or imported guide to the library (or refresh it if already present). */
   add(doc: GuideDoc): LibraryEntry {
-    const merged = mergePreservingProfile(this.doc(doc.key), doc)
+    const previous = this.doc(doc.key)
+    const incoming = mergePreservingProfile(previous, doc)
+    const current = this.entry(doc.key)
+    const { doc: merged, entry: existing } = current
+      ? switchPlanner(current, previous, incoming)
+      : { doc: incoming, entry: undefined }
     this.docs.set(merged.key, merged)
     this.seen.delete(merged.key)
     writeJson(this.fileFor(merged.key), merged)
 
-    const existing = this.entry(merged.key)
     if (existing) {
       const next = this.refreshEntry(existing, merged)
       this.store.update((list) => list.map((e) => (e.key === merged.key ? next : e)))
@@ -422,10 +529,12 @@ export class Library {
 
   private refreshEntry(e: LibraryEntry, doc: GuideDoc): LibraryEntry {
     const variants = visibleVariants(doc)
+    // Before attachment the URL supplied a visible position, not a profile index.
+    // Only a previously usable build has a saved profile selection to preserve.
     const variant =
       variants.length === 0
         ? doc.defaultVariant ?? e.variant ?? 0
-        : variants.some((v) => v.index === e.variant)
+        : e.hasBuild && variants.some((v) => v.index === e.variant)
           ? e.variant
           : doc.defaultVariant !== undefined && variants.some((v) => v.index === doc.defaultVariant)
             ? doc.defaultVariant
@@ -442,8 +551,9 @@ export class Library {
       capturedAt: typeof doc.capturedAt === 'number' && Number.isFinite(doc.capturedAt) ? doc.capturedAt : e.capturedAt
     }
     if (variant !== e.variant) {
-      refreshed.skillStepsByVariant = savedSteps(e)
-      refreshed.skillStep = refreshed.skillStepsByVariant[variant]
+      const steps = savedSteps(e)
+      refreshed.skillStepsByVariant = Object.keys(steps).length ? steps : undefined
+      refreshed.skillStep = steps[variant]
     }
 
     if (doc.className) refreshed.className = doc.className

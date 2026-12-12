@@ -37,7 +37,7 @@ import type {
 } from '@shared/ipc'
 import { LAYOUT_PRESETS, fitLayout } from '@shared/layout'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
-import {manualSkillStep} from '@shared/skill-selection'
+import {validManualStep} from '@shared/skill-selection'
 import {pinnedBuildSheets,upsertPin} from '@shared/hud-pins'
 import {canEquip} from '@shared/gear-comparison'
 import {leftPlaySession,shouldShowHud} from '@shared/overlay-control'
@@ -643,7 +643,7 @@ export class PoE2GrimoireApp {
           passiveProgress,
           anointPassiveName,
           characterLevel: char.level,
-          stepIndex: manualSkillStep(entry,sheet.variantIndex),
+          stepIndex: validManualStep(entry,sheet.variantIndex,sheet.skillSteps.length),
           checkedGems: entry.checkedGems,
           ee2Rules: this.ee2Status.config?.mapStats
         }
@@ -937,7 +937,7 @@ export class PoE2GrimoireApp {
       if (!this.settings.ee2.showGemAdvisor) return
       const advice = adviseForGem(ev.entry, sheet, {
         characterLevel: char.level,
-        stepIndex: manualSkillStep(entry,sheet.variantIndex),
+        stepIndex: validManualStep(entry,sheet.variantIndex,sheet.skillSteps.length),
         variantIndex: sheet.variantIndex,
         checkedGems: entry.checkedGems,
         lookup: this.gamedata.lookup()
@@ -1011,7 +1011,7 @@ export class PoE2GrimoireApp {
     const steps = sheet.skillSteps
     const totalSteps = steps.length
 
-    const manual=manualSkillStep(entry,sheet.variantIndex)
+    const manual=validManualStep(entry,sheet.variantIndex,sheet.skillSteps.length)
     let stepIndex = 0
     if (totalSteps > 0) {
       if (manual !== undefined && manual<totalSteps) {
@@ -1796,7 +1796,7 @@ export class PoE2GrimoireApp {
     const ctx = this.currentBuildContext()
     if (ctx && q) {
       const { entry, sheet } = ctx
-      const activeStep = manualSkillStep(entry,sheet.variantIndex) ?? selectSkillStepForLevel(sheet.skillSteps, this.characterStore.value.level)
+      const activeStep = validManualStep(entry,sheet.variantIndex,sheet.skillSteps.length) ?? selectSkillStepForLevel(sheet.skillSteps, this.characterStore.value.level)
       const steps = sheet.skillSteps.slice()
       if (activeStep>0 && steps[activeStep]) steps.unshift(...steps.splice(activeStep,1))
       for (const step of steps) {
@@ -2174,8 +2174,7 @@ export class PoE2GrimoireApp {
     this.handle('planner:import',async code=>{
       const plan=parseNativePlan(code)
       if(plan.passives&&!this.gamedata.get('tree'))await this.refreshGameData()
-      const {doc,warnings,mappedPassives}=importNativePlan(code,this.gamedata.get('tree'))
-      this.library.add(doc)
+      const {doc,warnings,mappedPassives}=this.library.addNative(importNativePlan(code,this.gamedata.get('tree')))
       this.sheetCache.clear()
       this.treeCache.clear()
       this.openGuide(doc.key,'build',mappedPassives?'tree':plan.skills?'skills':'gear')
@@ -2517,7 +2516,7 @@ export class PoE2GrimoireApp {
         if (ctx && ctx.entry.key === key) {
           const advice = adviseForGem(this.lastBubbleGem.entry, ctx.sheet, {
             characterLevel: this.characterStore.value.level,
-            stepIndex: manualSkillStep(ctx.entry,ctx.sheet.variantIndex),
+            stepIndex: validManualStep(ctx.entry,ctx.sheet.variantIndex,ctx.sheet.skillSteps.length),
             variantIndex: ctx.sheet.variantIndex,
             checkedGems: ctx.entry.checkedGems,
             lookup: this.gamedata.lookup()
