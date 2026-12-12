@@ -294,6 +294,86 @@ export function planGroupGemToggleOps(
   return ops
 }
 
+/**
+ * Overlay-safe companion to `planGroupGemToggleOps` for windows (`Companion`, `Bubble`) that hold
+ * the active `SkillStep` rather than the full `Poe2BuildSheet`.
+ * Uses the exact same candidate keys as `SkillsView`, `PlanView`, and `gem-advisor.ts`, and on
+ * non-per-group uncheck sweeps any matching per-group keys stored for other steps in `checkedGems`.
+ */
+export function planStepGemToggleOps(
+  checkedGems: Record<string, boolean> | undefined,
+  step: SkillStep | undefined,
+  ref: GemCheckRef,
+  nextChecked: boolean,
+  perGroup = false
+): GemToggleOp[] {
+  const miniSheet = {
+    variantIndex: ref.variantIndex,
+    skillSteps: step ? [step] : []
+  } as Poe2BuildSheet
+
+  const ops = planGroupGemToggleOps(checkedGems, miniSheet, ref, nextChecked, perGroup)
+  if (nextChecked || perGroup || !checkedGems) return ops
+
+  const seen = new Set(ops.map((o) => `${o.checked ? '1' : '0'}:${o.key}`))
+  const targetLower = ref.gemId.trim().toLowerCase()
+  const variantPrefix = `${ref.variantIndex}:`
+
+  for (const [key, val] of Object.entries(checkedGems)) {
+    if (val !== true) continue
+    const lastColon = key.lastIndexOf(':')
+    const keyGemLower = (lastColon >= 0 ? key.slice(lastColon + 1) : key).trim().toLowerCase()
+    if (keyGemLower !== targetLower) continue
+
+    // Clear keys for this variant or un-prefixed legacy/groupId keys; never disturb another variant.
+    const colonCount = key.split(':').length - 1
+    const firstPart = lastColon >= 0 ? key.slice(0, key.indexOf(':')) : ''
+    const hasVariantPrefix = colonCount === 1 || colonCount === 3
+    if (hasVariantPrefix && /^\d+$/.test(firstPart) && !key.startsWith(variantPrefix)) {
+      continue
+    }
+
+    const sig = `0:${key}`
+    if (!seen.has(sig)) {
+      seen.add(sig)
+      ops.push({ key, checked: false })
+    }
+  }
+
+  return ops
+}
+
+/** Resolve active variant index and ascendancy for an overlay window from AppState library metadata. */
+export function resolveOverlayBuildMeta(
+  library: readonly LibraryEntry[],
+  following: { key: string; variant: number } | undefined,
+  guideKey: string | undefined,
+  variantName?: string,
+  characterAscendancy?: string
+): { entry?: LibraryEntry; variantIndex: number; ascendancy?: string } {
+  if (!guideKey) {
+    return { variantIndex: 0, ascendancy: characterAscendancy }
+  }
+  const entry = library.find((e) => e.key === guideKey)
+  let variantIndex = entry?.variant ?? 0
+  if (following?.key === guideKey) {
+    variantIndex = following.variant
+  } else if (entry && variantName) {
+    const matched = entry.variants.find((v) => v.name === variantName)
+    if (matched) variantIndex = matched.index
+  }
+  const variantRef = entry?.variants.find((v) => v.index === variantIndex)
+  const ascendancy = variantRef?.ascendancy ?? entry?.ascendancy ?? characterAscendancy
+  return { entry, variantIndex, ascendancy }
+}
+
+/** Format a signed numeric delta (e.g. +18%, -12, +4%). */
+export function formatSignedDelta(value: number, suffix = ''): string {
+  const rounded = Math.round(value)
+  const sign = rounded > 0 ? '+' : ''
+  return `${sign}${rounded}${suffix}`
+}
+
 /* ------------------------------------------------------------------ */
 /* Step Selection, Duplicate Detection & Checklist Progress            */
 /* ------------------------------------------------------------------ */

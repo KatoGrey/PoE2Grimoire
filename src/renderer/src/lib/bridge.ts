@@ -5,14 +5,17 @@ import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type AppState, type Poe2Accent } f
 import {
   planGroupGemToggleOps,
   planSheetGemToggleOps,
+  planStepGemToggleOps,
   type GemCheckRef
 } from './ui-helpers'
+import type { SkillStep } from '@shared/poe2-types'
 
 export {
   collectGemCheckRefsInSheet,
   countEntryChecklist,
   countSupportOccurrencesInStep,
   detectStepDuplicateSupports,
+  formatSignedDelta,
   gemCheckCandidates,
   getSheetGemCheckStatus,
   isEditableTarget,
@@ -20,6 +23,8 @@ export {
   isGemlingAscendancy,
   planGroupGemToggleOps,
   planSheetGemToggleOps,
+  planStepGemToggleOps,
+  resolveOverlayBuildMeta,
   selectSkillStepIndexForLevel,
   type GemCheckRef,
   type GemToggleOp,
@@ -325,6 +330,20 @@ export function toggleSheetGemCheckedSynced(
   nextChecked: boolean
 ): void {
   const ops = planSheetGemToggleOps(checkedGems, sheet, gemId, nextChecked)
+  for (const op of ops) {
+    void poe2.invoke('toggleGemChecked', guideKey, op.key, op.checked)
+  }
+}
+
+export function toggleStepGemCheckedSynced(
+  guideKey: string,
+  checkedGems: Record<string, boolean> | undefined,
+  step: SkillStep | undefined,
+  ref: GemCheckRef,
+  nextChecked: boolean,
+  perGroup = false
+): void {
+  const ops = planStepGemToggleOps(checkedGems, step, ref, nextChecked, perGroup)
   for (const op of ops) {
     void poe2.invoke('toggleGemChecked', guideKey, op.key, op.checked)
   }

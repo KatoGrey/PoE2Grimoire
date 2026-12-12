@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
+import type { LibraryEntry } from '@shared/types'
 import {
   countSupportOccurrencesInStep,
   detectStepDuplicateSupports,
+  formatSignedDelta,
   getSheetGemCheckStatus,
   isEditableTarget,
   isGemChecked,
   planGroupGemToggleOps,
   planSheetGemToggleOps,
+  planStepGemToggleOps,
+  resolveOverlayBuildMeta,
   type GemToggleOp
 } from '@r/lib/ui-helpers'
 
@@ -206,5 +210,110 @@ describe('gem check-off sync across SkillsView, PlanView, and Companion', () => 
     expect(
       Object.keys(detectStepDuplicateSupports(gemlingSheet.skillSteps[0].groups, 'Gemling Legionnaire'))
     ).toEqual([])
+  })
+
+  it('syncs Companion/Bubble planStepGemToggleOps cleanly with SkillsView & PlanView across steps', () => {
+    const stormSheet = makeSheet('Stormweaver')
+    const step = stormSheet.skillSteps[0]
+
+    // Suppose an older step stored a per-group key plus another variant has a key that must stay untouched
+    let checkedGems: Record<string, boolean> = {
+      '0:2:0:Pierce': true,
+      '1:Pierce': true
+    }
+
+    const uncheckOps = planStepGemToggleOps(
+      checkedGems,
+      step,
+      { variantIndex: 0, stepIndex: 0, groupIndex: 0, groupId: '0:0:Spark', gemId: 'Pierce' },
+      false,
+      false
+    )
+    checkedGems = applyOps(checkedGems, uncheckOps)
+
+    // Variant 0 key cleared, Variant 1 untouched
+    expect(checkedGems).toEqual({ '1:Pierce': true })
+
+    // Checking from Companion/Bubble sets variant-level key so PlanView & SkillsView reflect checked
+    const checkOps = planStepGemToggleOps(
+      checkedGems,
+      step,
+      { variantIndex: 0, stepIndex: 0, groupIndex: 0, groupId: '0:0:Spark', gemId: 'Pierce' },
+      true,
+      false
+    )
+    checkedGems = applyOps(checkedGems, checkOps)
+    expect(getSheetGemCheckStatus(checkedGems, stormSheet, 'Pierce', 0)).toEqual({
+      checked: true,
+      checkedCount: 1,
+      totalCount: 1
+    })
+
+    // Gemling per-group uncheck from Companion preserves sibling group copy when broad key was set
+    const gemlingSheet = makeSheet('Gemling Legionnaire')
+    let gemlingChecked: Record<string, boolean> = { '0:ArcaneTempo': true }
+    gemlingChecked = applyOps(
+      gemlingChecked,
+      planStepGemToggleOps(
+        gemlingChecked,
+        gemlingSheet.skillSteps[0],
+        { variantIndex: 0, stepIndex: 0, groupIndex: 1, groupId: '0:1:OrbOfStorms', gemId: 'ArcaneTempo' },
+        false,
+        true
+      )
+    )
+    expect(
+      isGemChecked(gemlingChecked, {
+        variantIndex: 0,
+        stepIndex: 0,
+        groupIndex: 0,
+        groupId: '0:0:Spark',
+        gemId: 'ArcaneTempo'
+      })
+    ).toBe(true)
+    expect(
+      isGemChecked(gemlingChecked, {
+        variantIndex: 0,
+        stepIndex: 0,
+        groupIndex: 1,
+        groupId: '0:1:OrbOfStorms',
+        gemId: 'ArcaneTempo'
+      })
+    ).toBe(false)
+  })
+
+  it('resolves overlay build metadata and formats signed deltas cleanly', () => {
+    const library: LibraryEntry[] = [
+      {
+        key: 'guide:spark',
+        title: 'Spark Archmage',
+        className: 'Sorceress',
+        ascendancy: 'Stormweaver',
+        tags: [],
+        url: 'https://maxroll.gg/poe2/build-guides/spark',
+        hasBuild: true,
+        variants: [
+          { index: 0, name: 'Campaign', ascendancy: 'Stormweaver' },
+          { index: 1, name: 'Endgame', ascendancy: 'Gemling Legionnaire' }
+        ],
+        variant: 0,
+        checkedGear: {},
+        checkedGems: {},
+        notes: '',
+        addedAt: 1,
+        capturedAt: 1
+      }
+    ]
+
+    const followed = resolveOverlayBuildMeta(library, { key: 'guide:spark', variant: 1 }, 'guide:spark')
+    expect(followed.variantIndex).toBe(1)
+    expect(followed.ascendancy).toBe('Gemling Legionnaire')
+
+    const byName = resolveOverlayBuildMeta(library, undefined, 'guide:spark', 'Endgame')
+    expect(byName.variantIndex).toBe(1)
+
+    expect(formatSignedDelta(18.4, '%')).toBe('+18%')
+    expect(formatSignedDelta(-12, '%')).toBe('-12%')
+    expect(formatSignedDelta(0)).toBe('0')
   })
 })
