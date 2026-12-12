@@ -2,6 +2,8 @@ import type { PriceInfo } from '@shared/poe2-types'
 import '../styles/quotes.css'
 const positive = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0
 const number = (value: number) => value.toLocaleString('en-US', { maximumSignificantDigits: 5 })
+const percent = (n: number) =>
+  n.toLocaleString('en-US', { maximumFractionDigits: 2, signDisplay: 'exceptZero' }) + '%'
 const time = (value: number) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const range = (a: number, b: number | undefined, u?: string) =>
   number(a) + (b !== undefined && b !== a ? ' – ' + number(b) : '') + ' ' + (u || '')
@@ -82,8 +84,7 @@ export function PricePanel({
             )}
             {p.change !== undefined && (
               <span className={p.change < 0 ? 'qp-loss' : 'qp-gain'}>
-                {p.change > 0 ? '+' : ''}
-                {number(p.change)}% {p.pair ? 'vs ' + p.pair : 'trend'}
+                {percent(p.change)} {p.pair ? 'vs ' + p.pair : 'trend'}
               </span>
             )}
           </div>
@@ -114,13 +115,7 @@ export function PricePanel({
               {number(note.amount)} {note.unit} for {note.quantity}
             </small>
           )}
-          {compare !== undefined && Number.isFinite(compare) && (
-            <small>
-              {' '}
-              {compare > 0 ? '+' : ''}
-              {number(compare)}% vs index
-            </small>
-          )}
+          {compare !== undefined && Number.isFinite(compare) && <small> {percent(compare)} vs index</small>}
         </div>
       )}
       {rate && (
@@ -140,7 +135,7 @@ export function PricePanel({
                 <span>{number(r.volume)} traded</span>
               </div>
               <small>
-                {r.high !== r.low && <>Range {range(r.low, r.high, r.unit)} · </>}
+                {r.rangeComplete !== false && r.high !== r.low && <>Range {range(r.low, r.high, r.unit)} · </>}
                 {count > 1 ? 'Stack ≈ ' + number(count * r.average) + ' ' + r.unit : 'Volume-weighted average'}
               </small>
             </div>

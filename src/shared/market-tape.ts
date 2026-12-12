@@ -71,6 +71,7 @@ export function localHistory(samples: Sample[], data: EconomyResponse, id: strin
   })
 }
 export function rateMarkers(rate: ExchangeRate, offer?: number, index?: number) {
+  if (rate.rangeComplete === false) return
   const { low, high, average, volume } = rate
   if (![low, high, average, volume].every(validPrice) || average < low || average > high) return
   const all = [low, high, offer, index].filter(validPrice)

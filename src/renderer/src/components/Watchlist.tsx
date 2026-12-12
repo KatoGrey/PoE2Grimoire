@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { categories, isCategory, type MarketPreferences, type EconomyCategory } from '@shared/economy'
 import { goalFor, describeGoal, threshold, type Goals } from '@shared/price-goals'
 import { useRates } from '@r/lib/quotes'
+import {useMarketHistory} from './MarketSignals'
 import { Art } from './Art'
 import { detail } from './MarketDetail'
 
@@ -14,6 +15,7 @@ interface WatchProps {
 }
 function Group({ league, type, watch, goals, open, remove }: { type: EconomyCategory } & WatchProps) {
   const { data, error } = useRates(league, true, type)
+  useMarketHistory(data)
   const rows = new Map(data?.rows.map((r) => [r.id, r]))
   return (
     <section>

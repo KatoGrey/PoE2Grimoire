@@ -15,9 +15,11 @@ import {
 } from '@shared/economy'
 import { poe2 } from '@r/lib/bridge'
 import { Art } from '@r/components/Art'
+import { useMarketHistory } from '@r/components/MarketSignals'
 import { MarketDetail, detail } from '@r/components/MarketDetail'
 import { Exchange, type ExchangeSeed } from '@r/components/Exchange'
 import { Watchlist } from '@r/components/Watchlist'
+import { marketWake } from '@r/lib/market-refresh'
 import { useGoals } from '@r/lib/goals'
 import { goalFor, goalKey, threshold, type Goals, type Goal } from '@shared/price-goals'
 import { pendingMarket, consumeMarket, marketEvent, type MarketIntent } from '@r/lib/market-intent'
@@ -296,8 +298,10 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(true)
   const [now, setNow] = useState(Date.now)
+  const lastRefresh = useRef<Partial<Record<EconomyCategory, number>>>({})
   const type = prefs.type
   const data = reply?.type === type ? reply : undefined
+  useMarketHistory(data)
   const watched = prefs.watch[type] ?? []
   const pinned = state.pins.find((p) => p.kind === 'market')
   const here = pinned?.kind === 'market' && pinned.category === type && pinned.league === league
@@ -386,10 +390,18 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
 
   const nextCheck = data?.retryAt ?? (data?.fetched ? data.fetched + 3600000 : 0)
   useEffect(() => {
-    if (nextCheck <= now) return
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(2147483647, nextCheck - now + 100))
+    const delay = marketWake(Date.now(), nextCheck, state.codexVisible, busy, lastRefresh.current[type] ?? 0)
+    if (delay === undefined) return
+    const timer = setTimeout(() => {
+      const time = Date.now()
+      setNow(time)
+      if (time >= nextCheck && data?.rows.length) {
+        lastRefresh.current[type] = time
+        setRefresh((n) => n + 1)
+      }
+    }, delay + 100)
     return () => clearTimeout(timer)
-  }, [nextCheck, now])
+  }, [nextCheck, type, busy, state.codexVisible, data?.rows.length])
   const stale = data?.status === 'stale' || (!!data?.rows.length && nextCheck <= now)
   const unavailable = !data || data.status === 'unavailable'
   const alternative = data?.leagues[0]
@@ -445,7 +457,10 @@ function MarketLeague({ state, league, override, auto, choices, onLeagues, onLea
                 disabled={busy || now < nextCheck}
                 aria-label="Refresh market"
                 title={now < nextCheck ? 'Refresh available at ' + time(nextCheck) : 'Refresh market'}
-                onClick={() => setRefresh((n) => n + 1)}
+                onClick={() => {
+                  lastRefresh.current[type] = Date.now()
+                  setRefresh((n) => n + 1)
+                }}
               >
                 ↻
               </button>

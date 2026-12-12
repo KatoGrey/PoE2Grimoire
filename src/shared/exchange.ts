@@ -8,6 +8,8 @@ export interface ExchangeRequest {
 export interface ExchangeRate {
   /** Destination items per one source item, weighted by actual source volume. */
   average: number
+  /** False when a trade bound is missing or inconsistent. Only the average and volume are usable. */
+  rangeComplete?: boolean
   low: number
   high: number
   /** Number of source items traded in this direct market during the hour. */

@@ -71,7 +71,8 @@ export function HistoryPlot({
   row: EconomyRow
   samples: Sample[]
 }) {
-  const points = useMemo(() => localHistory(samples, data, row.id), [samples, data, row.id])
+  const hour = Math.floor(Date.now() / marketLifetime)
+  const points = useMemo(() => localHistory(samples, data, row.id), [samples, data, row.id, hour])
   const [i, select] = useState<number>()
   if (points.length < 2 || !observed(row)) return null
   const first = points[0],

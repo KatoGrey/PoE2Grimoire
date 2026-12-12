@@ -868,7 +868,7 @@ export interface CompanionState {
 }
 
 export interface PriceInfo extends Partial<import('./price').PriceDetails> {
-  exchange?: {hour:number;rows:Array<{unit:string;average:number;low:number;high:number;volume:number}>}
+  exchange?: { hour: number; rows: Array<{ unit: string } & import('./exchange').ExchangeRate> }
   asking?: {unit:string;amount:number;quantity:number}
   league: string
   status: 'loading' | 'unavailable' | 'missing' | 'quoted'

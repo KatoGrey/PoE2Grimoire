@@ -270,7 +270,11 @@ export function MarketDetail({ data, row, exchange, goal, save }: DetailProps) {
               index={active && recent(data, data.league) ? row.price : undefined}
             />
             <small>
-              {fmt(reference.rate.low)} – {fmt(reference.rate.high)} {data.unit} ·{' '}
+              {reference.rate.rangeComplete !== false && (
+                <>
+                  {fmt(reference.rate.low)} – {fmt(reference.rate.high)} {data.unit} ·{' '}
+                </>
+              )}
               {new Date(reference.hour).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} –{' '}
               {new Date(reference.hour + 3600000).toLocaleTimeString([], {
                 hour: '2-digit',

@@ -49,6 +49,33 @@ it('uses a single public digest for either direction, clipboard evidence and dif
   expect(urls).toEqual(['https://web.poecdn.com/api/currency-exchange/poe2/3600'])
 })
 
+it('keeps the average but marks both directions incomplete when either range bound is unreliable', async () => {
+  for (const bounds of [
+    { lowest_ratio: undefined, highest_ratio: undefined },
+    { lowest_ratio: null },
+    { highest_ratio: { [div]: 1 } },
+    { lowest_ratio: { [div]: 0, [ex]: 50 } },
+    { highest_ratio: { [div]: 1, [ex]: 43.5 } },
+    // The reported mean of 47.5 does not lie in this interval.
+    { highest_ratio: { [div]: 1, [ex]: 49 } }
+  ]) {
+    const feed = new ExchangeHistory(async () => json([{ ...pair(), ...bounds }]), at)
+    const result = await feed.compare(ask)
+    expect(result.status).toBe('traded')
+    expect(result.rate).toMatchObject({ average: 47.5, volume: 2, rangeComplete: false })
+    expect(result.reciprocal).toMatchObject({ average: 2 / 95, volume: 95, rangeComplete: false })
+    expect((await feed.history(league, div))?.rows[0]).toEqual({ unit: 'exalted', ...result.rate })
+  }
+})
+
+it('distinguishes a genuinely fixed completed rate from a missing range', async () => {
+  const ratio = { [div]: 1, [ex]: 50 }
+  const feed = new ExchangeHistory(async () => json([{ ...pair(div, ex, 2, 100), highest_ratio: ratio }]), at)
+  const result = await feed.compare(ask)
+  expect(result.rate).toEqual({ average: 50, volume: 2, low: 50, high: 50 })
+  expect(result.reciprocal).toEqual({ average: 0.02, volume: 100, low: 0.02, high: 0.02 })
+})
+
 it('supports secondary pairs without a poe.ninja feed, ignores stock-only records and never infers cross trades', async () => {
   const feed = new ExchangeHistory(
     async () =>

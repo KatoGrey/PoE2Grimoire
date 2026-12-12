@@ -1,4 +1,4 @@
-import { RateBar } from './MarketSignals'
+import { RateBar, useMarketHistory } from './MarketSignals'
 import { useEffect, useState } from 'react'
 import { exchangeCurrencies, type EconomyResponse, type ExchangeResponse } from '@shared/economy'
 import {
@@ -34,6 +34,7 @@ export function useExchange(league: string, from: string, to: string) {
     if (from === to) return
     const request = { league, from, to }
     const run = async () => {
+      setReply(undefined)
       const next = await poe2
         .invoke('economy:exchange', request)
         .catch((): ExchangeResponse => ({ ...request, status: 'unavailable' }))
@@ -50,6 +51,7 @@ export function useExchange(league: string, from: string, to: string) {
       clearTimeout(timer)
     }
   }, [league, from, to])
+  if (reply?.hour && reply.hour !== (Math.floor(Date.now() / 3600000) - 1) * 3600000) return undefined
   return reply?.from === from && reply.to === to && reply.league === league ? reply : undefined
 }
 type Line = { name: string; count: string }
@@ -138,6 +140,7 @@ export function Exchange({
   other?: EconomyResponse
 }) {
   const { data, error } = useRates(league)
+  useMarketHistory(data)
   const first = seed?.from || 'Divine Orb'
   const [give, setGive] = useState([line(first, String(seed?.quantity ?? 1))])
   const [get, setGet] = useState([
@@ -332,7 +335,13 @@ export function Exchange({
                   {fmt(direct.average)} {to}
                 </strong>
                 <div>
-                  per {from} · {fmt(direct.low)} – {fmt(direct.high)}
+                  per {from}
+                  {direct.rangeComplete !== false && (
+                    <>
+                      {' '}
+                      · {fmt(direct.low)} – {fmt(direct.high)}
+                    </>
+                  )}
                 </div>
                 <RateBar rate={direct} index={base?.index} offer={quote?.offer} />
                 <p>

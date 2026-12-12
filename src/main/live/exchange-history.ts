@@ -78,7 +78,7 @@ function indexMarkets(markets: unknown[]): Digest {
       y = volume?.[b]
     // A book with stock and no fills is common and provides no price.
     if (!count(x) || !count(y)) continue
-    const ranges: Array<[number, number]> = [[x, y]]
+    const ranges: Array<[number, number]> = []
     for (const value of [market.lowest_ratio, market.highest_ratio]) {
       const ratio = value as Record<string, unknown> | null
       const left = ratio?.[a],
@@ -89,13 +89,16 @@ function indexMarkets(markets: unknown[]): Digest {
     digest.set(league, items)
     function add(from: string, to: string, amount: number, average: number, ratios: number[]) {
       const pairs = items.get(from) ?? new Map<string, ExchangeRate | null>()
+      // Ratio order reverses with direction. The aggregate alone cannot establish
+      // either extreme, even when one of the two bounds was supplied.
+      const low = Math.min(...ratios)
+      const high = Math.max(...ratios)
+      const complete = ratios.length === 2 && low <= average && average <= high
+      const rate: ExchangeRate = complete
+        ? { average, volume: amount, low, high }
+        : { average, volume: amount, low: average, high: average, rangeComplete: false }
       // GGG emits one record per unordered pair and league. Never combine duplicates.
-      pairs.set(
-        to,
-        pairs.has(to)
-          ? null
-          : { average, volume: amount, low: Math.min(...ratios), high: Math.max(...ratios) }
-      )
+      pairs.set(to, pairs.has(to) ? null : rate)
       items.set(from, pairs)
     }
     add(
