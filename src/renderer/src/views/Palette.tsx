@@ -161,7 +161,7 @@ function choices(s: AppState, onSettings: () => void) {
     ...[...TAB_ORDER, ...TOOL_ORDER].map((tab, i) =>
       run(
         TAB_LABELS[tab],
-        'Ctrl+' + (i + 1),
+        i < 9 ? 'Ctrl+' + (i + 1) : 'Toolbox',
         tab,
         () => poe2.invoke('ui:tab', tab),
         tab === 'browse'
@@ -172,7 +172,9 @@ function choices(s: AppState, onSettings: () => void) {
               ? 'campaign rewards zone level'
               : tab === 'stash'
                 ? 'bag total value'
-                : '',
+                : tab === 'tools'
+                  ? 'craft studio anoint emotion regex sekhemas chaos trials runes soul cores omen essence'
+                  : '',
         'Open'
       )
     )

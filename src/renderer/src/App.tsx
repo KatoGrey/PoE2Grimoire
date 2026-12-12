@@ -8,6 +8,7 @@ import { Journey } from '@r/views/Journey'
 import { Trade } from '@r/views/Trade'
 import { Home } from '@r/views/Home'
 import { Stash } from '@r/views/Stash'
+import { Tools } from '@r/views/Tools'
 import { Sigil } from '@r/components/Sigil'
 import './styles/workspace.css'
 import type { Tab } from '@shared/types'
@@ -399,20 +400,24 @@ export function App() {
       {/* Primary Top Navigation Bar */}
       <div className="codex-nav-bar">
         <nav className="codex-tabs" role="tablist" aria-label="Main Navigation">
-          {[...TOOL_ORDER,...TAB_ORDER].map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={`codex-tab ${tab === id ? 'active' : ''}`}
-              onClick={() => switchTab(id)}
-              title={`${TAB_LABELS[id]} (Ctrl+${[...TAB_ORDER,...TOOL_ORDER].indexOf(id)+1})`}
-            >
-              <Sigil name={id}/><span>{TAB_LABELS[id]}</span>
-              <span className="codex-tab-key">{[...TAB_ORDER,...TOOL_ORDER].indexOf(id)+1}</span>
-            </button>
-          ))}
+          {[...TOOL_ORDER,...TAB_ORDER].map((id) => {
+            const shortcutIdx = [...TAB_ORDER, ...TOOL_ORDER].indexOf(id)
+            const hasDigit = shortcutIdx >= 0 && shortcutIdx < 9
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={tab === id}
+                className={`codex-tab ${tab === id ? 'active' : ''}`}
+                onClick={() => switchTab(id)}
+                title={hasDigit ? `${TAB_LABELS[id]} (Ctrl+${shortcutIdx + 1})` : TAB_LABELS[id]}
+              >
+                <Sigil name={id}/><span>{TAB_LABELS[id]}</span>
+                {hasDigit && <span className="codex-tab-key">{shortcutIdx + 1}</span>}
+              </button>
+            )
+          })}
         </nav>
 
         <div className="codex-status-strip">
@@ -446,6 +451,7 @@ export function App() {
         {tab==='journey' && <Journey state={state}/>}
         {tab==='market' && <Economy state={state}/>}
         {tab==='stash' && <Stash state={state}/>}
+        {tab==='tools' && <Tools state={state}/>}
         {tab === 'library' && <Library state={state} />}
         {tab === 'build' && <Build state={state} />}
         {tab === 'guide' && (localGuide ? <div className="codex-scroll">

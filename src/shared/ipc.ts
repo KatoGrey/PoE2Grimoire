@@ -163,6 +163,7 @@ export interface Invokes {
   'web:state': (which: 'guide' | 'browse') => WebState
 
   lookup: (q: string) => LookupResult[]
+  'reference:get': () => import('./reference-types').ReferenceCatalog
   'gamedata:refresh': () => AddResult
   'app:copy': (text: string) => void
   'app:openExternal': (url: string) => void

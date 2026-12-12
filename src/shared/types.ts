@@ -29,7 +29,7 @@ export const POE2_ACCENTS: readonly Poe2Accent[] = [
   'ritual'
 ]
 
-export type Tab = 'library' | 'build' | 'guide' | 'browse' | 'home' | 'market' | 'journey' | 'trade' | 'stash'
+export type Tab = 'library' | 'build' | 'guide' | 'browse' | 'home' | 'market' | 'journey' | 'trade' | 'stash' | 'tools'
 
 export type BuildSubTab = 'gear' | 'skills' | 'tree' | 'plan' | 'notes'
 
