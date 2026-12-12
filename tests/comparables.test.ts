@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { parsePoe2Clipboard } from '../src/main/poe2/clipboard-parser'
 import type { BubblePayload, ParsedEquipment } from '@shared/poe2-types'
 import {
   askAnalysis,
@@ -80,6 +81,42 @@ const marketOnly = {
   hint: { name: 'Storm Path', caption: 'Item' },
   copied: boots
 } as const
+
+function copy(raw: string, id = 'check'): BubblePayload {
+  const item = parsePoe2Clipboard(raw)
+  if (!item) throw new Error('Expected a copied item')
+  return { ...marketOnly, id, copied: item, hint: { name: item.name, caption: 'Item' } }
+}
+
+describe('saved currency identities', () => {
+  const flux = (level: string, id?: string, count = 1) => copy(
+    'Item Class: Stackable Currency\nRarity: Currency\nThaumaturgic Flux\n--------\nStack Size: ' +
+    count + '/10\n' + level, id
+  )
+  const key = (check: BubblePayload) => comparisonKey(check, 'Standard')
+  it('ties a Flux comparison to its explicit level, independently of stack size', () => {
+    const low = flux('Level: 9', 'first')
+    expect(key(low)).not.toBe(key(flux('Level: 20', 'second')))
+    expect(key(low)).toBe(key(flux('Level: 9', 'again', 4)))
+    expect(comparisonPlan(low).term).toBe('Thaumaturgic Flux (Level 9)')
+    expect(key(flux('', 'a'))).not.toBe(key(flux('', 'b')))
+    expect(key(flux('Level: 9\nLevel: 20', 'a'))).not.toBe(key(low))
+  })
+  it('isolates unknown gem tiers from the parser’s build-advice fallback of one', () => {
+    const gem = (line: string, id: string) =>
+      copy('Item Class: Uncut Support Gems\nRarity: Gem\nUncut Support Gem\n--------\n' + line, id)
+    const unknown = gem('Unknown', 'first')
+    expect(key(unknown)).not.toBe(key(gem('Tier: I', 'second')))
+    expect(key(unknown)).not.toBe(key(gem('Unknown', 'other')))
+    expect(comparisonPlan(unknown).filters).toEqual([])
+  })
+  it('separates unsupported variants even for exchange items', () => {
+    const plain = 'Item Class: Stackable Currency\nRarity: Currency\nOrb of Alchemy\n--------\nStack Size: 1/10'
+    expect(key(copy(plain))).not.toBe(key(copy(plain + '\nVariant: Alternate')))
+    expect(key(copy(plain))).not.toBe(key(copy(plain + '\nCorrupted')))
+    expect(key(copy(plain))).toBe(key(copy(plain.replace('1/10', '4/10'))))
+  })
+})
 
 describe('Search filters for a copied item', () => {
   it('uses the same trade base and modifier ranges with or without a build', () => {
@@ -163,6 +200,13 @@ describe('Search filters for a copied item', () => {
 
 const rates = { exalted: 1, divine: 0.025, chaos: 0.5 }
 describe('Player asking prices', () => {
+  it('understands the same alchemy shorthand and exact core currency names as the exchange', () => {
+    const rates = { exalted: 1, alchemy: 2, annul: 0.25, mirror: 0.001 }
+    const result = askAnalysis('~price 5 alch\n5 Orb of Alchemy\n2 Orb of Annulment\n1 Mirror of Kalandra', 'exalted', rates)
+    expect(result.errors).toEqual([])
+    expect(result.prices).toEqual([2.5, 2.5, 8, 1000])
+    expect(askAnalysis('1 Orb of Anything', 'exalted', rates).summary).toBeNull()
+  })
   it('rejects comma decimals without turning one price into multiple observations', () => {
     for (const input of ['1,5 div', '1,5', '3 ex\n0,05 div', '1,500 ex', ',5 div']) {
       const result = askAnalysis(input, 'exalted', rates)

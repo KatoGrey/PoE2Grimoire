@@ -29,6 +29,7 @@ import {
   type SkillStep
 } from '@shared/poe2-types'
 import type { GuideDoc } from '@shared/types'
+import { gearTargetId, hasGearTarget } from '@shared/gear-progress'
 import type { GameDataLookup } from '../gamedata/lookup'
 import { replayPassiveHistory, selectPassiveVariant } from './passive-tree'
 
@@ -815,6 +816,7 @@ export function resolveGearAndJewels(
         priority
       }
       if (weaponSet !== undefined) empty.weaponSet = weaponSet
+      if (hasGearTarget(empty)) empty.targetId = gearTargetId(undefined, rawPri)
       return empty
     }
 
@@ -867,6 +869,7 @@ export function resolveGearAndJewels(
     const meta = eq.slotMetadata?.[slot]
     const notes = nonEmpty(raw.notes ?? raw.note) ?? (isObj(meta) ? noteText(meta.notes) : undefined)
     if (notes) item.notes = notes
+    if (hasGearTarget(item)) item.targetId = gearTargetId(raw, rawPri)
 
     return item
   })

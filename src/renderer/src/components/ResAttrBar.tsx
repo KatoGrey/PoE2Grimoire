@@ -11,9 +11,9 @@ const ELE_CAP = 75
 
 export function ResAttrBar({ character, sheet, compact }: ResAttrBarProps) {
   const { resistances, attributes } = character
-  const spiritTotal = Math.max(character.spirit.total, sheet?.spiritBudget.total ?? 0)
+  const spiritTotal = character.spirit.total
   const spiritReserved = sheet?.spiritBudget.reserved ?? character.spirit.reserved
-  const overSpirit = spiritTotal > 0 && spiritReserved > spiritTotal
+  const overSpirit = spiritReserved > spiritTotal
 
   const resEntries: Array<{ key: string; label: string; val: number; cls: string; cap: number }> = [
     { key: 'fire', label: 'FIRE', val: resistances.fire, cls: 'res-fire', cap: ELE_CAP },
@@ -79,7 +79,7 @@ export function ResAttrBar({ character, sheet, compact }: ResAttrBarProps) {
         >
           <span className="stat-chip-label">SPIRIT</span>
           <span className="stat-chip-val">
-            {spiritReserved} / {spiritTotal}
+            {spiritReserved} / {character.spirit.manual ? '' : '~'}{spiritTotal}
           </span>
         </span>
       </div>

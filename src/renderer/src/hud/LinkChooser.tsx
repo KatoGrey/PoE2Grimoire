@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import type { SkillStep } from '@shared/poe2-types'
-import { matchLinks, type LinkFocus, type LinkMatch } from '@shared/link-focus'
+import { inspectLinks, type LinkFocus, type LinkMatch } from '@shared/link-focus'
 import { poe2 } from '@r/lib/bridge'
 import { Art } from '@r/components/Art'
 import '../styles/link-chooser.css'
@@ -21,12 +21,15 @@ export function useLinkChooser(
   useEffect(() => {
     if (open && step)
       return poe2.on('companion:inspect', (focus) => {
-        const matches = matchLinks(step, focus)
-        if (matches.length) select({ focus, matches })
+        const inspection = inspectLinks(step, focus)
+        if (inspection) select(inspection)
       })
   }, [open, step])
   useEffect(() => {
-    if (body.current) body.current.scrollTop = 0
+    if (!body.current) return
+    body.current.scrollTop = 0
+    const frame = body.current.closest('.companion-frame')
+    if (frame) frame.scrollTop = 0
   }, [filter, identity])
   const matches = typeof filter === 'object' ? filter.matches : []
   const visible = (i: number) =>
@@ -77,11 +80,17 @@ export function useLinkChooser(
         <button className="lc-focus" onClick={() => select('all')} title="Return to all skills">
           <span>{focused}</span>
           <b>
-            {visibleCount} {visibleCount === 1 ? 'skill' : 'skills'} · ×
+            {visibleCount ? visibleCount + (visibleCount === 1 ? ' skill' : ' skills') : 'Show all'} · ×
           </b>
         </button>
       )}
     </div>
   )
-  return { visible, highlight, bar, body, empty: filter === 'missing' && visibleCount === 0 }
+  const noMatch = !!focused && !visibleCount && (
+    <div className="comp-empty compact">
+      <span>No links for <b>{focused}</b> in {step?.name || 'this step'}.</span>
+      <button type="button" className="btn btn-sm" onClick={() => select('all')}>Show all skills</button>
+    </div>
+  )
+  return { visible, highlight, bar, body, noMatch, empty: filter === 'missing' && visibleCount === 0 }
 }

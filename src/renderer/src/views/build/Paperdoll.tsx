@@ -9,6 +9,7 @@ import {
   type Poe2JewelItem
 } from '@shared/poe2-types'
 import type { Character, LibraryEntry } from '@shared/types'
+import { gearChecked, hasGearTarget } from '@shared/gear-progress'
 import { PoeTooltip } from '@r/components/PoeTooltip'
 import { Art, useInspect } from '@r/components/Art'
 import { ResAttrBar } from '@r/components/ResAttrBar'
@@ -72,19 +73,19 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
     setHoveredRef(null)
     requestAnimationFrame(()=>overview.current?.scrollIntoView({block:'nearest'}))
   })
-  const hasSet2 = gearBySlot.has('Weapon2') || gearBySlot.has('Offhand2')
+  const targets = sheet.gear.filter(hasGearTarget)
+  const hasSet2 = targets.some((g) => g.weaponSet === 2)
 
   const isChecked = (slot: GearSlotKey): boolean =>
-    entry.checkedGear?.[`${sheet.variantIndex}:${slot}`] === true
+    gearChecked(entry, sheet.variantIndex, gearBySlot.get(slot))
 
   const toggleSlot = (slot: GearSlotKey, checked: boolean): void => {
-    void poe2.invoke('library:toggleGear', entry.key, sheet.variantIndex, slot, checked)
+    const item = gearBySlot.get(slot)
+    if (!item || !hasGearTarget(item)) return
+    void poe2.invoke('library:toggleGear', entry.key, sheet.variantIndex, slot, checked, item.targetId)
   }
 
-  const totalChecked = useMemo(
-    () => sheet.gear.filter((g) => isChecked(g.slot)).length,
-    [sheet.gear, sheet.variantIndex, entry.checkedGear]
-  )
+  const totalChecked = targets.filter((g) => isChecked(g.slot)).length
 
   const resolveInspect = (ref: InspectRef | null): InspectTarget | null => {
     if (!ref) return null
@@ -102,7 +103,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
   const activeInspect: InspectTarget | null =
     resolvedHovered ??
     resolvedPinned ??
-    (sheet.gear.length > 0 ? { kind: 'gear', item: sheet.gear[0] } : null)
+    (targets.length > 0 ? { kind: 'gear', item: targets[0] } : null)
 
   const isSelected = (slot: GearSlotKey): boolean =>
     activeInspect?.kind === 'gear' && activeInspect.item.slot === slot
@@ -113,7 +114,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
     const hasMyEquipped = Boolean(character.equipped[slot])
     const label = GEAR_SLOT_LABELS[slot]
 
-    if (!item || (!item.name && !item.priority.required.length && !item.priority.optional.length)) {
+    if (!item || !hasGearTarget(item)) {
       return (
         <div
           key={slot}
@@ -246,7 +247,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
         </div>
 
         <span className="pill num">
-          Gear Checklist: <strong style={{ color: 'var(--ink-bright)' }}>{totalChecked}</strong> / {sheet.gear.length}
+          Gear Checklist: <strong style={{ color: 'var(--ink-bright)' }}>{totalChecked}</strong> / {targets.length}
         </span>
       </div>
 
@@ -284,7 +285,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
             <div className="gear-list">
               {GEAR_SLOT_KEYS.map((slot) => {
                 const item = gearBySlot.get(slot)
-                if (!item) return null
+                if (!item || !hasGearTarget(item)) return null
                 const checked = isChecked(slot)
                 const ref: InspectRef = { kind: 'gear', slot }
                 return (

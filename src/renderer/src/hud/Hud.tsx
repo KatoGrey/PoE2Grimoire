@@ -1,4 +1,5 @@
 import {manualSkillStep} from '@shared/skill-selection'
+import {gearChecked} from '@shared/gear-progress'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
 import { RouteCard } from '@r/components/RouteCard'
@@ -402,7 +403,7 @@ export function HudPinCard({ pin, entry, builds, loading, charLevel, unlocked, o
   if (pin.kind === 'gear') {
     const activeVariant = pin.variant
     const allGear = sheet?.gear ?? []
-    const remaining = allGear.filter((item) => entry?.checkedGear?.[`${activeVariant}:${item.slot}`] !== true)
+    const remaining = allGear.filter((item) => !gearChecked(entry, activeVariant, item))
 
     return (
       <section className="hud-card">

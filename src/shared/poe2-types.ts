@@ -328,6 +328,8 @@ export interface AnointRecipe {
 export interface Poe2GearItem {
   slot: GearSlotKey
   slotLabel: string
+  /** Stable checklist identity for this loadout's target in the slot. */
+  targetId?: string
   itemId?: string
   itemClass?: string
   name: string

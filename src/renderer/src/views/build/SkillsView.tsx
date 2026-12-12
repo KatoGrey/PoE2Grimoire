@@ -19,6 +19,42 @@ interface SkillsViewProps {
   character: Character
 }
 
+function SpiritCapacity({ spirit, planned }: { spirit: Character['spirit']; planned: number }) {
+  const [editing, edit] = useState(false)
+  const [draft, setDraft] = useState('')
+  const valid = /^\d{1,4}$/.test(draft)
+  const save = async (manual: boolean) => {
+    if (manual && !valid) return
+    await poe2.invoke('character:patch', {
+      spirit: { ...spirit, manual, total: manual ? Number(draft) : spirit.total }
+    })
+    edit(false)
+  }
+  return (
+    <div className="spirit-capacity">
+      <div>
+        <span>{spirit.manual ? 'Your saved total' : 'Estimate · 100 + saved gear'}</span>
+        <button type="button" className="btn btn-sm" aria-expanded={editing} onClick={() => {
+          setDraft(String(spirit.total))
+          edit(!editing)
+        }}>{editing ? 'Cancel' : 'Set current Spirit'}</button>
+      </div>
+      {editing && (
+        <form onSubmit={event => { event.preventDefault(); void save(true) }}>
+          <p>Enter total capacity including equipment, before reservation. Update this after gear or campaign changes.</p>
+          <div>
+            <input aria-label="Total Spirit" inputMode="numeric" maxLength={4} value={draft}
+              onChange={event => setDraft(event.target.value)} autoFocus onFocus={event => event.target.select()}/>
+            <button type="submit" className="btn btn-sm" disabled={!valid}>Save</button>
+            {spirit.manual && <button type="button" className="btn btn-sm" onClick={() => void save(false)}>Use estimate</button>}
+          </div>
+        </form>
+      )}
+      {planned !== spirit.total && <small>Planned capacity · {planned} Spirit</small>}
+    </div>
+  )
+}
+
 export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
   const steps = sheet.skillSteps
   const autoStepIndex = useMemo(
@@ -55,10 +91,10 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
   )
   const dupEntries = Object.entries(duplicates)
 
-  const spiritBudget = Math.max(sheet.spiritBudget.total, character.spirit.total)
+  const spiritBudget = character.spirit.total
   const spiritReserved = activeStep?.totalSpirit ?? 0
-  const overSpirit = spiritBudget > 0 && spiritReserved > spiritBudget
-  const spiritPct = spiritBudget > 0 ? Math.min(100, Math.round((spiritReserved / spiritBudget) * 100)) : 0
+  const overSpirit = spiritReserved > spiritBudget
+  const spiritPct = spiritBudget > 0 ? Math.min(100, Math.round((spiritReserved / spiritBudget) * 100)) : overSpirit ? 100 : 0
 
   const selectStep = (idx: number): void => {
     setPreview(undefined)
@@ -157,15 +193,16 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
       <div className={`spirit-meter ${overSpirit ? 'over' : ''}`}>
         <div className="spirit-meter-top">
           <span style={{ color: overSpirit ? '#ff8585' : 'var(--spirit)', fontWeight: 600 }}>
-            ✦ Spirit Reservation{overSpirit ? ' — OVER BUDGET' : ''}
+            ✦ {overSpirit ? `Need ${spiritReserved - spiritBudget} more` : 'Spirit reserved'}
           </span>
           <span className="num" style={{ color: overSpirit ? '#ff8585' : 'var(--ink-bright)', fontWeight: 700 }}>
-            {spiritReserved} / {spiritBudget} Spirit
+            {spiritReserved} / {character.spirit.manual ? '' : '~'}{spiritBudget} Spirit
           </span>
         </div>
         <div className="spirit-meter-track">
           <div className="spirit-meter-fill" style={{ width: `${spiritPct}%` }} />
         </div>
+        <SpiritCapacity spirit={character.spirit} planned={sheet.spiritBudget.total} />
       </div>
 
       {/* Duplicate Support Warning Banner */}

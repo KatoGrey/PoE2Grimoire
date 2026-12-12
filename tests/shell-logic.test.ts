@@ -36,6 +36,7 @@ import { HotkeyManager, findAllEe2Conflicts, type GlobalShortcutLike } from '../
 import { GameWatcher, isEe2Image, isGameImage } from '../src/main/game-watch'
 import type { Win32 } from '../src/main/win32'
 import {
+  PoE2GrimoireApp,
   computePassiveCompanionSteps,
   normalizeMaxrollUrlInput,
   recomputeCharacterFromEquipped,
@@ -638,6 +639,14 @@ describe('GameWatcher & EE2 clipboard-target handoff', () => {
 })
 
 describe('recomputeCharacterFromEquipped', () => {
+  it('keeps manually entered Spirit totals including zero across local gear comparisons', () => {
+    for (const total of [0, 30, 60, 121]) {
+      const spirit = { total, reserved: 30, manual: true }
+      const char = { ...DEFAULT_CHARACTER, spirit }
+      expect(recomputeCharacterFromEquipped(char).spirit).toEqual(spirit)
+    }
+  })
+
   it('sums resistances, attributes, and campaign base Spirit + gear Spirit across equipped items', () => {
     const ring: ParsedEquipment = {
       kind: 'equipment',
@@ -746,6 +755,64 @@ describe('reconcileFollowing', () => {
     notes: '',
     addedAt: 1000,
     capturedAt: 1000
+  })
+
+  function mountFollow() {
+    const a = makeEntry('guide:a', true, 1)
+    const b = makeEntry('guide:b', true, 2)
+    const entries = [a, b]
+    const handlers: Record<string, (...args: unknown[]) => void> = {}
+    const store = <T,>(value: T) => ({
+      value,
+      update(fn: (current: T) => T) { this.value = fn(this.value) }
+    })
+    const characterStore = store({ ...DEFAULT_CHARACTER, followingKey: a.key, followingVariant: 1 })
+    const uiStore = store({ activeKey: a.key })
+    const app = Object.assign(Object.create(PoE2GrimoireApp.prototype), {
+      handle: (name: string, fn: typeof handlers[string]) => { handlers[name] = fn },
+      library: {
+        list: () => entries,
+        entry: (key: string) => entries.find(e => e.key === key),
+        doc: (key: string) => ({ key, plannerId: 'new-planner' }),
+        remove: () => ({ entry: entries.shift() }),
+        restore: () => entries.unshift(a)
+      },
+      uiStore, characterStore, pinsStore: store([]),
+      toast: vi.fn(), updateHud: vi.fn(), pushCompanionUpdate: vi.fn(),
+      pushState: vi.fn(), openVariant: () => 2,
+      sheet: (key: string) => key === b.key || a.hasBuild ? { key } : null
+    })
+    app.registerIpc()
+    return { app, handlers, characterStore, uiStore, a, b }
+  }
+
+  it('suspends live advice while the followed planner is refreshing, then resumes it', () => {
+    const { app, characterStore, uiStore, a, b } = mountFollow()
+    uiStore.value.activeKey = b.key
+    a.hasBuild = false
+    app.settleFollowing()
+    expect(characterStore.value.followingKey).toBe(a.key)
+    expect(app.currentBuildContext()).toBeNull()
+    a.hasBuild = true
+    app.settleFollowing()
+    expect(app.currentBuildContext()?.entry.key).toBe(a.key)
+  })
+
+  it('undo restores the removed follow, variant and open page', () => {
+    const { handlers, characterStore, uiStore, a, b } = mountFollow()
+    handlers['library:remove'](a.key)
+    expect(characterStore.value.followingKey).toBe(b.key)
+    handlers['library:undoRemove']()
+    expect(characterStore.value).toMatchObject({ followingKey: a.key, followingVariant: 1 })
+    expect(uiStore.value.activeKey).toBe(a.key)
+  })
+
+  it('undo respects an explicit follow even when it is the same as the automatic fallback', () => {
+    const { handlers, characterStore, a, b } = mountFollow()
+    handlers['library:remove'](a.key)
+    handlers['library:follow'](b.key, 2)
+    handlers['library:undoRemove']()
+    expect(characterStore.value.followingKey).toBe(b.key)
   })
 
   it('re-follows active or first build-bearing entry when the followed build is removed, and clears when none remain', () => {

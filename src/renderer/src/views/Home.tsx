@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import type { AppState, Tab, BuildSubTab, Pin } from '@shared/types'
 import { buildPin, samePin } from '@shared/hud-pins'
+import { gearChecked } from '@shared/gear-progress'
 import { routePin } from '@shared/route-card'
 import { RouteCard } from '@r/components/RouteCard'
 import { toggleHudPin } from '@r/lib/toggle-pin'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import { useRates } from '@r/lib/quotes'
+import { useListingTime } from '@r/components/ListingAppraisal'
 import { PlannerButton } from '@r/components/Planner'
 import { Progression } from '@r/components/Progression'
-import { checkDetails, quoteRange } from '@shared/trade'
+import { checkDetails, currentMarketData, currentQuote } from '@shared/trade'
+import { observed } from '@shared/economy'
 import { formatElapsed } from '@shared/journey'
 import { useZoneTip } from '@r/lib/rewards'
 import { Art, GemDetail, useInspect } from '@r/components/Art'
@@ -96,7 +99,13 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   const step = c.skillStep
   const groups = (step?.groups ?? []).map((g, i) => ({ g, i })).filter(({ g }) => g.enabled !== false)
   const league = priceLeague(state)
-  const { data, error } = useRates(league, state.settings.inlay.prices)
+  const prices = state.settings.inlay.prices
+  const { data, error } = useRates(league, prices)
+  const recent = state.recentChecks.slice(0, 3)
+  const quoteTime = useListingTime(prices ? [data?.fetched, ...recent.map((item) => item.price?.fetched)] : [])
+  const rates = prices && data?.league === league ? data : undefined
+  const available = rates?.status === 'fresh' || rates?.status === 'cached'
+  const expired = rates?.status === 'stale' || (available && !currentMarketData(rates, league, quoteTime))
   const { inspect, clear, tooltip } = useInspect()
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -135,7 +144,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   )
   const done = sockets.filter(Boolean).length
   const targets =
-    doc?.gear.filter((g) => g.name && g.itemId && !entry?.checkedGear[variant + ':' + g.slot]) ?? []
+    doc?.gear.filter((g) => g.name && g.itemId && !gearChecked(entry, variant, g)) ?? []
   const hasRoute = c.passivePosition || c.passiveNextSteps?.length
   const priorities = [
     'Divine Orb',
@@ -145,10 +154,12 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
     'Orb of Alchemy',
     'Exalted Orb'
   ]
-  const topRates = data?.rows
-    .filter((r) => priorities.includes(r.name))
-    .sort((a, b) => priorities.indexOf(a.name) - priorities.indexOf(b.name))
-    .slice(0, 4)
+  const topRates = available && !expired
+    ? rates.rows
+        .filter((r) => priorities.includes(r.name) && observed(r))
+        .sort((a, b) => priorities.indexOf(a.name) - priorities.indexOf(b.name))
+        .slice(0, 4)
+    : []
   const reward = useZoneTip(j?.status === 'watching' && j.enteredAt ? j.zone : undefined, state.following?.key)
   return (
     <div className="gr-scroll gr-home">
@@ -381,38 +392,40 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
               </header>
               <div className="gr-pad">
                 <strong>{league}</strong>
-                {topRates?.length ? (
+                {topRates.length ? (
                   topRates.map((r) => (
                     <div className="gr-quote" key={r.id}>
                       <span>
                         {r.icon && <Art icon={r.icon} name={r.name} gear size={24} />} {r.name}
                       </span>
                       <b>
-                        {Number(r.price.toPrecision(4))} {data?.unit}
+                        {Number(r.price.toPrecision(4))} {rates?.unit}
                       </b>
                     </div>
                   ))
                 ) : (
                   <p>
-                    {!state.settings.inlay.prices
+                    {!prices
                       ? 'Price cards are off.'
-                      : error || data?.status === 'unavailable'
-                        ? 'Market unavailable.'
-                        : data
-                          ? 'No currency rates in this league.'
-                          : 'Checking currency rates…'}
+                      : expired
+                        ? 'Rates expired. Open Market to check for an update.'
+                        : error || rates?.status === 'unavailable'
+                          ? 'Market unavailable.'
+                          : rates
+                            ? 'No currency rates in this league.'
+                            : 'Checking currency rates…'}
                   </p>
                 )}
                 <button className="gr-text" onClick={() => go('market')}>
-                  {topRates?.length ? 'Convert currency' : 'Choose market league'} ›
+                  {topRates.length ? 'Convert currency' : expired ? 'Open Market' : 'Choose market league'} ›
                 </button>
               </div>
               <footer>
                 poe.ninja{' '}
-                {data?.status === 'stale'
+                {expired
                   ? '· Stale data'
-                  : data?.fetched
-                    ? '· ' + new Date(data.fetched).toLocaleTimeString()
+                  : rates?.fetched
+                    ? '· ' + new Date(rates.fetched).toLocaleTimeString()
                     : ''}
               </footer>
             </section>
@@ -435,9 +448,10 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                 </div>
               ) : (
                 <>
-                  {state.recentChecks.slice(0, 3).map((item) => {
+                  {recent.map((item) => {
                     const d = checkDetails(item)
-                    const q = quoteRange(item.price)
+                    const q = prices ? currentQuote(item.price, league, quoteTime) : null
+                    const previousLeague = item.price?.league && item.price.league !== league
                     return (
                       <button
                         className="gr-item"
@@ -453,6 +467,11 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                           {d.name}
                           <small>
                             {d.badge}
+                            {previousLeague
+                              ? ' · ' + item.price?.league
+                              : prices && item.price?.status === 'quoted' && !q
+                                ? ' · Earlier check'
+                                : ''}
                             {q &&
                               ' · ' +
                                 Number(q.totalLow.toPrecision(4)) +

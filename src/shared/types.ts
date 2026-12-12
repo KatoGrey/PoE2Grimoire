@@ -111,7 +111,7 @@ export interface LibraryEntry {
   /** Saved last allocated passive, keyed by planner variant. */
   passiveMarkers?:Record<number,import('./passive-route').PassiveMarker>
   ascendancyMarkers?:Record<number,import('./passive-route').PassiveMarker>
-  /** Checked gear checklist entries (`${variant}:${slot}` -> true). */
+  /** Acquired targets by profile, slot and item fingerprint. Older keys omit the fingerprint. */
   checkedGear: Record<string, boolean>
   /** Checked gem checklist entries (`${variant}:${gemId}` or `${step}:${group}:${gemId}` -> true). */
   checkedGems: Record<string, boolean>
@@ -135,6 +135,8 @@ export interface Character {
   level: number
   league?: string
   spirit: {
+    /** Player-entered full capacity, including equipment. */
+    manual?: boolean
     total: number
     reserved: number
   }

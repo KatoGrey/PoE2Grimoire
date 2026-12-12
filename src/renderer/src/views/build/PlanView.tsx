@@ -6,6 +6,7 @@ import {
   type VariantDiff
 } from '@shared/poe2-types'
 import type { Character, LibraryEntry } from '@shared/types'
+import { gearChecked } from '@shared/gear-progress'
 import {
   attrColor,
   getSheetGemCheckStatus,
@@ -280,7 +281,8 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
               <div className="shop-list">
                 {shop.uniques.map((u, idx) => {
                   const gearSlot = u.slot !== 'Jewel' ? u.slot : undefined
-                  const done = gearSlot ? entry.checkedGear?.[`${sheet.variantIndex}:${gearSlot}`] === true : false
+                  const target = gearSlot && sheet.gear.find((g) => g.slot === gearSlot)
+                  const done = gearChecked(entry, sheet.variantIndex, target)
                   return (
                     <div key={`${u.name}-${idx}`} className={`shop-row ${done ? 'done' : ''}`}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -290,7 +292,7 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
                             className="poe-check"
                             checked={done}
                             onChange={(e) =>
-                              void poe2.invoke('library:toggleGear', entry.key, sheet.variantIndex, gearSlot, e.target.checked)
+                              void poe2.invoke('library:toggleGear', entry.key, sheet.variantIndex, gearSlot, e.target.checked, target?.targetId)
                             }
                           />
                         )}
@@ -567,7 +569,7 @@ export function PlanView({ entry, sheet, character }: PlanViewProps) {
         <div className="plan-section-body">
           {equippedEntries.length === 0 ? (
             <div style={{ fontSize: '0.84em', color: 'var(--ink-muted)' }}>
-              No items equipped in My Gear yet. Copy an item in Path of Exile 2 and click &ldquo;Equip to My Gear&rdquo; on
+              No items equipped in My Gear yet. Copy an item in Path of Exile 2 and click &ldquo;Save to My Gear&rdquo; on
               the sidecar bubble to track live resistance &amp; DPS deltas.
             </div>
           ) : (

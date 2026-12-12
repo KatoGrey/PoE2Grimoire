@@ -348,3 +348,50 @@ it('keeps precise variant lines, rejects contradictory ones and never mixes corr
     expect((await mixed.quote(league, 'UniqueAccessories', accessory.name)).status).toBe('missing')
   }
 })
+
+it('never assigns an ordinary listing to a foil identified by a separate clipboard flag', async () => {
+  const { market, calls } = provider({ core, lines: [accessory] })
+  for (const special of [ring('Foil Unique'), ring('  Foil Unique  '), ring('', 'Relic')]) {
+    expect((await market.inspect(league, special)).status).toBe('missing')
+  }
+  expect(calls).toHaveLength(0)
+  expect((await market.inspect(league, ring('Foil Unique is part of this line'))).low).toBe(5)
+})
+
+it('uses exactly the declared variant even when indented and rejects a second or broken label', async () => {
+  const { market } = provider({ core, lines: [
+    { ...accessory, variant: 'Fire', primaryValue: 9 },
+    { ...accessory, variant: 'Cold' }
+  ] })
+  expect(await market.inspect(league, ring('  Variant: Fire'))).toMatchObject({ low: 9, high: 9 })
+  for (const line of ['Variant: Cold\n  Variant: Fire', '  Variant: ', 'Variant: ' + 'X'.repeat(101)]) {
+    expect((await market.inspect(league, ring(line))).status).toBe('missing')
+  }
+})
+
+it('rejects alternate exchange editions and contradictory level information instead of quoting the regular item', async () => {
+  const { market, calls } = provider(exchange)
+  for (const suffix of ['Variant: Alternate', 'Corrupted', 'Foil Unique']) {
+    const input = item('Item Class: Stackable Currency\nRarity: Currency\nOrb of Alchemy', 'Stack Size: 2/20\n' + suffix)
+    expect((await market.inspect(league, input)).status).toBe('missing')
+  }
+  const badLevel = item('Item Class: Stackable Currency\nRarity: Currency\nThaumaturgic Flux', 'Level: 9\n  Level: 20')
+  expect(priceTarget(badLevel)).toBeUndefined()
+  expect(calls).toHaveLength(0)
+})
+
+it('takes levels only from the copied name or a gem property, never a requirement, note or a similar item', async () => {
+  const { market, calls } = provider({ core, lines: [{ name: 'Uncut Skill Gem (Level 9)', primaryValue: 5 }] })
+  const gem = (body: string, name = 'Uncut Skill Gem') =>
+    item('Item Class: Uncut Skill Gems\nRarity: Gem\n' + name, body)
+  for (const input of [
+    gem('Requirements:\nLevel: 9'),
+    gem('Note: Crafted (Level 9)'),
+    gem('Level: 9', 'Uncut Skill Gem Fragment'),
+    gem('Level: 9\nLevel: unknown'),
+    item('Item Class: Stackable Currency\nRarity: Currency\nThaumaturgic Flux Shard', 'Level: 9')
+  ]) expect(priceTarget(input)).toBeUndefined()
+  expect(calls).toHaveLength(0)
+  expect((await market.inspect(league, gem('Level: 9\n--------\nRequirements:\nLevel: 16'))).low).toBe(5)
+  expect((await market.inspect(league, gem('Requirements:\nLevel: 16', 'Uncut Skill Gem (Level 9)'))).low).toBe(5)
+})

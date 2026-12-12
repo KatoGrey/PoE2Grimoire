@@ -83,32 +83,62 @@ export function uniqueCategory(slot = ''): EconomyCategory {
   return 'UniqueWeapons'
 }
 
-// The parser defaults an absent level to 1 for build advice. A price must have
-// evidence of the actual tier on the clipboard, including Roman support tiers.
-function gemLevel(raw: string) {
-  const levels = new Set<number>()
-  const tiers = ['', 'I', 'II', 'III', 'IV', 'V']
-  for (const match of raw.matchAll(
-    /(?:^|\()(?:(?:Gem |Support )?Tier|(?:Gem )?Level):?[ \t]*(\d+|I{1,3}|IV|V)(?=[ \t]*$|\))/gim
-  )) {
-    levels.add(Number(match[1]) || tiers.indexOf(match[1].toUpperCase()))
+/** Undefined means no declaration. A malformed or repeated declaration cannot be priced. */
+export function declaredVariant(raw: string): string | null | undefined {
+  const declarations = [...raw.matchAll(/^[ \t]*Variant[ \t]*:[ \t]*([^\r\n]*)$/gim)]
+  if (!declarations.length) return
+  const label = declarations[0][1].trim().replace(/\s+/g, ' ')
+  return declarations.length === 1 && label && label.length <= 100 ? label : null
+}
+
+export function specialEdition(raw: string) {
+  return /^[ \t]*(?:Rarity:[ \t]*(?:Relic|Unique \(Foil\))|Foil Unique)[ \t]*$/im.test(raw)
+}
+
+export function corruptedCopy(raw: string) {
+  return /^[ \t]*Corrupted[ \t]*$/im.test(raw)
+}
+
+// An absent gem level defaults to 1 for build advice. For prices, null means
+// the required level is unknown. Undefined means the item is not level-specific.
+export function priceLevel(item: ParsedClipboardEntry): number | null | undefined {
+  if (item.kind !== 'uncut_gem' && !(item.kind === 'currency' && /^Thaumaturgic Flux\b/i.test(item.name)))
+    return
+  const title = /^(?:uncut (skill|support|spirit) gem|thaumaturgic flux)(?: \(([^()]+)\))?$/.exec(key(item.name))
+  if (!title || (item.kind === 'uncut_gem' && title[1] !== item.uncutKind)) return null
+  const declarations = title[2] ? [title[2]] : []
+  let requirements = false
+  for (const line of item.raw.split(/\r?\n/)) {
+    const text = line.trim()
+    if (/^-{6,}$/.test(text)) requirements = false
+    if (/^Requirements?\s*:/i.test(text)) requirements = true
+    if (!requirements && /^(?:(?:Gem |Support )?Tier|(?:Gem )?Level)\s*:/i.test(text))
+      declarations.push(text)
   }
-  const [level] = levels
-  return levels.size === 1 && level >= 1 && level <= 20 ? level : undefined
+  const tiers = ['', 'I', 'II', 'III', 'IV', 'V']
+  const max = title[1] === 'support' ? 5 : 20
+  let level: number | null = null
+  for (const declaration of declarations) {
+    const match = /^(?:(?:Gem |Support )?Tier|(?:Gem )?Level)(?:\s*:\s*|\s+)(\d+|I{1,3}|IV|V)$/i.exec(declaration)
+    if (!match) return null
+    const value = Number(match[1]) || tiers.indexOf(match[1].toUpperCase())
+    if (value < 1 || value > max || (level !== null && value !== level)) return null
+    level = value
+  }
+  return level
 }
 
 export function priceTarget(item: ParsedClipboardEntry): EconomyCategory | undefined {
+  const variant = declaredVariant(item.raw)
+  if (specialEdition(item.raw) || variant === null) return
+  if (item.kind !== 'equipment' && (variant || corruptedCopy(item.raw))) return
   switch (item.kind) {
     case 'currency':
       if (/^quest\b/i.test(item.itemClass) || /^Rarity:\s*Quest\s*$/im.test(item.raw)) return
-      if (/^Thaumaturgic Flux\b/i.test(item.name) && !gemLevel(item.raw)) return
+      if (priceLevel(item) === null) return
       return exchangeType(item.name, item.itemClass)
-    case 'uncut_gem': {
-      const kind = /^uncut (skill|support|spirit) gem\b/.exec(key(item.name))?.[1]
-      if (kind !== item.uncutKind || /^Corrupted\s*$/im.test(item.raw)) return
-      const level = gemLevel(item.raw)
-      return level && (kind !== 'support' || level <= 5) ? 'UncutGems' : undefined
-    }
+    case 'uncut_gem':
+      return priceLevel(item) ? 'UncutGems' : undefined
     case 'support_gem':
       if (item.corrupted || item.quality > 0) return
       if (
@@ -119,8 +149,7 @@ export function priceTarget(item: ParsedClipboardEntry): EconomyCategory | undef
         return 'LineageSupportGems'
       return
     case 'equipment':
-      if (item.unidentified || item.mirrored || /^Rarity:\s*(?:Relic|Unique \(Foil\))\s*$/im.test(item.raw))
-        return
+      if (item.unidentified || item.mirrored) return
       if (item.rarity === 'normal' && /precursor tablet/i.test(item.itemClass)) return 'PrecursorTablets'
       if (item.rarity !== 'unique') return
       return uniqueCategory(item.slotCandidates[0] || item.itemClass)
@@ -149,15 +178,12 @@ export function copiedStack(item: ParsedClipboardEntry): number | undefined {
 }
 
 export function priceName(item: ParsedClipboardEntry) {
-  if (item.kind === 'uncut_gem') {
-    const level = gemLevel(item.raw)
+  const level = priceLevel(item)
+  if (level && item.kind === 'uncut_gem') {
     const kind = item.uncutKind[0].toUpperCase() + item.uncutKind.slice(1)
-    if (level) return 'Uncut ' + kind + ' Gem (Level ' + level + ')'
+    return 'Uncut ' + kind + ' Gem (Level ' + level + ')'
   }
-  if (item.kind === 'currency' && /^Thaumaturgic Flux$/i.test(item.name)) {
-    const level = gemLevel(item.raw)
-    if (level) return item.name + ' (Level ' + level + ')'
-  }
+  if (level && item.kind === 'currency') return 'Thaumaturgic Flux (Level ' + level + ')'
   return item.name
 }
 
@@ -183,10 +209,12 @@ export function priceEvidence(
     corrupted: item.kind === 'equipment' ? item.corrupted : undefined
   }
   const missing = (reason: string): PriceEvidence => ({ ...info, reason })
-  if (!category)
-    return missing(
-      item.kind === 'uncut_gem' ? 'Gem level or tier is unclear.' : 'No supported market category.'
-    )
+  if (!category) {
+    if (specialEdition(item.raw)) return missing('Foil and relic items require a separate search.')
+    if (declaredVariant(item.raw) !== undefined) return missing('Cannot confirm the listed variant.')
+    if (priceLevel(item) === null) return missing('Item level or tier is unclear.')
+    return missing('No supported market category.')
+  }
   if (!data || data.league !== league || data.type !== category)
     return { ...info, status: 'unavailable', reason: 'No matching market snapshot.' }
   info.snapshot = data.status
@@ -222,10 +250,8 @@ export function priceEvidence(
       return missing('Conflicting prices for the same variant.')
     // Only use a sole named variant if the clipboard explicitly identifies it.
     // Generic words in affixes (e.g. “Fire”) cannot establish the variant.
-    const variants = Array.from(item.raw.matchAll(/^Variant:[ \t]*([^\r\n]*)$/gim))
-    if (variants.length > 1) return missing('Conflicting variant information.')
-    const declared = variants[0]?.[1]
-    if (declared !== undefined) {
+    const declared = declaredVariant(item.raw)
+    if (declared) {
       rows = rows.filter((row) => row.variant && key(row.variant) === key(declared))
       if (!rows.length) return missing('No listing for this variant.')
     } else if (rows.length === 1 && rows[0].variant) return missing('Cannot confirm the listed variant.')

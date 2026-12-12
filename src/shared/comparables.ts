@@ -1,6 +1,8 @@
 import { marketLifetime } from './economy'
+import { corruptedCopy, declaredVariant, priceLevel, priceName, specialEdition } from './price'
 import type { BubblePayload, PriceInfo } from './poe2-types'
 import { ambiguousPriceComma, checkDetails, officialSearch, statSearch, validAsk } from './trade'
+export { declaredVariant, specialEdition } from './price'
 
 export interface ComparisonFilter {
   source: string
@@ -84,7 +86,17 @@ function comparisonPlanFor(
   const filters: ComparisonFilter[] = []
   const traits: string[] = []
   const plan = { term, traits, filters }
-  if (!item || item.kind === 'currency') return plan
+  if (!item) return plan
+  if (specialEdition(item.raw)) traits.push('Foil or relic')
+  const variant = declaredVariant(item.raw)
+  if (variant === null) traits.push('Ambiguous variant')
+  else if (variant) traits.push('Variant · ' + variant)
+  if ('corrupted' in item) traits.push(item.corrupted ? 'Corrupted' : 'Uncorrupted')
+  else if (corruptedCopy(item.raw)) traits.push('Corrupted')
+  if (item.kind === 'currency') {
+    plan.term = priceName(item)
+    return plan
+  }
 
   function property(term: string, value: number | undefined, selected = false, window = 0) {
     if (value === undefined || !Number.isFinite(value)) return
@@ -101,7 +113,7 @@ function comparisonPlanFor(
   function mods(source: string, lines: string[]) {
     for (const text of lines) {
       // A declared variant is item identity even if the clipboard parser kept it as an affix.
-      if (/^Variant:/i.test(text.trim())) continue
+      if (/^Variant[ \t]*:/i.test(text.trim())) continue
       // Do not treat two damage rolls, conditional thresholds or embedded numbers as a single value.
       const numbers = text.match(/[+-]?\d+(?:\.\d+)?/g)
       const roll = numbers?.length === 1 && text.startsWith(numbers[0]) ? Number(numbers[0]) : undefined
@@ -125,13 +137,6 @@ function comparisonPlanFor(
       })
     }
   }
-  if (item.kind === 'equipment') {
-    if (specialEdition(item.raw)) traits.push('Foil or relic')
-    const variant = declaredVariant(item.raw)
-    if (variant === null) traits.push('Ambiguous variant')
-    else if (variant) traits.push('Variant · ' + variant)
-  }
-  if ('corrupted' in item) traits.push(item.corrupted ? 'Corrupted' : 'Uncorrupted')
   if (item.kind === 'equipment' || item.kind === 'waystone') {
     plan.term = item.rarity === 'unique' && item.name ? item.name : item.baseType || plan.term
     traits.unshift(item.rarity)
@@ -159,9 +164,10 @@ function comparisonPlanFor(
     }
     property('Item Level', item.ilvl)
   } else {
-    if (item.kind === 'uncut_gem')
-      property(item.uncutKind === 'support' ? 'Tier' : 'Gem Level', item.level, true)
-    else {
+    if (item.kind === 'uncut_gem') {
+      const level = item.raw ? priceLevel(item) ?? undefined : item.level
+      property(item.uncutKind === 'support' ? 'Tier' : 'Gem Level', level, true)
+    } else {
       if (item.kind === 'support_gem') property('Tier', item.tier, true)
       property('Gem Level', item.level, true)
       property('Quality', item.quality, item.quality > 0)
@@ -209,7 +215,11 @@ const currencyAliases: Record<string, string> = {
   divs: 'divine',
   divines: 'divine',
   c: 'chaos',
-  reg: 'regal'
+  reg: 'regal',
+  alch: 'alchemy',
+  'orb of alchemy': 'alchemy',
+  'orb of annulment': 'annul',
+  'mirror of kalandra': 'mirror'
 }
 
 export function currencyKey(value: string) {
@@ -297,18 +307,6 @@ function compareRolls(selected: ComparisonFilter[], actual: ComparisonFilter[]):
       matches: match >= 0
     }
   })
-}
-
-/** Undefined means no declaration. A malformed or repeated declaration cannot be priced. */
-export function declaredVariant(raw: string): string | null | undefined {
-  const declarations = [...raw.matchAll(/^[ \t]*Variant:[ \t]*([^\r\n]*)$/gim)]
-  if (!declarations.length) return
-  const label = declarations[0][1].trim().replace(/\s+/g, ' ')
-  return declarations.length === 1 && label && label.length <= 100 ? label : null
-}
-
-export function specialEdition(raw: string) {
-  return /^(?:Rarity:\s*(?:Relic|Unique \(Foil\))|Foil Unique)\s*$/im.test(raw)
 }
 
 export function priceRoll(filter: ComparisonFilter) {
@@ -440,7 +438,7 @@ export function copiedAsk(ask: PriceInfo['asking']) {
 export function parseAsk(token: string, output = '') {
   const text = token.trim().replace(/^(?:Note:\s*)?~(?:price|b\/o)\s+/i, '')
   const match =
-    /^(\d+(?:\.\d+)?|\.\d+)(?:\s*\/\s*(\d+))?(?:\s*([a-z][a-z-]*(?:\s+orbs?)?))?(?:\s*(?:\/|\sfor\s)\s*(\d+))?$/i.exec(
+    /^(\d+(?:\.\d+)?|\.\d+)(?:\s*\/\s*(\d+))?(?:\s*(orb of (?:alchemy|annulment)|mirror of kalandra|[a-z][a-z-]*(?:\s+orbs?)?))?(?:\s*(?:\/|\sfor\s)\s*(\d+))?$/i.exec(
       text
     )
   if (!match || (match[2] && match[4])) return
@@ -539,15 +537,16 @@ export interface ComparisonRecord {
 export function comparisonKey(check: BubblePayload, league: string) {
   const item = copiedItem(check)
   const plan = comparisonPlan(check, 0)
-  const variant = item?.kind === 'equipment' ? declaredVariant(item.raw) : undefined
+  const variant = item && declaredVariant(item.raw)
+  const level = item && priceLevel(item)
   const identity = JSON.stringify([
     league,
     item?.kind,
-    item?.name,
+    item?.kind === 'currency' ? plan.term : item?.name,
     plan.term,
-    // Keep existing keys for items without a variant. Ambiguous records are local to this check.
+    // Preserve unambiguous keys. Never share uncertain levels or variants across checks.
     variant === undefined ? plan.traits : plan.traits.map(clean),
-    ...(variant === null ? [check.id] : []),
+    ...(variant === null || level === null ? [check.id] : []),
     item && 'baseType' in item ? item.baseType : undefined,
     plan.filters.map((f) => [f.source, f.text])
   ])

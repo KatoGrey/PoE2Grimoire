@@ -15,7 +15,7 @@ import { Inlays } from './live/inlays'
 import { buildPassiveRouteProgress } from './live/ocr-intelligence'
 import { Market, type Category } from './live/market'
 import { ExchangeHistory, listedPrice } from './live/exchange-history'
-import { copiedStack } from '@shared/price'
+import { copiedStack, priceName, priceTarget } from '@shared/price'
 import { plannerLink } from '@shared/progression'
 import {passiveRoute, sanitizeMarkers, type PassiveMarker} from '@shared/passive-route'
 import {upcomingRefunds} from '@shared/route-card'
@@ -132,6 +132,7 @@ function normalizeCharacter(raw: unknown): Character {
     className: typeof c.className === 'string' ? c.className.slice(0, 40) : '',
     level: typeof c.level === 'number' && Number.isFinite(c.level) ? Math.max(1, Math.min(100, Math.round(c.level))) : 1,
     spirit: {
+      ...(spirit.manual === true && Number.isFinite(spirit.total) && spirit.total >= 0 ? { manual: true } : {}),
       total: typeof spirit.total === 'number' && Number.isFinite(spirit.total) ? Math.max(0, Math.round(spirit.total)) : BASE_CAMPAIGN_SPIRIT,
       reserved: typeof spirit.reserved === 'number' && Number.isFinite(spirit.reserved) ? Math.max(0, Math.round(spirit.reserved)) : 0
     },
@@ -191,7 +192,7 @@ export function recomputeCharacterFromEquipped(char: Character): Character {
 
   return {
     ...char,
-    spirit: {
+    spirit: char.spirit.manual ? char.spirit : {
       total: BASE_CAMPAIGN_SPIRIT + gearSpirit,
       reserved: char.spirit.reserved
     },
@@ -389,7 +390,12 @@ export class PoE2GrimoireApp {
 
   private pendingAdds = new Set<string>()
   private pendingLoad: { key: string; at: number; timer: NodeJS.Timeout } | null = null
-  private lastRemoved: { removed: RemovedLibraryItem; pins: Pin[] } | null = null
+  private lastRemoved: {
+    removed: RemovedLibraryItem
+    pins: Pin[]
+    wasActive: boolean
+    follow?: { key: string; variant?: number }
+  } | null = null
   private guideSyncedKey: string | undefined
 
   private hideTimer: NodeJS.Timeout | null = null
@@ -428,6 +434,7 @@ export class PoE2GrimoireApp {
 
     // Load cached PoE 2 game data before rendering builds.
     this.gamedata.load()
+    this.library.migrateGearChecks((key, variant) => this.sheet(key, variant))
     const loadedStatus = this.gamedata.status()
     if (Object.values(loadedStatus).some(Boolean)) {
       this.gameDataSource = 'cache'
@@ -1113,6 +1120,11 @@ export class PoE2GrimoireApp {
     const char = this.characterStore.value
     if (char.followingKey) {
       const entry = this.library.entry(char.followingKey)
+      // A refreshed guide and its replacement profile arrive separately.
+      // Keep its identity while the live advice waits for the new profile.
+      if (entry && !entry.hasBuild && this.library.doc(entry.key)?.plannerId) {
+        return { key: entry.key, variant: entry.variant }
+      }
       if (entry && entry.hasBuild) {
         const variant =
           char.followingVariant !== undefined &&
@@ -1129,6 +1141,7 @@ export class PoE2GrimoireApp {
     const followed = this.resolveFollowing()
     const activeKey = this.uiStore.value.activeKey
     const candidates: Array<{ key: string; variant: number }> = []
+    if (followed && !this.library.entry(followed.key)?.hasBuild) return null
     if (followed) candidates.push(followed)
     if (activeKey && activeKey !== followed?.key) {
       candidates.push({ key: activeKey, variant: this.openVariant(activeKey) })
@@ -2174,7 +2187,8 @@ export class PoE2GrimoireApp {
     this.handle('checks:exchange',id=>{
       const check=this.activeBubble
       if(this.overlaysPaused||!check||check.id!==id||check.copied?.kind!=='currency'||check.source==='hover')return
-      const from=check.copied.name,quantity=copiedStack(check.copied)??1
+      if (!priceTarget(check.copied)) return
+      const from = priceName(check.copied), quantity = copiedStack(check.copied) ?? 1
       this.dismissBubble()
       this.setTab('market')
       this.showCodex(true)
@@ -2417,8 +2431,12 @@ export class PoE2GrimoireApp {
       const droppedPins = this.pinsStore.value.filter(
         (p) => 'guideKey' in p && p.guideKey === key && p.kind !== 'text'
       )
-      this.lastRemoved = { removed, pins: droppedPins }
-      if (this.uiStore.value.activeKey === key) {
+      const { followingKey, followingVariant } = this.characterStore.value
+      this.lastRemoved = {
+        removed, pins: droppedPins, wasActive: this.uiStore.value.activeKey === key,
+        follow: followingKey === key ? { key, variant: followingVariant } : undefined
+      }
+      if (this.lastRemoved.wasActive) {
         this.uiStore.update((u) => ({ ...u, activeKey: undefined }))
       }
       this.pinsStore.update((pins) =>
@@ -2437,7 +2455,16 @@ export class PoE2GrimoireApp {
     })
     this.handle('library:undoRemove', () => {
       if (!this.lastRemoved) return
-      this.library.restore(this.lastRemoved.removed)
+      const { removed, wasActive, follow } = this.lastRemoved
+      this.library.restore(removed)
+      if (wasActive && !this.uiStore.value.activeKey) {
+        this.uiStore.update(u => ({ ...u, activeKey: removed.entry.key }))
+      }
+      if (follow) {
+        this.characterStore.update(c => ({
+          ...c, followingKey: follow.key, followingVariant: follow.variant
+        }))
+      }
       if (this.lastRemoved.pins.length > 0) {
         const restorePins = this.lastRemoved.pins
         this.pinsStore.update((cur) => [...cur, ...restorePins].slice(-MAX_PINS))
@@ -2491,6 +2518,7 @@ export class PoE2GrimoireApp {
     this.handle('library:follow', (key, variantIndex) => {
       const entry = this.library.entry(key)
       if (!entry || !entry.hasBuild) return
+      if (this.lastRemoved) delete this.lastRemoved.follow
       this.characterStore.update((c) => ({
         ...c,
         followingKey: key,
@@ -2499,8 +2527,8 @@ export class PoE2GrimoireApp {
       this.pushCompanionUpdate()
       this.pushState()
     })
-    this.handle('library:toggleGear', (key, variantIndex, slot, checked) => {
-      this.library.toggleGear(key, variantIndex, slot, checked)
+    this.handle('library:toggleGear', (key, variantIndex, slot, checked, target) => {
+      this.library.toggleGear(key, variantIndex, slot, checked, target)
       this.pushState()
     })
     this.handle('library:toggleQuest', (key, questId, checked) => {
@@ -2615,6 +2643,9 @@ export class PoE2GrimoireApp {
     })
 
     this.handle('character:patch', (patch) => {
+      if (this.lastRemoved && ('followingKey' in patch || 'followingVariant' in patch)) {
+        delete this.lastRemoved.follow
+      }
       const next = this.characterStore.update((cur) => {
         const merged = normalizeCharacter({
           ...cur,
@@ -2625,6 +2656,9 @@ export class PoE2GrimoireApp {
           equipped: patch.equipped ? { ...cur.equipped, ...patch.equipped } : cur.equipped,
           updatedAt: Date.now()
         })
+        if (patch.spirit?.manual === false) {
+          merged.spirit = recomputeCharacterFromEquipped(merged).spirit
+        }
         return merged
       })
       if (patch.league !== undefined && !this.settings.inlay.league && !this.ee2Status.config?.leagueId) {
@@ -2818,15 +2852,7 @@ export class PoE2GrimoireApp {
               : {})
           })
           if (meta.checkedGear && typeof meta.checkedGear === 'object') {
-            for (const [ck, val] of Object.entries(meta.checkedGear)) {
-              if (!val) continue
-              const sep = ck.indexOf(':')
-              if (sep > 0) {
-                const v = Number(ck.slice(0, sep))
-                const slot = ck.slice(sep + 1) as GearSlotKey
-                if (Number.isFinite(v)) this.library.toggleGear(doc.key, v, slot, true)
-              }
-            }
+            this.library.restoreGearChecks(doc.key, meta.checkedGear)
           }
           if (meta.checkedGems && typeof meta.checkedGems === 'object') {
             for (const [gk, val] of Object.entries(meta.checkedGems)) {
@@ -2841,6 +2867,7 @@ export class PoE2GrimoireApp {
         }
         added++
       }
+      this.library.migrateGearChecks((key, variant) => this.sheet(key, variant))
       this.toast({
         id: 'restore',
         text: added ? `Restored ${added} PoE 2 builds.` : 'Nothing new in that backup.',

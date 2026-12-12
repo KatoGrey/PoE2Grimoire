@@ -3,11 +3,11 @@ import { Art } from '@r/components/Art'
 import { askAnalysis, copiedAsk } from '@shared/comparables'
 import { rateTable } from '@shared/appraisal'
 import { useListingTime } from '@r/components/ListingAppraisal'
-import { marketLifetime } from '@shared/economy'
 import { Comparables } from '@r/components/Comparables'
 import { ItemPaste } from '@r/components/ItemPaste'
 import { GearComparison } from '@r/hud/GearComparison'
 import { verdictForSlot } from '@shared/gear-comparison'
+import { gearChecked } from '@shared/gear-progress'
 import { PricePanel } from '@r/components/PricePanel'
 import { useRates } from '@r/lib/quotes'
 import { priceLeague, showStreamPrices, StreamPriceHelp } from './Home'
@@ -20,7 +20,7 @@ import {
   gearPlan,
   loadTargets,
   officialSearch,
-  quoteRange,
+  currentQuote,
   statSearch,
   tradePage,
   type CheckFilter,
@@ -35,6 +35,7 @@ const filters: [CheckFilter, string][] = [
   ['quoted', 'With price'],
   ['listed', 'With an ask'],
   ['equipment', 'Equipment'],
+  ['Build fit', 'Build fit only'],
   ['upgrade', 'Upgrades'],
   ['craft', 'Craft'],
   ['sidegrade', 'Sidegrades'],
@@ -137,8 +138,8 @@ function JournalEntry({
   const copySource = check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'
   const source = pasted ? 'Pasted' : actions.stream ? 'Local check' : copySource
   const price = check.price
-  const dated = price?.fetched && (Date.now() - price.fetched >= marketLifetime || price.fetched > Date.now())
-  const quote = dated ? null : quoteRange(price)
+  const now = useListingTime(prices ? [price?.fetched] : [])
+  const quote = prices ? currentQuote(price, actions.league, now) : null
   const ask = copiedAsk(price?.asking)
   const total = quote && range(quote.totalLow, quote.totalHigh, quote.unit)
   const raw =
@@ -394,7 +395,7 @@ function Upgrades({ state, actions }: { state: AppState; actions: Actions }) {
   const plans = [...(sheet?.gear ?? []), ...(sheet?.jewels ?? [])]
     .map(gearPlan)
     .filter((plan) => plan !== null)
-    .filter(({ item }) => !pendingOnly || !entry?.checkedGear[variantIndex + ':' + item.slot])
+    .filter(({ item }) => !pendingOnly || !gearChecked(entry, variantIndex, item))
   return (
     <section className="tr-panel tr-upgrades">
       <div className="tr-heading">

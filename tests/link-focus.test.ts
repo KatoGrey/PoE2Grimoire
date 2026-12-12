@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { focusCandidate, matchLinks, linkProgress } from '@shared/link-focus'
+import { focusCandidate, matchLinks, linkProgress, inspectLinks } from '@shared/link-focus'
 import type { BubblePayload, SkillStep } from '@shared/poe2-types'
 const step = {
   index: 0,
@@ -49,4 +49,12 @@ it('takes the highest-ranked missing cut and avoids paste or unrelated inspectio
   expect(
     focusCandidate({ source: 'hover', kind: 'inlay', hint: { name: 'Spark' } } as BubblePayload)?.name
   ).toBe('Spark')
+})
+
+
+it('clears an unmatched deliberate gem check without letting unrelated hover labels clear an inspection', () => {
+  const focus = { name: 'Burn IV' }
+  expect(inspectLinks(step, focus)).toEqual({ focus, matches: [] })
+  expect(inspectLinks(step, { ...focus, fromHover: true })).toBeUndefined()
+  expect(inspectLinks(step, { name: 'Burn II', fromHover: true })?.matches).toHaveLength(1)
 })

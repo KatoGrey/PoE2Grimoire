@@ -1,5 +1,6 @@
 import { officialTrade } from './workspace'
 import { verdictForSlot } from './gear-comparison'
+import { marketLifetime } from './economy'
 import type {
   BubblePayload,
   ItemVerdict,
@@ -11,7 +12,7 @@ import type {
   VerdictKind
 } from './poe2-types'
 
-export type CheckFilter = 'listed' | 'all' | BubblePayload['kind'] | VerdictKind | 'quoted'
+export type CheckFilter = 'listed' | 'all' | BubblePayload['kind'] | VerdictKind | 'quoted' | 'Build fit'
 
 interface CheckDetails {
   name: string
@@ -55,8 +56,24 @@ function itemMods(item: ParsedEquipment) {
   ]
 }
 
-function gearBadge(verdict: ItemVerdict) {
-  return verdictForSlot(verdict).comparison?.scored === false ? 'Compare' : verdict.verdict
+/** A guide score alone cannot tell us whether the player should swap gear.
+ * Use the requirement recorded at check time, even if the player later levels up. */
+export function gearStatus(verdict: ItemVerdict) {
+  const { comparison, item, warnings } = verdictForSlot(verdict)
+  const level = item.requirements.level
+  const restriction =
+    level && !verdict.canEquip
+      ? warnings.find((warning) => /^Requires level \d+\b/i.test(warning))
+      : undefined
+  const scored = comparison?.scored !== false
+  const fitOnly = comparison?.scored && comparison.equippedScore === undefined
+  const fit = 'Build fit' + (verdict.slotLabel ? ' for ' + verdict.slotLabel : '') + ' · ' + verdict.score + '/100'
+  if (restriction) {
+    return { badge: 'Requires Lv ' + level, headline: restriction, restriction, fit: scored ? fit : undefined }
+  }
+  if (!scored) return { badge: 'Compare', headline: verdict.headline }
+  if (fitOnly) return { badge: 'Build fit', headline: fit }
+  return { badge: verdict.verdict, headline: verdict.headline }
 }
 
 // A rare's generated name usually won't find comparable items. Keep it for display only.
@@ -65,12 +82,14 @@ export function checkDetails(check: BubblePayload): CheckDetails {
     case 'equipment': {
       const v = check.verdict
       const item = v.item
+      const status = gearStatus(v)
       return {
         name: item.name || item.baseType,
         term: item.rarity === 'unique' && item.name ? item.name : item.baseType || item.itemClass,
-        badge: gearBadge(v),
-        headline: v.headline,
+        badge: status.badge,
+        headline: status.headline,
         advice: [
+          ...(status.fit ? [status.fit] : []),
           [
             item.rarity,
             item.baseType,
@@ -81,7 +100,7 @@ export function checkDetails(check: BubblePayload): CheckDetails {
             .filter(Boolean)
             .join(' · '),
           ...v.reasons,
-          ...v.warnings,
+          ...v.warnings.filter((warning) => warning !== status.restriction),
           ...(v.craftingHint ? [v.craftingHint] : [])
         ],
         mods: itemMods(item)
@@ -132,6 +151,21 @@ export function checkDetails(check: BubblePayload): CheckDetails {
   }
 }
 
+/** A historical price remains in the journal but must not be presented as current. */
+export function currentMarketData(
+  source: Pick<PriceInfo, 'league' | 'fetched'> | undefined,
+  league: string,
+  now: number
+) {
+  const at = source?.fetched
+  return source?.league === league && typeof at === 'number' && at > 0 && at <= now && now - at < marketLifetime
+}
+
+export function currentQuote(price: PriceInfo | undefined, league: string, now: number) {
+  if (price?.snapshot && price.snapshot !== 'fresh' && price.snapshot !== 'cached') return null
+  return currentMarketData(price, league, now) ? quoteRange(price) : null
+}
+
 export function quoteRange(price?: PriceInfo) {
   if (price?.status !== 'quoted' || !price.unit || !price.low || !Number.isFinite(price.low) || price.low < 0)
     return null
@@ -168,7 +202,7 @@ export function filterChecks(checks: BubblePayload[], query: string, filter: Che
       filter !== 'all' &&
       filter !== check.kind &&
       !(filter === 'equipment' && check.copied?.kind === 'equipment') &&
-      (check.kind !== 'equipment' || gearBadge(check.verdict) !== filter)
+      (check.kind !== 'equipment' || gearStatus(check.verdict).badge !== filter)
     )
       return false
     if (!terms[0]) return true

@@ -116,7 +116,7 @@ export interface Invokes {
   'library:variant': (key: string, variantIndex: number) => void
   'library:skillStep': (key: string, stepIndex: number|null,variant?:number) => void
   'library:follow': (key: string, variantIndex: number) => void
-  'library:toggleGear': (key: string, variantIndex: number, slot: GearSlotKey, checked: boolean) => void
+  'library:toggleGear': (key: string, variantIndex: number, slot: GearSlotKey, checked: boolean, target?: string) => void
   'library:toggleQuest': (key: string, questId: string, checked: boolean) => void
   'library:notes': (key: string, text: string) => void
   'library:refresh': (key: string) => AddResult

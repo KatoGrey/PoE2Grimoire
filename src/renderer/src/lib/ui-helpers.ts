@@ -2,6 +2,9 @@
 
 import type { Poe2BuildSheet, SkillGroup, SkillStep } from '@shared/poe2-types'
 import type { LibraryEntry } from '@shared/types'
+import { gearChecked, hasGearTarget } from '@shared/gear-progress'
+import { validManualStep } from '@shared/skill-selection'
+import { selectSkillStepForLevel } from '@shared/progression'
 
 /* ------------------------------------------------------------------ */
 /* Keyboard / Focus Target Guard                                       */
@@ -425,65 +428,35 @@ export function countSupportOccurrencesInStep(step: SkillStep | undefined, gemId
 
 export {selectSkillStepForLevel as selectSkillStepIndexForLevel} from '@shared/progression'
 
-export function countEntryChecklist(entry: LibraryEntry, sheet?: Poe2BuildSheet | null): {
+export function countEntryChecklist(entry: LibraryEntry, sheet?: Poe2BuildSheet | null, level?: number): {
   gearChecked: number
   gearTotal: number
   gemsChecked: number
   gemsTotal: number
+  gemStep?: string
 } {
   const variant = entry.variant
-  const gearPrefix = `${variant}:`
-  const gearCheckedKeys = Object.entries(entry.checkedGear ?? {}).filter(
-    ([k, v]) => v === true && k.startsWith(gearPrefix)
-  )
+  if (!sheet || sheet.key !== entry.key || sheet.variantIndex !== variant)
+    return { gearChecked: 0, gearTotal: 0, gemsChecked: 0, gemsTotal: 0 }
 
-  if (sheet && sheet.key === entry.key && sheet.variantIndex === variant) {
-    const gearTotal = sheet.gear.length
-    const gearChecked = sheet.gear.filter((g) => entry.checkedGear?.[`${variant}:${g.slot}`] === true).length
-    const uniqueGems = new Map<string, boolean>()
-    const step =
-      sheet.skillSteps[
-        Math.min(entry.skillStep ?? sheet.skillSteps.length - 1, Math.max(0, sheet.skillSteps.length - 1))
-      ]
-    if (step) {
-      step.groups.forEach((group, groupIndex) => {
-        uniqueGems.set(
-          group.active.id,
-          isGemChecked(entry.checkedGems, {
-            variantIndex: variant,
-            stepIndex: step.index,
-            groupIndex,
-            groupId: group.id,
-            gemId: group.active.id
-          })
-        )
-        group.supports.forEach((sup) => {
-          const prev = uniqueGems.get(sup.id) ?? false
-          uniqueGems.set(
-            sup.id,
-            prev ||
-              isGemChecked(entry.checkedGems, {
-                variantIndex: variant,
-                stepIndex: step.index,
-                groupIndex,
-                groupId: group.id,
-                gemId: sup.id
-              })
-          )
-        })
+  const targets = sheet.gear.filter(hasGearTarget)
+  const index = validManualStep(entry, variant, sheet.skillSteps.length) ??
+    selectSkillStepForLevel(sheet.skillSteps, level)
+  const step = sheet.skillSteps[index]
+  // Keep the original indices when disabled groups precede visible ones.
+  // A support used by multiple skills may have separately checked copies.
+  const gems = step?.groups.flatMap((group, groupIndex) =>
+    group.enabled === false ? [] : [group.active, ...group.supports].map((gem) =>
+      isGemChecked(entry.checkedGems, {
+        variantIndex: variant, stepIndex: step.index, groupIndex, groupId: group.id, gemId: gem.id
       })
-    }
-    const gemsTotal = uniqueGems.size
-    const gemsChecked = Array.from(uniqueGems.values()).filter(Boolean).length
-    return { gearChecked, gearTotal, gemsChecked, gemsTotal }
-  }
-
-  const gearChecked = gearCheckedKeys.length
-  const gemsChecked = Object.values(entry.checkedGems ?? {}).filter(Boolean).length
+    )
+  ) ?? []
   return {
-    gearChecked,
-    gearTotal: entry.hasBuild ? Math.max(gearChecked, 13) : 0,
-    gemsChecked,
-    gemsTotal: entry.hasBuild ? Math.max(gemsChecked, 18) : 0
+    gearChecked: targets.filter((g) => gearChecked(entry, variant, g)).length,
+    gearTotal: targets.length,
+    gemsChecked: gems.filter(Boolean).length,
+    gemsTotal: gems.length,
+    gemStep: step?.name
   }
 }

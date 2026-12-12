@@ -34,7 +34,7 @@ export interface HudBuildSheet
     Poe2BuildSheet,
     'key' | 'title' | 'variantIndex' | 'variantName' | 'skillSteps' | 'questRewards'
   > {
-  gear: Array<Pick<Poe2GearItem, 'slot' | 'slotLabel' | 'name' | 'rarity'> & { priorities: string[] }>
+  gear: Array<Pick<Poe2GearItem, 'slot' | 'slotLabel' | 'name' | 'rarity' | 'targetId'> & { priorities: string[] }>
 }
 
 function hudGem({ id, name, kind, attribute, icon }: GemRef): GemRef {
@@ -71,8 +71,9 @@ export function pinnedBuildSheets(
         ? sheet.gear
             // Match the named equipment targets shown on Home, skipping empty slots.
             .filter((item) => item.name.trim() && item.itemId)
-            .map(({ slot, slotLabel, name, rarity, priority }) => ({
+            .map(({ slot, slotLabel, name, rarity, priority, targetId }) => ({
               slot,
+              targetId,
               slotLabel,
               name,
               rarity,

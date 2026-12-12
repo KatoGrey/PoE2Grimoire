@@ -263,7 +263,7 @@ export function Library({ state }: LibraryProps) {
             <span className="stat-chip spirit">
               <span className="stat-chip-label">SP</span>
               <span>
-                {spiritRes}/{spiritTotal}
+                {spiritRes}/{character.spirit.manual ? '' : '~'}{spiritTotal}
               </span>
             </span>
             <span className="pill" style={{ marginLeft: 'auto' }}>
@@ -345,7 +345,7 @@ export function Library({ state }: LibraryProps) {
               const isFollowed = following?.key === entry.key
               const displayName = entry.customName?.trim() || entry.title
               const bgUrl = ascendancyBgUrl(entry.ascendancy, entry.heroImage)
-              const prog = countEntryChecklist(entry, sheets[entry.key])
+              const prog = countEntryChecklist(entry, sheets[entry.key], character.level)
               const gearPct = prog.gearTotal > 0 ? Math.min(100, Math.round((prog.gearChecked / prog.gearTotal) * 100)) : 0
               const gemPct = prog.gemsTotal > 0 ? Math.min(100, Math.round((prog.gemsChecked / prog.gemsTotal) * 100)) : 0
               const activeVariantName =
@@ -440,7 +440,9 @@ export function Library({ state }: LibraryProps) {
                         </div>
                         <div className="progress-item">
                           <div className="progress-label">
-                            <span>Gems Acquired</span>
+                            <span style={{ overflowWrap: 'anywhere' }}>
+                              Gems acquired{prog.gemStep && ' · ' + prog.gemStep}
+                            </span>
                             <span>
                               {prog.gemsChecked}/{prog.gemsTotal}
                             </span>

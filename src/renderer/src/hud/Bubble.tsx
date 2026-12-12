@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GearComparison } from './GearComparison'
 import { canEquip, verdictForSlot } from '@shared/gear-comparison'
+import { priceTarget } from '@shared/price'
+import { gearStatus } from '@shared/trade'
 import { useRates } from '@r/lib/quotes'
 import { Art } from '@r/components/Art'
 import { PricePanel } from '@r/components/PricePanel'
@@ -15,7 +17,6 @@ import {
   type ParsedSupportGem,
   type ParsedUncutGem,
   type SkillStep,
-  type VerdictKind,
   type WaystoneVerdict
 } from '@shared/poe2-types'
 import {
@@ -29,13 +30,6 @@ import {
   toggleStepGemCheckedSynced,
   useAppState
 } from '@r/lib/bridge'
-
-const VERDICT_LABEL: Record<VerdictKind, string> = {
-  upgrade: 'UPGRADE',
-  craft: 'CRAFT',
-  sidegrade: 'SIDEGRADE',
-  sell: 'SELL'
-}
 
 const WAYSTONE_RISK_LABEL = {
   avoid: 'AVOID',
@@ -270,8 +264,7 @@ export function Bubble() {
         {payload.hint.detail && <div className="glance-detail">{payload.hint.detail}</div>}
       </div>}
       {payload.price && (payload.source==='hover'?<PriceLine price={payload.price}/>:<>
-        <PricePanel price={payload.price} compact open={()=>void poe2.invoke('checks:open',payload.id)}/>
-        {payload.copied?.kind==='currency'&&<button className="btn btn-sm" onClick={()=>void poe2.invoke('checks:exchange',payload.id)}>Calculate exchange ›</button>}
+        <CopiedPrice payload={payload} />
         <RecentOffers check={payload} history={appState?.recentChecks??[]} snapshot={rates}/>
         <ComparisonSummary check={payload} league={payload.price.league}/>
       </>)}
@@ -323,6 +316,20 @@ function PriceLine({price}: {price: NonNullable<BubblePayload['price']>}) {
   </div>
 }
 
+export function CopiedPrice({ payload }: { payload: BubblePayload }) {
+  if (!payload.price || payload.source === 'hover') return null
+  return (
+    <>
+      <PricePanel price={payload.price} compact open={() => void poe2.invoke('checks:open', payload.id)} />
+      {payload.copied?.kind === 'currency' && priceTarget(payload.copied) && (
+        <button className="btn btn-sm" onClick={() => void poe2.invoke('checks:exchange', payload.id)}>
+          Calculate exchange ›
+        </button>
+      )}
+    </>
+  )
+}
+
 interface EquipmentBubbleProps {
   icon?:string
   verdict: ItemVerdict
@@ -330,7 +337,7 @@ interface EquipmentBubbleProps {
   onViewSlot?: (slot?:GearSlotKey) => void
 }
 
-function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: EquipmentBubbleProps) {
+export function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: EquipmentBubbleProps) {
   const [slot, setSlot] = useState<GearSlotKey>()
   const [equipped, setEquipped] = useState<GearSlotKey>()
   const [pending, setPending] = useState(false)
@@ -340,7 +347,9 @@ function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: Eq
   const equippedDone = !!equipped
   const allowed=!!verdict.slot&&canEquip(original,verdict.slot)
   const scored = verdict.comparison?.scored ?? true
-  const tone = scored ? verdict.verdict : 'sidegrade'
+  const { badge, restriction } = gearStatus(verdict)
+  const tone = badge === verdict.verdict ? verdict.verdict : 'sidegrade'
+  const warnings = verdict.warnings.filter((warning) => warning !== restriction)
   const onEquip = async () => {
     if (!verdict.slot || pending || equippedDone || !allowed) return
     setPending(true)
@@ -364,12 +373,18 @@ function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: Eq
       {/* Top Verdict Banner */}
       <div className={`bubble-verdict-banner verdict-${tone}`}>
         <span className={`bubble-verdict-pill verdict-${tone}`}>
-          {scored ? VERDICT_LABEL[tone] : 'COMPARE'}
+          {badge.toUpperCase()}
         </span>
-        {scored && <span className="bubble-score num">Build fit {Math.round(verdict.score)}/100</span>}
+        {scored && (
+          <span className="bubble-score num">
+            {badge !== 'Build fit' && 'Build fit '}{Math.round(verdict.score)}/100
+          </span>
+        )}
         {slotLabel && <span className="bubble-slot-tag">{slotLabel}</span>}
         {verdict.isTargetUnique && <span className="bubble-unique-tag">★ Target Unique</span>}
       </div>
+
+      {restriction && <div className="bubble-warning-row">⚠ {restriction}</div>}
 
       {/* Item Name & Base */}
       <div className="bubble-item-head">
@@ -427,9 +442,9 @@ function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: Eq
 
       </>}
       {/* Warnings */}
-      {verdict.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className="bubble-warnings">
-          {verdict.warnings.map((w, idx) => (
+          {warnings.map((w, idx) => (
             <div key={idx} className="bubble-warning-row">
               ⚠ {w}
             </div>
@@ -453,10 +468,11 @@ function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: Eq
             <button
               type="button"
               className={`btn btn-sm ${equippedDone ? 'btn-equipped' : 'btn-primary'}`}
+              title="Save this item as your local comparison for this slot. Your in-game gear stays unchanged."
               disabled={pending || equippedDone || !allowed}
               onClick={onEquip}
             >
-              {equipped ? 'Saved to '+GEAR_SLOT_LABELS[equipped]+' ✓' : allowed?'Equip to My Gear':'Cannot equip'}
+              {equipped ? 'Saved to '+GEAR_SLOT_LABELS[equipped]+' ✓' : allowed?'Save to My Gear':'Cannot equip'}
             </button>
           )}
           {onViewSlot && (

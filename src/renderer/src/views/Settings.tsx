@@ -148,7 +148,7 @@ export function Settings({ state, onClose }: SettingsProps) {
             <section className="settings-section">
               <div className="setting-row">
                 <div className="settings-section-title">Smart Hover · OCR Tooltip Reader</div>
-                <Toggle label="Smart Hover" checked={inlay.hover} onChange={hover=>updateInlay({hover})}/>
+                <Toggle label="Tooltip inspection · Shift+F8" checked={inlay.hover} onChange={hover=>updateInlay({hover})}/>
               </div>
               <div className="setting-hint">Reads visible English tooltips locally in memory for currency, uniques, Uncut Gems, Waystones, rare gear priority stats, and Passive Tree nodes. Press Shift+F8 anytime for a manual full-viewport scan.</div>
               <div className="setting-row">
@@ -162,9 +162,9 @@ export function Settings({ state, onClose }: SettingsProps) {
               </div>
               {inlay.autoHover && <label className="setting-row"><span className="setting-label">Dwell delay · {inlay.dwellMs ?? 260} ms</span><input type="range" min="150" max="800" step="10" value={Math.min(800, Math.max(150, inlay.dwellMs ?? 260))} onChange={e=>updateInlay({dwellMs:Number(e.target.value)})}/></label>}
               <div className="setting-row">
-                <div className="setting-row-copy"><span className="setting-label">Smart hover · {settings.companion.skillsKey} / {settings.companion.passivesKey}</span>
+                <div className="setting-row-copy"><span className="setting-label">Scan on Skills / Passives · {settings.companion.skillsKey} / {settings.companion.passivesKey}</span>
                 <span className="setting-hint">Scan once when you open Skills or Passives with its key. Hover names to see linked supports or upcoming notables. Esc clears the scan.{!settings.companion.enabled?' Enable the panel companion first.':!inlay.hover?' Inspection is paused.':''}</span></div>
-                <Toggle label="Smart hover" checked={!!inlay.smartHover} onChange={smartHover=>updateInlay({smartHover,...(smartHover?{hover:true}:{})})}/>
+                <Toggle label="Scan on Skills / Passives" checked={!!inlay.smartHover} onChange={smartHover=>updateInlay({smartHover,...(smartHover?{hover:true}:{})})}/>
               </div>
               {inlay.smartHover && <label className="setting-row"><span className="setting-label">Panel delay · {inlay.delay} ms</span><input type="range" min="250" max="1400" step="10" value={inlay.delay} onChange={e=>updateInlay({delay:Number(e.target.value)})}/></label>}
               <div className="setting-row">

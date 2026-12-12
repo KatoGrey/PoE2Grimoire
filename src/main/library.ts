@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
 import { manualSkillStep } from '@shared/skill-selection'
+import { migrateGearEntry, readGearChecks, setGearCheck } from '@shared/gear-progress'
 import { sanitizeMarkers } from '@shared/passive-route'
 import type { GearSlotKey, Poe2BuildVariantRef, Poe2PlannerProfile } from '@shared/poe2-types'
 import type { GuideDoc, LibraryEntry, TocItem } from '@shared/types'
@@ -150,7 +151,7 @@ function sanitizePlannerProgress(raw: unknown): StoredGuideDoc['plannerProgressB
     output[id] = {
       variant: item.variant,
       skillStepsByVariant: sanitizedSteps(item.skillStepsByVariant),
-      checkedGear: checks(item.checkedGear),
+      checkedGear: readGearChecks(item.checkedGear),
       checkedGems: checks(item.checkedGems),
       passiveMarkers: sanitizeMarkers(item.passiveMarkers),
       ascendancyMarkers: sanitizeMarkers(item.ascendancyMarkers)
@@ -185,7 +186,7 @@ function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
     variant,
     skillStepsByVariant: steps,
     skillStep: manualSkillStep({ ...raw, variant, skillStepsByVariant: steps }, variant),
-    checkedGear: raw.checkedGear && typeof raw.checkedGear === 'object' ? raw.checkedGear : {},
+    checkedGear: readGearChecks(raw.checkedGear),
     checkedGems: raw.checkedGems && typeof raw.checkedGems === 'object' ? raw.checkedGems : {},
     ...(raw.checkedQuests && typeof raw.checkedQuests === 'object' ? { checkedQuests: raw.checkedQuests } : {}),
     notes: typeof raw.notes === 'string' ? raw.notes : ''
@@ -275,6 +276,7 @@ export class Library {
   private readonly dir: string
   private readonly guidesDir: string
   private readonly store: JsonStore<LibraryEntry[]>
+  private gearResolver?: Parameters<typeof migrateGearEntry>[1]
   private readonly docs = new Map<string, GuideDoc>()
   /** Guides captured while browsing Maxroll but not (yet) saved to the library. */
   private readonly seen = new Map<string, GuideDoc>()
@@ -378,7 +380,8 @@ export class Library {
     writeJson(this.fileFor(merged.key), merged)
 
     if (existing) {
-      const next = this.refreshEntry(existing, merged)
+      const refreshed = this.refreshEntry(existing, merged)
+      const next = this.gearResolver ? migrateGearEntry(refreshed, this.gearResolver) : refreshed
       this.store.update((list) => list.map((e) => (e.key === merged.key ? next : e)))
       return next
     }
@@ -479,15 +482,23 @@ export class Library {
     this.patch(key, { skillStepsByVariant: steps })
   }
 
-  toggleGear(key: string, variantIndex: number, slot: GearSlotKey, checked: boolean): void {
+  migrateGearChecks(resolve: Parameters<typeof migrateGearEntry>[1]): void {
+    this.gearResolver = resolve
+    const old = this.store.value
+    const next = old.map((entry) => migrateGearEntry(entry, resolve))
+    if (next.some((entry, i) => entry !== old[i])) this.store.set(next)
+  }
+
+  restoreGearChecks(key: string, raw: unknown): void {
+    const checkedGear = readGearChecks(raw)
+    this.store.update((list) => list.map((e) => e.key === key ? { ...e, checkedGear } : e))
+  }
+
+  toggleGear(key: string, variantIndex: number, slot: GearSlotKey, checked: boolean, target?: string): void {
     this.store.update((list) =>
       list.map((e) => {
         if (e.key !== key) return e
-        const id = `${variantIndex}:${slot}`
-        const next = { ...e.checkedGear }
-        if (checked) next[id] = true
-        else delete next[id]
-        return { ...e, checkedGear: next }
+        return { ...e, checkedGear: setGearCheck(e.checkedGear, variantIndex, slot, checked, target) }
       })
     )
   }

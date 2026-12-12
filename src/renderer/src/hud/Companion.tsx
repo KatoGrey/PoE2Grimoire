@@ -118,6 +118,13 @@ export function Companion() {
   const spiritBudget =
     typeof rawSpiritTotal === 'number' && Number.isFinite(rawSpiritTotal) ? Math.max(0, rawSpiritTotal) : 100
   const overSpirit = spiritReserved > spiritBudget
+  const manualSpirit = !!appState?.character.spirit.manual
+  const cloud = appState?.game.cloud === 'bound' || appState?.game.cloud === 'detected'
+  const checkHint = !cloud && appState?.settings.ee2.watchClipboard
+    ? 'Ctrl+C on a gem to find its links'
+    : appState?.settings.inlay.hover
+      ? 'Shift+F8 on a gem to find its links'
+      : 'Enable inspection in Settings → Hover'
 
   const {total:totalSupports, missing:missingSupports, byGroup} = linkProgress(activeStep,(i,gemId)=>
     isGemChecked(checkedGems,{variantIndex:buildMeta.variantIndex,stepIndex:activeStep?.index,groupIndex:i,groupId:activeStep?.groups[i].id,gemId}))
@@ -273,9 +280,9 @@ export function Companion() {
               )}
               <span
                 className={`pill num ${overSpirit ? 'pill-bad' : 'pill-spirit'}`}
-                title={`Reserved Spirit: ${spiritReserved} / Character Spirit budget: ${spiritBudget}`}
+                title={manualSpirit ? 'Using your saved Spirit total' : 'Estimated total. Set your current Spirit in Build → Skills.'}
               >
-                ✦ {spiritReserved} / {spiritBudget} Spirit
+                ✦ {spiritReserved} / {manualSpirit ? '' : '~'}{spiritBudget} Spirit
               </span>
 
               {dupEntries.length > 0 && (
@@ -296,7 +303,7 @@ export function Companion() {
 
           {chooser.bar}
           <div className="comp-body" ref={chooser.body}>
-            {chooser.empty ? <div className="comp-empty compact">All planned supports checked. Choose All to review them.</div> : !activeStep || activeStep.groups.length === 0 ? (
+            {chooser.noMatch ? chooser.noMatch : chooser.empty ? <div className="comp-empty compact">All planned supports checked. Choose All to review them.</div> : !activeStep || activeStep.groups.length === 0 ? (
               <div className="comp-empty compact">
                 <div className="comp-empty-desc">No skill groups defined for this leveling step.</div>
               </div>
@@ -447,7 +454,7 @@ export function Companion() {
           {/* Skills Footer */}
           <footer className="comp-footer">
             <span className="comp-footer-hint">
-              {totalSupports>0 && missingSupports===0 ? 'Supports checked' : (totalSupports-missingSupports)+'/'+totalSupports+' links checked'} · {appState?.game.cloud==='bound'||appState?.game.cloud==='detected'?'Shift+F8':'Ctrl+C'} on a gem to find its links
+              {totalSupports>0 && missingSupports===0 ? 'Supports checked' : (totalSupports-missingSupports)+'/'+totalSupports+' links checked'} · {checkHint}
             </span>
             <button
               type="button"

@@ -1,6 +1,7 @@
 import type { BubblePayload, SkillStep } from './poe2-types'
 export interface LinkFocus {
   name: string
+  fromHover?: boolean
   target?: string
   id?: string
 }
@@ -13,7 +14,7 @@ const norm = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ')
 /** Only deliberate checks or visible OCR hints can redirect an open drawer. */
 export function focusCandidate(payload: BubblePayload): LinkFocus | undefined {
   if (payload.source === 'paste') return
-  if (payload.kind === 'inlay' && payload.source === 'hover') return { name: payload.hint.name }
+  if (payload.kind === 'inlay' && payload.source === 'hover') return { name: payload.hint.name, fromHover: true }
   if (payload.kind !== 'gem') return
   const { advice, entry } = payload
   if (advice.kind === 'uncut_gem') {
@@ -38,6 +39,12 @@ export function matchLinks(step: SkillStep | undefined, focus: LinkFocus): LinkM
     group.supports.forEach((sup, socket) => add(sup, { group: i, socket }))
   })
   return exact.length ? exact : matches
+}
+
+/** Ignore unrelated labels while looking around, but always respond to a copied gem. */
+export function inspectLinks(step: SkillStep, focus: LinkFocus) {
+  const matches = matchLinks(step, focus)
+  return matches.length || !focus.fromHover ? { focus, matches } : undefined
 }
 
 export function linkProgress(step: SkillStep | undefined, isChecked: (group: number, id: string) => boolean) {

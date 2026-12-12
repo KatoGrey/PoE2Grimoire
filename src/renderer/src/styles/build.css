@@ -684,6 +684,25 @@
   font-size: 0.84em;
 }
 
+.spirit-meter-top,
+.spirit-capacity > div,
+.spirit-capacity form > div {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+}
+
+.spirit-capacity {
+  font-size: .9em;
+  color: var(--ink-dim);
+}
+
+.spirit-capacity > div { justify-content: space-between; }
+.spirit-capacity input { width: 6em; padding: 4px 8px; }
+.spirit-capacity small { color: var(--spirit); }
+.spirit-capacity p { margin: 6px 0; line-height: 1.3; }
+
 .spirit-meter-track {
   height: 6px;
   border-radius: 2px;
