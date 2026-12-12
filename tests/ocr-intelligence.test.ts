@@ -709,6 +709,16 @@ describe('evaluateOcrGearMods', () => {
     expect(res!.summary).toContain('Spirit')
     expect(res!.summary).toContain('Level of all Lightning Spell Skills')
 
+    // Short 4-char wrapped tails like "Life" join properly onto dangling mod lines
+    const wrappedTail = evaluateOcrGearMods('Feathered Sandals', bootsTarget, [
+      '+74 to maximum',
+      'Life',
+      '30% increased Movement Speed'
+    ])
+    expect(wrappedTail).not.toBeNull()
+    expect(wrappedTail!.matchedCount).toBe(2)
+    expect(wrappedTail!.summary).toContain('Maximum Life')
+
     // Vertical-gap cutoff stops collecting stray ground text far below a short tooltip
     const title = line('Feathered Sandals', 500, 200, 180, 20)
     const collected = collectTooltipBodyLines(title, [

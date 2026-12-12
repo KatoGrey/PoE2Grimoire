@@ -609,6 +609,136 @@ describe('Hands-free auto smart hover (dwell mode)', () => {
     }
   })
 
+  it('never kills TooltipReader.exe on LMB, Esc, or Ctrl during an in-flight dwell read', async () => {
+    const h = setupDwell({ dwellMs: 200 })
+    try {
+      // 1. In-flight dwell read + Ctrl held (busy = true) -> logically discarded, no kill
+      await vi.advanceTimersByTimeAsync(240)
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      expect(h.readCmd()).toBe('read\n')
+      h.state.busy = true
+      await vi.advanceTimersByTimeAsync(40)
+      expect(h.child.kill).not.toHaveBeenCalled()
+      h.state.busy = false
+      h.respond([{ text: 'Divine Orb', x: 460, y: 360, width: 120, height: 18 }])
+      expect(h.accept).not.toHaveBeenCalled()
+
+      // 2. Move > 14px -> dwell read -> Esc/LMB (keys.cancel = true) right as stdout arrives -> no kill, lastDwellAnchor preserved
+      h.state.pointer = { x: 600, y: 400 }
+      await vi.advanceTimersByTimeAsync(260)
+      expect(h.readCmd()).toBe('read\n')
+      h.state.keys.cancel = true
+      h.respond([{ text: 'Divine Orb', x: 560, y: 360, width: 120, height: 18 }])
+      expect(h.accept).not.toHaveBeenCalled()
+      expect(h.child.kill).not.toHaveBeenCalled()
+      h.state.keys.cancel = false
+      await vi.advanceTimersByTimeAsync(600)
+      expect(h.readCmd()).toBeUndefined()
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+    } finally {
+      h.reader.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('blocks unguarded buildHints passive fallback on full-frame OCR when matchOcrPassiveNode rejects', async () => {
+    vi.useFakeTimers()
+    env.spawn.mockReset()
+    const input = new PassThrough()
+    const output = new PassThrough()
+    env.spawn.mockReturnValue(
+      Object.assign(new EventEmitter(), {
+        stdin: input,
+        stdout: output,
+        stderr: new PassThrough(),
+        kill: vi.fn()
+      })
+    )
+    const show = vi.fn()
+    const hide = vi.fn()
+    const data = new GameDataStore('unused')
+    const state = {
+      passiveNextSteps: [
+        {
+          id: 2,
+          name: 'Pure Power',
+          kind: 'notable' as const,
+          stats: ['2% increased Lightning Damage per 10 Intelligence'],
+          order: 4
+        }
+      ]
+    } as unknown as CompanionState
+    const tree = {
+      nodes: [
+        {
+          id: 2,
+          name: 'Pure Power',
+          kind: 'notable' as const,
+          x: 0,
+          y: 0,
+          stats: ['2% increased Lightning Damage per 10 Intelligence'],
+          taken: true,
+          order: 4
+        }
+      ],
+      edges: [],
+      bounds: { minX: 0, maxX: 0, minY: 0, maxY: 0 },
+      steps: [],
+      activeStepIndex: 0,
+      allocatedIds: [2],
+      allocationOrder: [2],
+      weaponSet1Ids: [],
+      weaponSet2Ids: [],
+      totalPoints: 1,
+      ascendancyPoints: 0,
+      attributeTotals: { str: 0, dex: 0, int: 0 }
+    }
+    const runner = new Inlays('fixture', data, {
+      game: () => ({ x: 0, y: 0, width: 1600, height: 900 }),
+      available: () => true,
+      inspectHeld: () => false,
+      busy: () => false,
+      cloud: () => false,
+      hwnd: () => 0n,
+      keys: () => ({ skills: false, cancel: false }),
+      avoid: () => [],
+      current: () => null,
+      build: () => ({ state, gear: [], tree, markerOrder: 0 }),
+      show,
+      hide,
+      changed: vi.fn()
+    })
+    try {
+      env.pointer = { x: 500, y: 400 }
+      runner.configure(
+        normalizeSettings({ inlay: { hover: true, autoHover: true, dwellMs: 200, prices: false } }).inlay,
+        'Standard'
+      )
+      await vi.advanceTimersByTimeAsync(240)
+      expect(input.read()?.toString()).toBe('read\n')
+      // Bare UI text "Pure Power" without passive stat lines — must NOT fall back to "Passive tree · Step 4"!
+      output.write(JSON.stringify([{ x: 450, y: 390, width: 130, height: 20, text: 'Pure Power' }]) + '\n')
+      expect(show).not.toHaveBeenCalled()
+      expect(hide).toHaveBeenCalled()
+
+      // Gem tooltip titled "Pure Power" with Cost/Cast Time — must also NOT fall back!
+      env.pointer = { x: 600, y: 400 }
+      await vi.advanceTimersByTimeAsync(260)
+      expect(input.read()?.toString()).toBe('read\n')
+      output.write(
+        JSON.stringify([
+          { x: 550, y: 340, width: 130, height: 20, text: 'Pure Power' },
+          { x: 550, y: 368, width: 120, height: 16, text: 'Cost: 24 Mana' },
+          { x: 520, y: 392, width: 260, height: 16, text: '2% increased Lightning Damage per 10 Intelligence' }
+        ]) + '\n'
+      )
+      expect(show).not.toHaveBeenCalled()
+    } finally {
+      runner.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('does not let a distant Uncut Gem or Waystone hijack a closer hovered item under cursor', async () => {
     vi.useFakeTimers()
     env.spawn.mockReset()
