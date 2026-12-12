@@ -1,4 +1,4 @@
-import {manualSkillStep} from '@shared/skill-selection'
+import { manualSkillStep } from '@shared/skill-selection'
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { findCommands, parseExchangeQuery } from '@shared/command-search'
 import { TAB_LABELS, TAB_ORDER, TOOL_ORDER } from '@shared/tabs'
@@ -38,7 +38,7 @@ const run = (
   terms = '',
   type = 'Command'
 ): Action => ({ name, subtitle, sigil, execute, terms, type })
-function choices(s: AppState, onSettings: () => void) {
+function choices(s: AppState, onSettings: () => void, onSetup: () => void) {
   const guide = s.following?.key ?? s.activeKey
   const variant = s.following?.variant
   const keys = s.settings.hotkeys
@@ -109,6 +109,13 @@ function choices(s: AppState, onSettings: () => void) {
       'collapse',
       () => poe2.invoke('ui:pause'),
       'hide disable silence pause quiet'
+    ),
+    run(
+      'Setup',
+      'Check your game, display and price tools',
+      'home',
+      onSetup,
+      'setup connection status diagnostics geforce now stream link new player start'
     ),
     run(
       'Settings',
@@ -209,11 +216,13 @@ function hit(item: LookupResult, state: AppState, onInspect: (item: LookupResult
 export function Palette({
   state,
   onClose,
-  onSettings
+  onSettings,
+  onSetup
 }: {
   state: AppState
   onClose: () => void
   onSettings: () => void
+  onSetup: () => void
 }) {
   const [query, setQuery] = useState('')
   const [lookup, setLookup] = useState<{ q: string; items: LookupResult[] }>()
@@ -225,7 +234,7 @@ export function Palette({
   const list = useRef<HTMLDivElement>(null)
   const q = query.trim()
   const seed = parseExchangeQuery(q)
-  const options = choices(state, onSettings)
+  const options = choices(state, onSettings, onSetup)
   const currentGuide = state.following?.key ?? state.activeKey
   const entry = state.library.find((e) => e.key === currentGuide)
   const request = JSON.stringify([
@@ -233,7 +242,7 @@ export function Palette({
     currentGuide,
     state.following?.variant,
     entry?.variant,
-    manualSkillStep(entry,state.following?.variant??entry?.variant??0),
+    manualSkillStep(entry, state.following?.variant ?? entry?.variant ?? 0),
     entry?.capturedAt,
     state.character.level,
     state.gameData.updatedAt

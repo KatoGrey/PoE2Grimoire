@@ -6,6 +6,7 @@ import { openMarket } from '@r/lib/market-intent'
 import { Economy } from '@r/views/Economy'
 import { Journey } from '@r/views/Journey'
 import { Trade } from '@r/views/Trade'
+import {FirstRun} from '@r/views/FirstRun'
 import { Home } from '@r/views/Home'
 import { Stash } from '@r/views/Stash'
 import { Sigil } from '@r/components/Sigil'
@@ -48,6 +49,7 @@ function WraeclastCrest() {
 
 export function App() {
   const state = useAppState()
+  const [showSetup,setShowSetup]=useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [exiting, setExiting] = useState(false)
@@ -269,7 +271,12 @@ export function App() {
     .filter(Boolean)
     .join(' ')
 
+  const finishSetup = () => {
+    setShowSetup(false)
+    if(!settings.setupDone)void poe2.invoke('settings:patch',{setupDone:true})
+  }
   const switchTab = (next: Tab): void => {
+    setShowSetup(false)
     setPaletteOpen(false)
     setSettingsOpen(false)
     void poe2.invoke('ui:tab', next)
@@ -441,7 +448,9 @@ export function App() {
 
       {/* Active View Body */}
       <main className="codex-body">
-        {tab==='home' && <Home state={state} go={switchTab}/>}
+        {tab==='home' && (showSetup||(!settings.setupDone && !state.library.length)
+          ?<FirstRun state={state} go={switchTab} finish={finishSetup} configure={()=>setSettingsOpen(true)}/>
+          :<Home state={state} go={switchTab}/>)}
         {tab==='trade' && <Trade state={state}/>}
         {tab==='journey' && <Journey state={state}/>}
         {tab==='market' && <Economy state={state}/>}
@@ -460,7 +469,7 @@ export function App() {
         {tab === 'browse' && <WebPane which="browse" state={state} occluded={modalOpen} />}
 
         {/* Modals & Notifications */}
-        {paletteOpen && <Palette state={state} onSettings={()=>setSettingsOpen(true)} onClose={() => setPaletteOpen(false)} />}
+        {paletteOpen && <Palette state={state} onSetup={()=>{setShowSetup(true);void poe2.invoke('ui:tab','home')}} onSettings={()=>setSettingsOpen(true)} onClose={() => setPaletteOpen(false)} />}
         {settingsOpen && <Settings state={state} onClose={() => setSettingsOpen(false)} />}
         <Toasts />
       </main>
