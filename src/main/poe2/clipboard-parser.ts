@@ -451,7 +451,7 @@ function inferItemClassFromBase(baseType: string, rarity: Poe2Rarity): string {
   return ''
 }
 
-function resolveSlotCandidates(itemClass: string): GearSlotKey[] {
+export function resolveSlotCandidates(itemClass: string): GearSlotKey[] {
   const key = itemClass.trim().toLowerCase()
   const mapped = SLOT_CANDIDATES_BY_CLASS[key]
   return mapped ? [...mapped] : []

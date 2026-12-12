@@ -1,19 +1,19 @@
 {
   "name": "poe2grimoire",
   "productName": "PoE2Grimoire",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Maxroll Path of Exile 2 build guides as an in-game Wraeclast overlay",
   "main": "out/main/index.js",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "dev": "node native/hover/build.mjs && electron-vite dev",
+    "build": "node native/hover/build.mjs && electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "package": "electron-vite build && electron-builder --win dir",
-    "dist": "electron-vite build && electron-builder --win nsis"
+    "package": "npm run build && electron-builder --win dir",
+    "dist": "npm run build && electron-builder --win nsis"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
@@ -71,7 +71,8 @@
         "from": "resources/live",
         "to": "live",
         "filter": [
-          "noactivate64.dll"
+          "noactivate64.dll",
+          "TooltipReader.exe"
         ]
       }
     ],

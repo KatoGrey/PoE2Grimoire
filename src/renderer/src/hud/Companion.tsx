@@ -12,6 +12,7 @@ import {
 } from '@r/lib/bridge'
 
 import { Art, GemDetail, useInspect } from '@r/components/Art'
+import { InlayControls } from '@r/components/InlayControls'
 
 export function Companion() {
   const { inspect, clear, tooltip } = useInspect()
@@ -217,6 +218,7 @@ export function Companion() {
           </button>
         </div>
       </header>
+      {appState && <InlayControls state={appState} />}
 
       <div className="gilded-rule" />
 
@@ -337,7 +339,7 @@ export function Companion() {
                         onClick={() =>
                           handleToggleGem(group, groupIndex, group.active.id, !activeChecked, false)
                         }
-                        title={
+                        aria-label={
                           activeChecked
                             ? `${group.active.name} acquired — click to uncheck`
                             : `Click to mark ${group.active.name} acquired`
@@ -404,7 +406,7 @@ export function Companion() {
                                 onClick={() =>
                                   handleToggleGem(group, groupIndex, sup.id, !supChecked, true)
                                 }
-                                title={[
+                                aria-label={[
                                   `#${supIdx + 1} ${sup.name}`,
                                   tierRoman ? `Tier ${tierRoman}` : '',
                                   attrLabel(sup.attribute),

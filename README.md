@@ -6,6 +6,16 @@
 
 ## Features
 
+### Smart hover, icons and prices
+
+Use **Smart hover** in the `G` companion or `F6` panel, then close the panel and pause over an English tooltip in PoE 2. The card lets clicks pass through and disappears when you move away. Both switches are saved across restarts.
+
+- **Skills and supports** show Maxroll artwork and socket order for the current step. Hover a linked support to see the skills that use it. Gear can show slot notes and stat priorities. Copy the item with `Ctrl+C` for a full modifier comparison.
+- **Prices** shows estimates for supported currency and listed uniques from [poe.ninja](https://poe.ninja/docs/api). Choose the league beside the switches in `F6`. By default it follows Exiled Exchange 2, then your saved character league, then Standard. Some leagues have no rates. Use `Ctrl+D` in EE2 to check specific rolls or rare items.
+- **Settings → Hover** controls the delay, build hints, adaptive placement and prices. Placement uses game bounds, Windows scaling, nearby text and open Grimoire windows. Drag the companion to override its default position.
+- **Smart hover starts off.** When enabled, Windows OCR reads a crop near the pointer while the game is in front. The reader keeps images in memory only. The app matches text locally against the build, game data and public league prices. It downloads artwork from Maxroll and caches price categories for an hour. The price service receives league and category requests only.
+- A hidden, cropped or stylized title can be missed or misread. Use `Ctrl+C` for an exact copy, including stack size. This works with Smart hover off while the clipboard watcher is enabled.
+
 ### 1. Live Skills (`G`) & Passives (`P`) Companion Drawer
 - Automatically opens beside Path of Exile 2's in-game Skills (`G`) or Passive Tree (`P`) panel using passive key-edge detection (only while PoE 2 is foreground and chat-safe).
 - **Skills Mode (`G`):**
@@ -61,9 +71,7 @@ All overlay and companion hotkeys are customizable in Settings.
 
 ---
 
-## Safety & Path of Exile 2 ToS Compliance
-
-PoE2Grimoire is **100% read-only** and designed strictly within Grinding Gear Games' third-party tool guidelines:
+## How the overlay interacts with PoE 2
 
 - **Zero memory reading:** Never reads or inspects Path of Exile 2 process memory.
 - **Zero game injection:** Never injects DLLs or hooks into Path of Exile 2. (`resources/live/noactivate64.dll` only subclasses PoE2Grimoire's own Electron overlay windows to return `MA_NOACTIVATE` on click so PoE 2 keeps focus and audio.)
@@ -74,7 +82,7 @@ PoE2Grimoire is **100% read-only** and designed strictly within Grinding Gear Ga
 
 ## Building & Testing from Source
 
-Requires **Windows 10/11 (64-bit)** and **Node.js 20+**.
+Requires **Windows 10/11 (64-bit)** and **Node.js 20+**. The build compiles the local tooltip reader with the Windows .NET Framework compiler and WinRT metadata. Smart hover uses Windows OCR with English language support.
 
 ```bash
 # 1. Install dependencies
@@ -103,6 +111,7 @@ npm run dist
 - `src/shared/` — Process-agnostic TypeScript domain models, IPC contracts, layout math, and Peek helpers.
 - `src/renderer/` — Four Vite renderer bundles: `codex.html` (main overlay shell), `companion.html` (Skills/Passives drawer), `bubble.html` (`Ctrl+D` sidecar), and `hud.html` (click-through HUD pins).
 - `native/noactivate/` — C source for `resources/live/noactivate64.dll`.
+- `native/hover/` — Windows tooltip reader. Run `resources\live\TooltipReader.exe --self-test` after building to check OCR against a generated sample.
 - `tests/` — Vitest test suites covering Maxroll capture, build sheet normalization, passive tree replay, clipboard parsing, gem/item/waystone evaluation, EE2 integration, and renderer UI helpers.
 
 ---

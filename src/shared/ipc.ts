@@ -121,6 +121,7 @@ export interface Invokes {
   'companion:setStep': (stepIndex: number) => void
   'companion:setMode': (mode: CompanionMode) => void
   'companion:size': (width: number, height: number) => void
+  'inlay:toggle': (feature: 'hover' | 'prices') => void
 
   'bubble:size': (width: number, height: number) => void
 

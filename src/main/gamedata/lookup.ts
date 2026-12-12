@@ -771,6 +771,7 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     itemsById.set(id, resolved)
     itemsByLower.set(id.toLowerCase(), resolved)
     itemsByLower.set(rawKey.toLowerCase(), resolved)
+    if (icon && !itemsByLower.has(name.toLowerCase())) itemsByLower.set(name.toLowerCase(), resolved)
     if (id.includes('/')) {
       const leaf = id.slice(id.lastIndexOf('/') + 1).toLowerCase()
       if (leaf && !itemsByLower.has(leaf)) itemsByLower.set(leaf, resolved)

@@ -10,7 +10,9 @@ import {
   type Rectangle
 } from 'electron'
 import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { Inlays } from './live/inlays'
+import { currencyType, uniqueType, type Category } from './live/market'
 import type {
   AddResult,
   HudUpdatePayload,
@@ -328,6 +330,7 @@ export class PoE2GrimoireApp {
   private hud!: HudWindow
   private companion!: CompanionWindow
   private bubble!: BubbleWindow
+  private inlays?: Inlays
 
   private readonly panes = new Map<Which, WebPane>()
   private readonly plannerCache = new Map<string, unknown>()
@@ -545,14 +548,59 @@ export class PoE2GrimoireApp {
     this.panelWatcher.on('close', () => this.closeCompanion())
     this.panelWatcher.start()
 
+    this.inlays = new Inlays(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'resources'),'live','TooltipReader.exe'),this.gamedata,{
+      game: () => this.gameArea(),
+      available: () => this.game.foreground && !this.panelWatcher?.chatOpen &&
+        (!this.activeBubble || this.activeBubble.source === 'hover') &&
+        !this.win32?.keyDown(0x01) && !this.win32?.keyDown(0x11) && !this.win32?.keyDown(0x1b),
+      avoid: () => this.reservedWindows(true),
+      current: () => this.activeBubble,
+      build: () => ({state:this.buildCompanionState(),gear:this.currentBuildContext()?.sheet.gear ?? []}),
+      show: (cursor,title,hint,type,stack) => {
+        const at=Date.now()
+        const side=this.bubble.showAt(cursor,'ctrl-c',{title,game:this.gameArea(),avoid:this.reservedWindows()})
+        this.presentBubble({id:'hover-'+at,at,source:'hover',side,kind:'inlay',hint})
+        if(type) this.requestPrice(type,hint.name,stack)
+      },
+      hide: () => { if(this.activeBubble?.source==='hover') this.dismissBubble() },
+      changed: () => this.pushState()
+    })
+    this.configureInlays()
     this.syncClipboardWatcher()
     this.updateHotkeys()
+  }
+
+  private gameArea(): Rectangle | undefined {
+    return this.game.gameRect ? screen.screenToDipRect(null,this.game.gameRect) : undefined
+  }
+
+  private reservedWindows(includeBubble=false):Rectangle[] {
+    const windows=[this.companion.win,this.codex.win,this.hud.win]
+    if(includeBubble) windows.push(this.bubble.win)
+    return windows.filter(w=>!w.isDestroyed() && w.isVisible()).map(w=>w.getBounds())
+  }
+
+  private configureInlays(): void {
+    const league=this.settings.inlay.league || this.ee2Status.config?.leagueId || this.characterStore.value.league || 'Standard'
+    this.inlays?.configure(this.settings.inlay,league)
+  }
+
+  private requestPrice(type:Category,name:string,stack?:number):void {
+    if(!this.inlays || !this.activeBubble || !this.settings.inlay.prices) return
+    const {league}=this.inlays.status
+    const id=this.activeBubble.id
+    this.activeBubble={...this.activeBubble,price:{league,status:'loading'}}
+    this.bubble.send('p:bubble:update',this.activeBubble)
+    void this.inlays.market.quote(league,type,name,stack).then(price=>{
+      if(this.activeBubble?.id!==id || !this.settings.inlay.prices || this.inlays?.status.league!==league) return
+      this.activeBubble={...this.activeBubble,price}
+      this.bubble.send('p:bubble:update',this.activeBubble)
+    })
   }
 
   private syncClipboardWatcher(): void {
     const want =
       Boolean(this.win32) &&
-      this.settings.ee2.enabled &&
       this.settings.ee2.watchClipboard &&
       !isTest() &&
       !isShots()
@@ -564,7 +612,7 @@ export class PoE2GrimoireApp {
     }
 
     const priceCheckHotkeys =
-      this.ee2Status.config && this.ee2Status.config.priceCheckHotkeys.length > 0
+      !this.settings.ee2.enabled ? [] : this.ee2Status.config && this.ee2Status.config.priceCheckHotkeys.length > 0
         ? this.ee2Status.config.priceCheckHotkeys
         : ['Ctrl+D', 'Alt+D']
 
@@ -592,6 +640,7 @@ export class PoE2GrimoireApp {
   private onGameChange(st: WatchStatus): void {
     const prev = this.game
     this.game = st
+    if(!st.foreground && (!st.ee2Foreground || this.activeBubble?.source==='hover') && this.activeBubble && !st.ownForeground) this.dismissBubble()
 
     if (st.foreground && !prev.foreground) {
       this.codex.bumpTop()
@@ -608,8 +657,10 @@ export class PoE2GrimoireApp {
       (!prev.gameRect ||
         st.gameRect.x !== prev.gameRect.x ||
         st.gameRect.y !== prev.gameRect.y ||
-        st.gameRect.width !== prev.gameRect.width)
+        st.gameRect.width !== prev.gameRect.width ||
+        st.gameRect.height !== prev.gameRect.height)
     if (movedDisplay) {
+      if(this.activeBubble) this.dismissBubble()
       this.codex.redock(this.settings, st.gameRect)
       this.hud.place(this.settings, st.gameRect)
       this.companion.place(this.settings, st.gameRect)
@@ -659,6 +710,7 @@ export class PoE2GrimoireApp {
   /* ---------------------------------------------------------------- */
 
   syncEe2Config(): Ee2Status {
+    const previousLeague=this.ee2Status.config?.leagueId
     const cfg = this.settings.ee2.enabled ? readEe2Config(this.settings.ee2.customConfigPath) : null
     const conflicts = findAllEe2Conflicts(this.settings.hotkeys, cfg)
     this.ee2Status = {
@@ -668,6 +720,7 @@ export class PoE2GrimoireApp {
       conflicts
     }
 
+    if(previousLeague!==cfg?.leagueId && !this.settings.inlay.league) this.configureInlays()
     if (cfg?.leagueId && !this.characterStore.value.league) {
       this.characterStore.update((c) => ({ ...c, league: cfg.leagueId }))
     }
@@ -727,12 +780,24 @@ export class PoE2GrimoireApp {
       lastSource: ev.source
     }
 
+    const id = `b-${ev.at}-${ev.sequenceNumber}`
+    const layout=this.settings.inlay.adaptive ? {game:this.gameArea(),avoid:this.reservedWindows()} : undefined
+    const show=()=>this.bubble.showAt(ev.cursor,ev.source,layout)
     const ctx = this.currentBuildContext()
+    if(this.activeBubble?.source==='hover') this.dismissBubble()
+    if (this.settings.inlay.prices && (ev.entry.kind==='currency' ||
+        (ev.entry.kind==='equipment' && ev.entry.rarity==='unique' && (!ctx || !this.settings.ee2.showItemVerdicts)))) {
+      const item=ev.entry
+      const isCurrency=item.kind==='currency'
+      const icon=this.gamedata.lookup().itemBase(isCurrency?item.name:item.baseType).icon
+      this.presentBubble({id,at:ev.at,source:ev.source,side:show(),kind:'inlay',
+        hint:{name:item.name,icon,caption:isCurrency?'Currency · per item':'Unique · market range'}})
+      this.requestPrice(isCurrency?currencyType(item.name):uniqueType(item.slotCandidates[0]),item.name,isCurrency?item.stackSize:undefined)
+      return
+    }
     if (!ctx) return
-
     const { entry, sheet } = ctx
     const char = this.characterStore.value
-    const id = `b-${ev.at}-${ev.sequenceNumber}`
 
     if (
       ev.entry.kind === 'skill_gem' ||
@@ -748,13 +813,14 @@ export class PoE2GrimoireApp {
         lookup: this.gamedata.lookup()
       })
       this.lastBubbleGem = { entry: ev.entry, source: ev.source }
-      const side = this.bubble.showAt(ev.cursor, ev.source)
+      const side = show()
       this.presentBubble({
         id,
         at: ev.at,
         source: ev.source,
         side,
         kind: 'gem',
+        icon: this.gamedata.lookup().gemByName(ev.entry.name)?.icon,
         entry: ev.entry,
         advice
       })
@@ -768,15 +834,17 @@ export class PoE2GrimoireApp {
         equipped: char.equipped
       })
       this.lastBubbleGem = null
-      const side = this.bubble.showAt(ev.cursor, ev.source)
+      const side = show()
       this.presentBubble({
         id,
         at: ev.at,
         source: ev.source,
         side,
         kind: 'equipment',
+        icon: this.gamedata.lookup().itemBase(ev.entry.baseType)?.icon,
         verdict
       })
+      if(ev.entry.rarity==='unique') this.requestPrice(uniqueType(verdict.slot ?? ev.entry.slotCandidates[0]),ev.entry.name)
       return
     }
 
@@ -784,7 +852,7 @@ export class PoE2GrimoireApp {
       if (!this.settings.ee2.showWaystoneDanger) return
       const verdict = checkWaystoneDanger(ev.entry, sheet, this.ee2Status.config?.mapStats)
       this.lastBubbleGem = null
-      const side = this.bubble.showAt(ev.cursor, ev.source)
+      const side = show()
       this.presentBubble({
         id,
         at: ev.at,
@@ -799,7 +867,7 @@ export class PoE2GrimoireApp {
   private presentBubble(payload: BubblePayload): void {
     this.activeBubble = payload
     if (this.bubbleTimer) clearTimeout(this.bubbleTimer)
-    this.bubbleTimer = setTimeout(() => this.dismissBubble(), this.settings.ee2.bubbleDurationMs)
+    this.bubbleTimer = payload.source==='hover' ? null : setTimeout(() => this.dismissBubble(), this.settings.ee2.bubbleDurationMs)
     this.bubble.send('p:bubble:update', payload)
     this.pushState()
   }
@@ -1762,6 +1830,7 @@ export class PoE2GrimoireApp {
       },
       hotkeyErrors: this.hotkeyErrors,
       ee2: this.ee2Status,
+      inlayStatus: this.inlays?.status,
       companion: this.buildCompanionState(),
       ...(this.activeBubble ? { bubble: this.activeBubble } : {}),
       displays: this.displays(),
@@ -1883,6 +1952,7 @@ export class PoE2GrimoireApp {
         name === 'companion:setStep' ||
         name === 'companion:setMode' ||
         name === 'companion:size' ||
+        name === 'inlay:toggle' ||
         name === 'toggleGemChecked' ||
         name === 'openBuildSection' ||
         name === 'library:skillStep'
@@ -1945,6 +2015,16 @@ export class PoE2GrimoireApp {
       this.hovered = Boolean(hovered)
     })
 
+    this.handle('inlay:toggle', (feature) => {
+      if (feature !== 'hover' && feature !== 'prices') return
+      this.settingsStore.update((s) => ({
+        ...s, inlay: { ...s.inlay, [feature]: !s.inlay[feature] }
+      }))
+      if (this.activeBubble) this.dismissBubble()
+      this.configureInlays()
+      this.pushState()
+    })
+
     this.handle('settings:patch', (patch) => {
       const before = this.settings
       const next = patchSettings(before, patch)
@@ -1974,7 +2054,11 @@ export class PoE2GrimoireApp {
         this.hud.setLocked(next.hud.locked)
         this.hud.place(next, this.game.gameRect)
       }
-      if (patch.companion || patch.display !== undefined) {
+      if (patch.inlay) {
+        if(this.activeBubble) this.dismissBubble()
+        this.configureInlays()
+      }
+      if (patch.companion || patch.inlay || patch.display !== undefined) {
         this.companion.configure(next, this.game.gameRect)
         this.panelWatcher?.updateConfig({
           enabled: next.companion.enabled,
@@ -2225,6 +2309,9 @@ export class PoE2GrimoireApp {
         })
         return merged
       })
+      if (patch.league !== undefined && !this.settings.inlay.league && !this.ee2Status.config?.leagueId) {
+        this.configureInlays()
+      }
       this.pushCompanionUpdate()
       this.pushState()
       return next
@@ -2455,6 +2542,7 @@ export class PoE2GrimoireApp {
   }
 
   shutdown(): void {
+    this.inlays?.stop()
     this.watcher?.stop()
     this.clipboardWatcher?.stop()
     this.panelWatcher?.stop()

@@ -48,6 +48,7 @@ const INVOKE_ALLOW: Record<InvokeName, true> = {
   'companion:setStep': true,
   'companion:setMode': true,
   'companion:size': true,
+  'inlay:toggle': true,
   'bubble:size': true,
   'pins:set': true,
   'pins:add': true,

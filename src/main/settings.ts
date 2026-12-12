@@ -48,6 +48,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const rawHud = (s.hud && typeof s.hud === 'object' ? s.hud : {}) as Partial<Settings['hud']>
   const rawComp = (s.companion && typeof s.companion === 'object' ? s.companion : {}) as Partial<Settings['companion']>
   const rawEe2 = (s.ee2 && typeof s.ee2 === 'object' ? s.ee2 : {}) as Partial<Settings['ee2']>
+  const inlay = s.inlay
 
   const hudX = finiteOpt(rawHud.x)
   const hudY = finiteOpt(rawHud.y)
@@ -57,6 +58,14 @@ export function normalizeSettings(raw: unknown): Settings {
   const windowBounds = normalizeWindowBounds(s.windowBounds)
 
   const out: Settings = {
+    inlay: {
+      hover: inlay?.hover === true,
+      prices: inlay?.prices !== false,
+      guide: inlay?.guide !== false,
+      adaptive: inlay?.adaptive !== false,
+      delay: Math.round(clamp(inlay?.delay, 250, 1400, d.inlay.delay)),
+      league: nonEmptyStr(inlay?.league)?.slice(0,80) ?? ''
+    },
     hotkeys: {
       toggleCodex: typeof rawHotkeys.toggleCodex === 'string' ? rawHotkeys.toggleCodex : d.hotkeys.toggleCodex,
       toggleHud: typeof rawHotkeys.toggleHud === 'string' ? rawHotkeys.toggleHud : d.hotkeys.toggleHud,
@@ -150,6 +159,7 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
     hotkeys: { ...current.hotkeys, ...(patch.hotkeys ?? {}) },
     hud: { ...current.hud, ...(patch.hud ?? {}) },
     companion: companionMerged,
+    inlay: { ...current.inlay, ...(patch.inlay ?? {}) },
     ee2: { ...current.ee2, ...(patch.ee2 ?? {}) }
   })
 }

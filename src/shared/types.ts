@@ -224,6 +224,7 @@ export interface Ee2Settings {
 }
 
 export interface Settings {
+  inlay: { hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
   hotkeys: Hotkeys
   /** Only hold global hotkeys while Path of Exile 2 or PoE2Grimoire is foreground. */
   hotkeysOnlyInGame: boolean
@@ -275,6 +276,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  inlay: { hover: false, prices: true, guide: true, adaptive: true, delay: 480, league: '' },
   hotkeys: {
     toggleCodex: 'F6',
     toggleHud: 'F7',
@@ -395,6 +397,7 @@ export interface AppState {
   }
   hotkeyErrors: string[]
   ee2: Ee2Status
+  inlayStatus?: { reader: string; league: string; leagues: string[]; market: string }
   companion: CompanionState
   bubble?: BubblePayload
   displays: DisplayInfo[]

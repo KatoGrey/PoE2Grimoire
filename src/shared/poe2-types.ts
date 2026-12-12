@@ -859,7 +859,33 @@ export interface CompanionState {
   nextKeystone?: { id: number; name: string; stepsAway: number; stats: string[] }
 }
 
-export type BubblePayload =
+export interface PriceInfo {
+  league: string
+  status: 'loading' | 'unavailable' | 'missing' | 'quoted'
+  stack?: number
+  low?: number
+  high?: number
+  unit?: string
+  fetched?: number
+}
+
+export interface InlayHint {
+  name: string
+  caption: string
+  icon?: string
+  detail?: string
+  links?: Array<{ name: string; icon?: string; socket?: number }>
+}
+
+export type BubblePayload = { price?: PriceInfo; icon?: string } & (
+  | {
+      id: string
+      at: number
+      source: ClipboardSource | 'hover'
+      side: 'left' | 'right'
+      kind: 'inlay'
+      hint: InlayHint
+    }
   | {
       id: string
       at: number
@@ -885,3 +911,4 @@ export type BubblePayload =
       kind: 'waystone'
       verdict: WaystoneVerdict
     }
+)

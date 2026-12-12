@@ -5,6 +5,7 @@
  */
 import { BrowserWindow, screen, type Point, type Rectangle } from 'electron'
 import type { ClipboardSource } from '@shared/poe2-types'
+import { inlayPosition, intersection, type Box } from '../live/hover'
 import { deliverClicksWithoutActivating, type NoActivateHook } from '../no-activate'
 import { isShots } from '../paths'
 import { isQuitting, loadRenderer, lockNavigation, preloadPath } from './codex'
@@ -75,6 +76,7 @@ export class BubbleWindow {
   private anchor: Point | null = null
   private source: ClipboardSource = 'ctrl-c'
   private scale = 1
+  private layout?: { game?: Box; title?: Box; avoid: Box[] }
   private noActivate: NoActivateHook | null = null
 
   constructor() {
@@ -139,13 +141,29 @@ export class BubbleWindow {
   }
 
   /** Show cleanly offset from cursor (DIP) respecting EE2 sidecar geometry. Returns final side. */
-  showAt(cursor: Point, source: ClipboardSource = 'ctrl-c'): BubbleSide {
+  showAt(cursor: Point, source: ClipboardSource = 'ctrl-c', layout?: { game?: Box; title?: Box; avoid: Box[] }): BubbleSide {
     this.anchor = cursor
     this.source = source
-    const area = screen.getDisplayNearestPoint(cursor).workArea
+    this.layout = layout
+    const display = screen.getDisplayNearestPoint(cursor).workArea
+    const visible = layout?.game && intersection(display, layout.game)
+    const area = visible && visible.width >= 300 && visible.height >= 200 ? visible : display
+    if (layout) this.setScale(Math.min(1.2,Math.max(.8,area.height / 1080),area.width/this.css.width,area.height/this.css.height))
+    else this.setScale(1)
     const size = this.scaledSize
-    const p = bubblePlacement(cursor, area, size, source)
+    let p = bubblePlacement(cursor, area, size, source)
+    if (layout) {
+      const right = cursor.x >= area.x + area.width / 2
+      const clearance = source === 'ee2-ctrl-d' ? Math.max(460,area.height*.38) : area.height*.31
+      const reserved = layout.title ?? {
+        x: right ? cursor.x-clearance : cursor.x, width:clearance,
+        y: Math.max(area.y,cursor.y-area.height*.22),height:area.height*.5
+      }
+      const b = inlayPosition(cursor,area,size,reserved,layout.avoid)
+      p = {x:b.x,y:b.y,side:b.x+b.width/2 >= cursor.x?'right':'left'}
+    }
     if (!this.win.isDestroyed()) {
+      this.win.setIgnoreMouseEvents(Boolean(layout?.title))
       const b = { x: p.x, y: p.y, ...size }
       this.win.setBounds(b)
       this.win.setBounds(b)
@@ -162,7 +180,7 @@ export class BubbleWindow {
     if (w === this.css.width && h === this.css.height) return
     this.css = { width: w, height: h }
     if (this.anchor && this.visible) {
-      this.showAt(this.anchor, this.source)
+      this.showAt(this.anchor, this.source, this.layout)
     }
   }
 

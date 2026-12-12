@@ -3,7 +3,8 @@
  * in-game panels on the game display using noactivate64.dll so clicking gem checkboxes, step
  * switchers, or mode tabs never steals focus or audio from PoE 2.
  */
-import { BrowserWindow, type Rectangle } from 'electron'
+import { BrowserWindow, screen, type Rectangle } from 'electron'
+import { intersection } from '../live/hover'
 import type { Settings } from '@shared/types'
 import { deliverClicksWithoutActivating, type NoActivateHook } from '../no-activate'
 import { isShots } from '../paths'
@@ -131,12 +132,19 @@ export class CompanionWindow {
   place(settings: Settings, gameRectPx?: Rectangle): void {
     if (this.win.isDestroyed()) return
     this.last = { settings, gameRect: gameRectPx }
-    const area = targetDisplay(settings, gameRectPx).workArea
+    const display = targetDisplay(settings, gameRectPx).workArea
+    const game = settings.inlay.adaptive && gameRectPx && intersection(screen.screenToDipRect(null,gameRectPx),display)
+    const area = game && game.width >= this.scaledSize.width && game.height >= 300 ? game : display
     const rect = companionBounds(area, this.scaledSize, {
       side: settings.companion.side,
       x: settings.companion.x,
       y: settings.companion.y
     })
+    // Leave the native right-side skills pane visible. Manual dragging wins.
+    if (area === game && settings.companion.x === undefined && settings.companion.side === 'right') {
+      const panel = Math.round(Math.min(area.width * .45, area.height * .48))
+      rect.x = Math.max(area.x, rect.x - panel)
+    }
     this.placing = true
     try {
       this.win.setBounds(rect)

@@ -223,7 +223,7 @@ export function Bubble() {
   if (!payload) return null
 
   const sourceTag =
-    payload.source === 'ee2-ctrl-d' ? 'EE2 Sidecar · Ctrl+D' : 'Inspect · Ctrl+C'
+    payload.source === 'hover' ? 'Smart hover' : payload.source === 'ee2-ctrl-d' ? 'EE2 Sidecar · Ctrl+D' : 'Inspect · Ctrl+C'
 
   return (
     <div ref={frameRef} className={`bubble-frame side-${payload.side} kind-${payload.kind}`}>
@@ -236,7 +236,7 @@ export function Bubble() {
           {sourceTag}
         </span>
 
-        <button
+        {payload.source==='hover' ? <span className="hover-dismiss">Move to dismiss</span> : <button
           type="button"
           className="overlay-close-btn sm"
           onClick={() => void poe2.invoke('dismissBubble')}
@@ -244,11 +244,23 @@ export function Bubble() {
           aria-label="Dismiss Sidecar"
         >
           ×
-        </button>
+        </button>}
       </div>
 
+      {payload.kind==='inlay' && <div className="glance">
+        <div className="art-heading">
+          <Art icon={payload.hint.icon} name={payload.hint.name} size={39} gear={!!payload.price}/>
+          <div><small>{payload.hint.caption}</small><strong>{payload.hint.name}</strong></div>
+        </div>
+        {payload.hint.links?.map((link,i)=><div className="glance-link" key={i}>
+          <span className="num">{link.socket}</span><Art icon={link.icon} name={link.name} size={24}/>{link.name}
+        </div>)}
+        {payload.hint.detail && <div className="glance-detail">{payload.hint.detail}</div>}
+      </div>}
+      {payload.price && <PriceLine price={payload.price}/>}
       {payload.kind === 'equipment' && (
         <EquipmentBubbleBody
+          icon={payload.icon}
           verdict={payload.verdict}
           equippedDone={equippedBubbleId === payload.id}
           onEquip={() => {
@@ -287,7 +299,20 @@ export function Bubble() {
 /* Equipment Verdict Body                                              */
 /* ================================================================== */
 
+function PriceLine({price}: {price: NonNullable<BubblePayload['price']>}) {
+  const amount=(v:number)=>v.toLocaleString(undefined,{maximumSignificantDigits:4})
+  const stack=price.stack ?? 1
+  const quoted=price.status==='quoted' && price.low!==undefined
+  return <div className="glance-market">
+    <div className="market-caption"><span>poe.ninja · {price.league}</span><span>{quoted?'Estimate':''}</span></div>
+    <strong>{!quoted ? (price.status==='loading'?'Checking prices…':price.status==='unavailable'?'Market unavailable':'No quote in this league') :
+      <>{amount(price.low!)}{price.high!==price.low && price.high!==undefined ? ' – '+amount(price.high):''} {price.unit}</>}</strong>
+    {quoted && stack>1 && <div>Stack of {stack} · {amount(price.low!*stack)} {price.unit}</div>}
+  </div>
+}
+
 interface EquipmentBubbleProps {
+  icon?:string
   verdict: ItemVerdict
   equippedDone: boolean
   onEquip: () => void
@@ -295,6 +320,7 @@ interface EquipmentBubbleProps {
 }
 
 function EquipmentBubbleBody({
+  icon,
   verdict,
   equippedDone,
   onEquip,
@@ -322,6 +348,7 @@ function EquipmentBubbleBody({
 
       {/* Item Name & Base */}
       <div className="bubble-item-head">
+        {icon && <Art gear icon={icon} name={item.name} size={40}/>}
         <div className="bubble-item-name" style={{ color: rarityColor(item.rarity) }}>
           {item.name || item.baseType}
         </div>
@@ -495,6 +522,7 @@ function GemBubbleBody({
                   <div className="bubble-uncut-top">
                     <span className="bubble-uncut-left">
                       <span className={`bubble-priority-badge ${badgeClass}`}>{badgeLabel}</span>
+                      <Art icon={rec.icon} name={rec.name} size={22}/>
                       <span className="bubble-uncut-name">{rec.name}</span>
                     </span>
                     <span className="bubble-uncut-right">

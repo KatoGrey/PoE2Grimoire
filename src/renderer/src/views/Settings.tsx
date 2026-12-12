@@ -10,7 +10,7 @@ interface SettingsProps {
   onClose: () => void
 }
 
-type SettingsTab = 'appearance' | 'ee2' | 'companions' | 'data'
+type SettingsTab = 'inlay' | 'appearance' | 'ee2' | 'companions' | 'data'
 
 const GAMEDATA_LABELS: Record<Poe2GameDataKind, string> = {
   data: 'Core Data',
@@ -46,7 +46,9 @@ function Toggle({
 
 export function Settings({ state, onClose }: SettingsProps) {
   const { settings, ee2, displays, gameData, hotkeyErrors, appVersion } = state
-  const [tab, setTab] = useState<SettingsTab>('appearance')
+  const [tab, setTab] = useState<SettingsTab>('inlay')
+  const { inlay }=settings
+  const updateInlay=(change: Partial<typeof inlay>)=>patch({inlay:{...inlay,...change}})
   const [syncingEe2, setSyncingEe2] = useState(false)
   const [refreshingData, setRefreshingData] = useState(false)
   const [customPathDraft, setCustomPathDraft] = useState(settings.ee2.customConfigPath ?? '')
@@ -152,12 +154,13 @@ export function Settings({ state, onClose }: SettingsProps) {
         </header>
 
         <nav className="settings-tabs" role="tablist">
+          <button type="button" className={`settings-tab ${tab==='inlay'?'active':''}`} onClick={()=>setTab('inlay')}>Hover</button>
           <button
             type="button"
             className={`settings-tab ${tab === 'appearance' ? 'active' : ''}`}
             onClick={() => setTab('appearance')}
           >
-            Appearance &amp; Layout
+            Layout
           </button>
           <button
             type="button"
@@ -171,18 +174,56 @@ export function Settings({ state, onClose }: SettingsProps) {
             className={`settings-tab ${tab === 'companions' ? 'active' : ''}`}
             onClick={() => setTab('companions')}
           >
-            Companions &amp; Keys
+            Keys &amp; HUD
           </button>
           <button
             type="button"
             className={`settings-tab ${tab === 'data' ? 'active' : ''}`}
             onClick={() => setTab('data')}
           >
-            Data &amp; Backup
+            Data
           </button>
         </nav>
 
         <div className="settings-body">
+          {tab==='inlay' && <>
+            <section className="settings-section">
+              <div className="setting-row">
+                <div className="settings-section-title">Smart hover</div>
+                <Toggle label="Smart hover" checked={inlay.hover} onChange={hover=>updateInlay({hover})}/>
+              </div>
+              <div className="setting-hint">Pause over a visible English tooltip in PoE 2. Windows reads the area near your pointer locally. No screenshots are stored or uploaded. Move away to dismiss.</div>
+              <div className="setting-row">
+                <span className="pill">{state.inlayStatus?.reader ?? 'Off'}</span>
+                <span className="setting-hint">{state.game.rect ? Math.round(state.game.rect.width)+' × '+Math.round(state.game.rect.height)+' UI pixels' : 'Waiting for PoE 2'}</span>
+              </div>
+              <label className="setting-row">Hover delay
+                <input type="range" min="250" max="1400" step="10" value={inlay.delay} onChange={e=>updateInlay({delay:Number(e.target.value)})}/>
+                <span className="num">{inlay.delay} ms</span>
+              </label>
+              <div className="setting-row">
+                <div className="setting-row-copy"><span className="setting-label">Build hints</span>
+                  <span className="setting-hint">Linked supports, socket order and guide notes for gear.</span></div>
+                <Toggle label="Build hints" checked={inlay.guide} onChange={guide=>updateInlay({guide})}/>
+              </div>
+              <div className="setting-row">
+                <div className="setting-row-copy"><span className="setting-label">Adaptive placement</span>
+                  <span className="setting-hint">Fit the companion and copied item cards around the game, its panels and EE2. Drag the companion to override.</span></div>
+                <Toggle label="Adaptive placement" checked={inlay.adaptive} onChange={adaptive=>updateInlay({adaptive})}/>
+              </div>
+            </section>
+            <section className="settings-section">
+              <div className="setting-row"><div className="settings-section-title">Built-in prices</div>
+                <Toggle label="Built-in prices" checked={inlay.prices} onChange={prices=>updateInlay({prices})}/>
+              </div>
+              <div className="setting-hint">poe.ninja estimates for currency and listed uniques. Ctrl+C shows stack totals. For rare gear and specific rolls, use your EE2 price check.</div>
+              <select className="field-select" aria-label="Price league" value={inlay.league} onChange={e=>updateInlay({league:e.target.value})}>
+                <option value="">Follow {ee2.config?.leagueId?'EE2':'character'} · {ee2.config?.leagueId ?? state.character.league ?? 'Standard'}</option>
+                {[...new Set([...(state.inlayStatus?.leagues ?? []),inlay.league,'Standard','Hardcore'])].filter(Boolean).map(l=><option key={l} value={l}>{l}</option>)}
+              </select>
+              <span className="setting-hint">{state.inlayStatus?.market}</span>
+            </section>
+          </>}
           {/* ---------------- Appearance & Layout ---------------- */}
           {tab === 'appearance' && (
             <>

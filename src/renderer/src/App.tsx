@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { TAB_LABELS, TAB_ORDER, tabForDigit } from '@shared/tabs'
 import type { Tab } from '@shared/types'
 import { Toasts } from '@r/components/Toasts'
+import { InlayControls } from '@r/components/InlayControls'
 import { isEditableTarget, poe2, useAppState } from '@r/lib/bridge'
 import { Build } from '@r/views/Build'
 import { Library } from '@r/views/Library'
@@ -404,6 +405,8 @@ export function App() {
           </span>
         </div>
       </div>
+
+      <InlayControls state={state} openSettings={() => setSettingsOpen(true)} />
 
       {/* Active View Body */}
       <main className="codex-body">
