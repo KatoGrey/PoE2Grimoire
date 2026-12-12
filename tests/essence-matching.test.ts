@@ -19,6 +19,10 @@ it('uses the base class, never derives a caster type from a hand slot', () => {
   expect(item.itemClass).toBe('Dagger')
   expect(craftTemplate({ ...gear, itemClass: undefined, baseType: 'Unknown' }).itemClass).toBe('Unknown class')
   expect(craftTemplate({ ...gear, slot: 'Offhand', itemClass: 'Quiver' }).itemClass).toBe('Quiver')
+  const legacy = { ...gear, itemClass: undefined, name: 'Shield Breaker' }
+  expect(craftTemplate({ ...legacy, baseType: 'Shortbow' }).itemClass).toBe('Bows')
+  expect(craftTemplate({ ...legacy, baseType: 'Unknown' }).itemClass).toBe('Unknown class')
+  expect(craftTemplate({ ...legacy, baseType: 'Quarterstaves' }).itemClass).toBe('Quarterstaves')
 })
 it('does not alias different classes or apply essences to incompatible rarity', () => {
   expect(matchEssence(item, [attack], fallback)?.essence.name).toBe('Essence of Haste')

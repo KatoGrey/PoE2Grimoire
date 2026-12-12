@@ -26,8 +26,6 @@ interface ItemOption {
   item: ParsedEquipment
 }
 
-
-
 export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStudioProps) {
   const pricesEnabled = state.settings.inlay.prices
   const curRates = useRates(league, pricesEnabled, 'Currency')

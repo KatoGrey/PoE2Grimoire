@@ -1,16 +1,61 @@
 import type { ParsedEquipment, Poe2GearItem, PriorityStat } from './poe2-types'
 import type { EssenceCatalogEntry } from './reference-types'
 
-const fixedSlots: Partial<Record<Poe2GearItem['slot'], string>> = {
-  Helm: 'Helmet',
-  BodyArmour: 'Body Armour',
+const FIXED_SLOT_ITEM_CLASS: Partial<Record<Poe2GearItem['slot'], string>> = {
+  Helm: 'Helmets',
+  BodyArmour: 'Body Armours',
   Gloves: 'Gloves',
   Boots: 'Boots',
-  Amulet: 'Amulet',
-  Ring: 'Ring',
-  Ring2: 'Ring',
-  Belt: 'Belt'
+  Amulet: 'Amulets',
+  Ring: 'Rings',
+  Ring2: 'Rings',
+  Belt: 'Belts',
+  Flask1: 'Flasks',
+  Flask2: 'Flasks',
+  Charm1: 'Charms',
+  Charm2: 'Charms',
+  Charm3: 'Charms'
 }
+
+/**
+ * Infer a PoE 2 `itemClass` for a build gear template. Fixed non-weapon/offhand
+ * slots return their slot class immediately so names like `"Energy Shield Body Armour"`
+ * or `"Spiked Gloves"` can never be misclassified by weapon/offhand base patterns.
+ */
+export function inferTemplateItemClass(
+  gear: Pick<Poe2GearItem, 'slot' | 'slotLabel' | 'baseType' | 'name'>
+): string {
+  const fixed = FIXED_SLOT_ITEM_CLASS[gear.slot]
+  if (fixed) return fixed
+
+  const base = (gear.baseType?.trim() || gear.name || '').toLowerCase()
+  if (/\bcrossbows?\b/.test(base)) return 'Crossbows'
+  if (/\b(?:short|long|recurve|composite|warden|zealot|dualstring)?bows?\b/.test(base)) return 'Bows'
+  if (/\b(?:quartersta(?:ff|ves)|warsta(?:ff|ves))\b/.test(base)) return 'Quarterstaves'
+  if (/\b(?:staff|staves)\b/.test(base)) return 'Staves'
+  if (/\b(?:great(?:hammer|maul|mace|club)|two[\s-]?hand(?:ed)?\s+maces?|mauls?|hammers?)\b/.test(base)) {
+    return 'Two Hand Maces'
+  }
+  if (/\bsceptres?\b/.test(base)) return 'Sceptres'
+  if (/\b(?:maces?|clubs?|morningstars?)\b/.test(base)) return 'One Hand Maces'
+  if (/\b(?:greatswords?|two[\s-]?hand(?:ed)?\s+swords?)\b/.test(base)) return 'Two Hand Swords'
+  if (/\b(?:swords?|blades?|rapiers?|scimitars?)\b/.test(base)) return 'One Hand Swords'
+  if (/\b(?:greataxes?|two[\s-]?hand(?:ed)?\s+axes?)\b/.test(base)) return 'Two Hand Axes'
+  if (/\b(?:axes?|hatchets?|cleavers?)\b/.test(base)) return 'One Hand Axes'
+  if (/\b(?:daggers?|dirks?|kris|knives|knife)\b/.test(base)) return 'Daggers'
+  if (/\bclaws?\b/.test(base)) return 'Claws'
+  if (/\b(?:spears?|lances?|pikes?|halberds?|glaives?)\b/.test(base)) return 'Spears'
+  if (/\bflails?\b/.test(base)) return 'Flails'
+  if (/\btalismans?\b/.test(base)) return 'Talismans'
+  if (/\bwands?\b/.test(base)) return 'Wands'
+  if (/\bquivers?\b/.test(base)) return 'Quivers'
+  if (/\bbucklers?\b/.test(base)) return 'Bucklers'
+  if (/\b(?:shields?|targes?|aegis)\b/.test(base)) return 'Shields'
+  if (/\b(?:focus|foci)\b/.test(base)) return 'Foci'
+
+  return 'Unknown class'
+}
+
 
 /** Build options describe a clean crafting base. Pasted items carry their actual rolls. */
 export function craftTemplate(gear: Poe2GearItem): ParsedEquipment {
@@ -18,7 +63,7 @@ export function craftTemplate(gear: Poe2GearItem): ParsedEquipment {
   return {
     kind: 'equipment',
     raw: '',
-    itemClass: gear.itemClass || fixedSlots[gear.slot] || 'Unknown class',
+    itemClass: gear.itemClass?.trim() || inferTemplateItemClass(gear),
     rarity: unique ? 'unique' : 'normal',
     name: unique ? gear.name : gear.baseType || gear.name,
     baseType: gear.baseType || gear.name,
