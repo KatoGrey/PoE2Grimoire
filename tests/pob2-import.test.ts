@@ -241,6 +241,121 @@ describe('decodePob2Code', () => {
 })
 
 describe('parsePob2Xml', () => {
+  it('keeps explicit gem IDs when the game dictionary has duplicate names and renamed supports', () => {
+    // Reduced from data.min.json. Spark also appears as an item-granted trigger.
+    const lookup = createGameDataLookup({ data: { items: {
+      'Metadata/Items/Gems/SkillGemSpark': { name: 'Spark', skill_gem: { crafting_level: 1 } },
+      'Metadata/Items/Gem/SkillGemUniqueEarthboundTriggeredSpark': { name: 'Spark', item_class: 'Active Skill Gem' },
+      'Metadata/Items/Gems/SupportGemArcaneTempoTwo': { name: 'Rapid Casting II', skill_gem: { crafting_level: 4 } },
+      'Metadata/Items/Gems/SupportGemPierceThree': { name: 'Pierce III', skill_gem: { crafting_level: 5 } }
+    } } })
+    const xml = `<PathOfBuilding2><Skills><Skill>
+      <Gem nameSpec="Spark" gemId="Metadata/Items/Gems/SkillGemSpark" skillId="SparkPlayer" corrupted="true" />
+      <Gem nameSpec="Arcane Tempo" gemId="Metadata/Items/Gems/SupportGemArcaneTempoTwo" level="1" />
+      <Gem gemId="Metadata/Items/Gems/SupportGemPierceThree" />
+    </Skill></Skills></PathOfBuilding2>`
+    const { doc } = parsePob2Xml(encodePob2(xml), { lookup })
+    const group = buildPoe2Sheet(doc, 0, lookup).skillSteps[0].groups[0]
+    expect(group.active).toMatchObject({ id: 'Metadata/Items/Gems/SkillGemSpark', uncutTier: 1, corrupted: true })
+    expect(group.supports).toMatchObject([
+      { id: 'Metadata/Items/Gems/SupportGemArcaneTempoTwo', name: 'Rapid Casting II', uncutTier: 4 },
+      { id: 'Metadata/Items/Gems/SupportGemPierceThree', name: 'Pierce III', uncutTier: 5 }
+    ])
+  })
+
+  it('resolves tiered supports without gemId from the skill ID, tiered name, or first tier', () => {
+    const lookup = createGameDataLookup({ data: { items: {
+      'Metadata/Items/Gems/SupportGemPierce': { name: 'Pierce I' },
+      'Metadata/Items/Gems/SupportGemPierceTwo': { name: 'Pierce II' },
+      'Metadata/Items/Gems/SupportGemChain': { name: 'Chain I' },
+      'Metadata/Items/Gems/SupportGemMartialTempoTwo': { name: 'Rapid Attacks II' }
+    } } })
+    const xml = `<PathOfBuilding2><Skills><Skill>
+      <Gem nameSpec="Lightning Arrow" />
+      <Gem nameSpec="Pierce" skillId="SupportPiercePlayerTwo" level="1" />
+      <Gem nameSpec="Rapid Attacks II Support" />
+      <Gem nameSpec="Chain" />
+    </Skill></Skills></PathOfBuilding2>`
+    const { doc, stats } = parsePob2Xml(xml, { lookup })
+    expect(stats.skills).toBe(1)
+    const [group] = buildPoe2Sheet(doc, 0, lookup).skillSteps[0].groups
+    expect(group.supports.map((s) => s.name)).toEqual(['Pierce II', 'Rapid Attacks II', 'Chain I'])
+  })
+
+  it('uses the support effect to disambiguate shared names and renamed tier families', () => {
+    const lookup = createGameDataLookup({
+      data: {
+        items: {
+          'Metadata/Items/Gems/SupportGemUnleash': { name: 'Unleash' },
+          'Metadata/Items/Gem/SkillGemAscendancyUnleash': { name: 'Unleash', item_class: 'Active Skill Gem' },
+          'Metadata/Items/Gems/SupportGemArcaneTempo': { name: 'Rapid Casting I' },
+          'Metadata/Items/Gems/SupportGemArcaneTempoTwo': { name: 'Rapid Casting II' }
+        }
+      }
+    })
+    const xml = `<PathOfBuilding2><Skills><Skill>
+      <Gem nameSpec="Arc" />
+      <Gem nameSpec="Unleash" skillId="SupportUnleashPlayer" />
+      <Gem nameSpec="Rapid Casting" skillId="SupportRapidCastingPlayerTwo" />
+    </Skill></Skills></PathOfBuilding2>`
+    const { doc } = parsePob2Xml(xml, { lookup })
+    const [group] = buildPoe2Sheet(doc, 0, lookup).skillSteps[0].groups
+    expect(group.supports.map((s) => s.id)).toEqual([
+      'Metadata/Items/Gems/SupportGemUnleash',
+      'Metadata/Items/Gems/SupportGemArcaneTempoTwo'
+    ])
+  })
+
+  it('reads PoB2 WeaponSet and grouped AttributeOverride elements in each spec', () => {
+    const xml = `<PathOfBuilding2><Build className="Sorceress" ascendClassName="Stormweaver" />
+      <Tree activeSpec="2">
+        <Spec nodes="101" ascendancyInternalId="Sorceress2" />
+        <Spec nodes="101,102,103,104,201,202" ascendancyInternalId="Sorceress1">
+          <WeaponSet1 nodes="201" /><WeaponSet2 nodes="202" />
+          <Overrides><AttributeOverride strNodes="101" dexNodes="102,103" intNodes="104" /></Overrides>
+        </Spec>
+      </Tree></PathOfBuilding2>`
+    const { doc, stats } = parsePob2Xml(xml, { lookup: sampleLookup })
+    const profiles = doc.profile!.data.profiles
+    const spec = profiles[1].passives!.variants![0]
+    expect(stats.passives).toBe(6)
+    expect(spec.history).toEqual([101, 102, 103, 104, { id: 201, set: 1 }, { id: 202, set: 2 }])
+    expect(spec.attributes).toEqual({ 101: 'str', 102: 'dex', 103: 'dex', 104: 'int' })
+    expect(profiles[0].ascendancy).toBe('Chronomancer')
+    expect(profiles[1].ascendancy).toBe('Stormweaver')
+  })
+
+  it('selects the saved skill set by ID and skips removed and disabled skills in its count', () => {
+    const xml = `<PathOfBuilding2><Build className="Sorceress" mainSocketGroup="2" />
+      <Skills activeSkillSet="12">
+        <SkillSet id="4" title="Other"><Skill><Gem nameSpec="Spark" /></Skill></SkillSet>
+        <SkillSet id="12" title="Boss">
+          <Skill><Gem nameSpec="Arc" enabled="false" /></Skill>
+          <Skill slot="Weapon 1" set1="false" set2="true"><Gem nameSpec="Frostbolt" /></Skill>
+          <Skill set1="true" set2="false"><Gem nameSpec="Frost Wall" /></Skill>
+          <Skill removed="true"><Gem nameSpec="Removed skill" /></Skill>
+        </SkillSet>
+      </Skills></PathOfBuilding2>`
+    const { doc, stats } = parsePob2Xml(xml)
+    expect(doc.title).toContain('Frostbolt')
+    expect(stats.skills).toBe(2)
+    const steps = buildPoe2Sheet(doc, 0, sampleLookup, 74).skillSteps
+    expect(steps.map((s) => s.name)).toEqual(['Boss', 'Other'])
+    expect(steps[0].groups.map((g) => [g.active.name, g.enabled, g.weaponSet])).toEqual([
+      ['Arc', false, 'both'], ['Frostbolt', true, 2], ['Frost Wall', true, 1]
+    ])
+  })
+
+  it.each([
+    '<PathOfBuilding2><Build level="50"/>',
+    '<PathOfBuilding2><Tree><Spec nodes="1"/></PathOfBuilding2>',
+    '<PathOfBuilding2><Build/></PathOfBuilding2><PathOfBuilding2/>',
+    '<PathOfBuilding2><Build level=50/></PathOfBuilding2>',
+    '<PathOfBuilding2/>'
+  ])('rejects malformed or empty imports before creating a library entry (%s)', (xml) => {
+    expect(() => parsePob2Xml(xml)).toThrow(/XML|build/i)
+  })
+
   it('maps Build metadata, multi-Spec variants, weapon sets, jewels, skills, and all 17 PoB2 gear slots', () => {
     const result = parsePob2Xml(SAMPLE_POB2_XML, {
       titleFallback: 'Spark Archmage PoB2',

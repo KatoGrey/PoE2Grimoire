@@ -20,7 +20,7 @@ import type {
 } from '@shared/poe2-types'
 import type { GuideDoc } from '@shared/types'
 import type { GameDataLookup } from '../gamedata/lookup'
-import { resolvePoe2Ascendancy } from '../gamedata/lookup'
+import { humanizeMetadataId, resolvePoe2Ascendancy } from '../gamedata/lookup'
 import { parsePoe2Clipboard } from '../poe2/clipboard-parser'
 
 export const MAX_POB2_XML_BYTES = 2 * 1024 * 1024
@@ -77,10 +77,13 @@ function unescapeXml(raw: string): string {
 }
 
 function parseAttributes(raw: string): Record<string, string> {
-  const attrs: Record<string, string> = {}
-  const re = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
-  let match: RegExpExecArray | null
-  while ((match = re.exec(raw)) !== null) {
+  const attrs: Record<string, string> = Object.create(null)
+  const re = /\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y
+  while (re.lastIndex < raw.length) {
+    const match = re.exec(raw)
+    if (!match || Object.hasOwn(attrs, match[1])) {
+      throw new Error('Malformed PoB2 XML: invalid or duplicate attribute.')
+    }
     const key = match[1]
     const val = match[2] ?? match[3] ?? ''
     attrs[key] = unescapeXml(val)
@@ -156,17 +159,15 @@ function parseXml(xml: string): XmlNode {
 
     const inside = xml.slice(lt + 1, gt).trim()
     pos = gt + 1
-    if (!inside) continue
+    if (!inside) throw new Error('Malformed PoB2 XML: empty tag.')
 
     // Closing tag </Tag>
     if (inside.startsWith('/')) {
       const closeTag = inside.slice(1).trim()
-      for (let i = stack.length - 1; i >= 1; i--) {
-        if (stack[i].tag === closeTag) {
-          stack.length = i
-          break
-        }
+      if (stack.length === 1 || stack[stack.length - 1].tag !== closeTag) {
+        throw new Error('Malformed PoB2 XML: mismatched closing tag.')
       }
+      stack.pop()
       continue
     }
 
@@ -174,14 +175,14 @@ function parseXml(xml: string): XmlNode {
     const body = selfClosing ? inside.slice(0, -1).trim() : inside
     const spaceIdx = body.search(/[\s/]/)
     const tag = spaceIdx < 0 ? body : body.slice(0, spaceIdx)
-    if (!tag || !/^[A-Za-z_][\w:.-]*$/.test(tag)) continue
+    if (!/^[A-Za-z_][\w:.-]*$/.test(tag)) throw new Error('Malformed PoB2 XML: invalid tag.')
 
     nodeCount++
     if (nodeCount > MAX_XML_NODES) {
       throw new Error('PoB2 XML is too complex to import safely.')
     }
 
-    const attrRaw = spaceIdx < 0 ? '' : body.slice(spaceIdx + 1)
+    const attrRaw = spaceIdx < 0 ? '' : body.slice(spaceIdx)
     const node: XmlNode = {
       tag,
       attrs: attrRaw ? parseAttributes(attrRaw) : {},
@@ -198,6 +199,10 @@ function parseXml(xml: string): XmlNode {
     }
   }
 
+  if (stack.length !== 1) throw new Error('Malformed PoB2 XML: unclosed tag.')
+  if (root.children.length !== 1 || root.text.trim()) {
+    throw new Error('Malformed PoB2 XML: expected a single build.')
+  }
   return root
 }
 
@@ -390,8 +395,12 @@ function parseSpecs(treeNode: XmlNode | undefined, warnings: string[]): {
       }
     }
 
-    const set1Nodes = parseNodeIdList(spec.attrs.weapon1Nodes ?? spec.attrs.set1Nodes)
-    const set2Nodes = parseNodeIdList(spec.attrs.weapon2Nodes ?? spec.attrs.set2Nodes)
+    const set1Nodes = parseNodeIdList(
+      findChild(spec, 'WeaponSet1')?.attrs.nodes ?? spec.attrs.weapon1Nodes ?? spec.attrs.set1Nodes
+    )
+    const set2Nodes = parseNodeIdList(
+      findChild(spec, 'WeaponSet2')?.attrs.nodes ?? spec.attrs.weapon2Nodes ?? spec.attrs.set2Nodes
+    )
     const set1Set = new Set(set1Nodes)
     const set2Set = new Set(set2Nodes)
 
@@ -418,6 +427,11 @@ function parseSpecs(treeNode: XmlNode | undefined, warnings: string[]): {
 
     const attributes: NonNullable<Poe2PlannerPassiveVariantRaw['attributes']> = {}
     const overridesNode = findChild(spec, 'Overrides')
+    for (const ov of findChildren(overridesNode, 'AttributeOverride')) {
+      for (const choice of ['str', 'dex', 'int'] as const) {
+        for (const id of parseNodeIdList(ov.attrs[`${choice}Nodes`])) attributes[String(id)] = choice
+      }
+    }
     for (const ov of findChildren(overridesNode, 'Override')) {
       const nodeId = Number.parseInt(ov.attrs.nodeId ?? '', 10)
       const choice = parseAttrOverride(ov.attrs.dn ?? ov.attrs.name ?? ov.attrs.attr)
@@ -438,7 +452,7 @@ function parseSpecs(treeNode: XmlNode | undefined, warnings: string[]): {
 
     return {
       title,
-      ascendancy: spec.attrs.ascendClassName?.trim() || undefined,
+      ascendancy: spec.attrs.ascendClassName?.trim() || spec.attrs.ascendancyInternalId?.trim() || undefined,
       history,
       attributes,
       jewels,
@@ -461,52 +475,59 @@ function parseSpecs(treeNode: XmlNode | undefined, warnings: string[]): {
 /* Skills & Gems Parsing                                               */
 /* ------------------------------------------------------------------ */
 
-function inferSupportGem(gem: XmlNode, lookup?: GameDataLookup): boolean {
+function resolvePobGemEntry(gem: XmlNode, lookup?: GameDataLookup) {
   const nameSpec = gem.attrs.nameSpec?.trim() ?? ''
   const gemId = gem.attrs.gemId?.trim() ?? ''
   const skillId = gem.attrs.skillId?.trim() ?? ''
+  if (!nameSpec && !gemId && !skillId) return null
 
-  if (lookup) {
-    const byName = nameSpec ? lookup.gemByName(nameSpec) : undefined
-    if (byName) return byName.kind === 'support'
-    if (gemId) {
-      const byId = lookup.gemById(gemId)
-      if (byId.kind === 'support') return true
-    }
+  // gemById also returns a synthetic fallback for unknown IDs. Ask for the
+  // leaf so a metadata path in the result signals a real dictionary entry.
+  const metadataGem = (leaf: string) => {
+    const found = leaf ? lookup?.gemById(leaf) : undefined
+    return found?.id.startsWith('Metadata/') ? found : undefined
   }
-
-  if (/^Support/i.test(skillId) || /SupportGem/i.test(gemId) || /\/Support/i.test(gemId)) return true
-  if (/\bSupport$/i.test(nameSpec)) return true
-  return false
-}
-
-function resolvePobGemEntry(gem: XmlNode, lookup?: GameDataLookup): Poe2PlannerSkillGemEntryRaw | null {
-  const nameSpec = gem.attrs.nameSpec?.trim() || gem.attrs.skillId?.trim() || ''
-  if (!nameSpec) return null
-
-  const rawGemId = gem.attrs.gemId?.trim() ?? ''
-  const rawSkillId = gem.attrs.skillId?.trim() ?? ''
-  const byName = lookup?.gemByName(nameSpec)
-  const id = byName?.id || rawGemId || rawSkillId || nameSpec
+  const leaf = gemId.slice(gemId.lastIndexOf('/') + 1)
+  const name = nameSpec.replace(/\s+Support(?=\s+[IV]+$|$)/i, '')
+  const skill = skillId.replace(/Player(?=(?:One|Two|Three|Four|Five)?$)/, '')
+  const family = skill.replace(/^Support(?:Gem)?|Support(?=(?:One|Two|Three|Four|Five)?$)/gi, '')
+  const supportHint = /^Support/i.test(leaf) || family !== skill || name !== nameSpec
+  // A triggered skill and its socketable gem can share a name (e.g. Spark).
+  let resolved = metadataGem(leaf)
+  if (!resolved && skill && !supportHint) resolved = metadataGem(`SkillGem${skill}`)
+  const byName = name ? lookup?.gemByName(name) : undefined
+  if (!resolved && (!supportHint || byName?.kind === 'support')) resolved = byName
+  if (!resolved && supportHint && skill) {
+    // SupportPiercePlayerTwo -> SupportGemPierceTwo. The gem's level is
+    // independent of its tier, and is usually 1 even for higher tiers.
+    resolved = metadataGem(`SupportGem${family}`)
+  }
+  if (!resolved && name) {
+    const firstTier = lookup?.gemByName(`${name} I`)
+    if (firstTier?.kind === 'support') resolved = firstTier
+  }
 
   const level = Number.parseInt(gem.attrs.level ?? '', 10)
   const quality = Number.parseInt(gem.attrs.quality ?? '', 10)
-  const enabled = gem.attrs.enabled !== 'false'
-
   const entry: Poe2PlannerSkillGemEntryRaw = {
-    id,
-    name: byName?.name ?? nameSpec,
-    enabled
+    id: resolved?.id || gemId || skillId || nameSpec,
+    name: resolved?.name || nameSpec || humanizeMetadataId(gemId || skillId),
+    enabled: gem.attrs.enabled !== 'false'
   }
+  if (gem.attrs.corrupted === 'true') entry.corrupted = true
   if (Number.isFinite(level) && level > 0) entry.level = level
   if (Number.isFinite(quality) && quality > 0) entry.quality = quality
-  return entry
+  return { entry, support: supportHint || resolved?.kind === 'support' }
 }
 
-function weaponSetFromSlot(slot: string | undefined, label: string | undefined): 1 | 2 | 'both' {
-  const s = (slot ?? '').trim()
-  if (/swap/i.test(s) || /weapon\s*set\s*2/i.test(label ?? '')) return 2
-  if (/^weapon\s*[12]$/i.test(s) || /weapon\s*set\s*1/i.test(label ?? '')) return 1
+function skillWeaponSet({ set1, set2, slot = '', label = '' }: XmlNode['attrs']): 1 | 2 | 'both' {
+  if (set1 !== undefined || set2 !== undefined) {
+    if (set1 === 'false' && set2 !== 'false') return 2
+    if (set2 === 'false' && set1 !== 'false') return 1
+    return 'both'
+  }
+  if (/swap/i.test(slot) || /weapon\s*set\s*2/i.test(label)) return 2
+  if (/^weapon\s*[12]$/i.test(slot.trim()) || /weapon\s*set\s*1/i.test(label)) return 1
   return 'both'
 }
 
@@ -514,10 +535,10 @@ function parseSkillGroups(skillNodes: XmlNode[], lookup?: GameDataLookup): Poe2P
   const groups: Poe2PlannerSkillGroupRaw[] = []
 
   for (const skill of skillNodes) {
+    if (skill.attrs.removed === 'true') continue
     const enabled = skill.attrs.enabled !== 'false'
     const label = skill.attrs.label?.trim() || undefined
-    const slot = skill.attrs.slot?.trim() || undefined
-    const weaponSet = weaponSetFromSlot(slot, label)
+    const weaponSet = skillWeaponSet(skill.attrs)
     const gemNodes = findChildren(skill, 'Gem')
     if (gemNodes.length === 0) continue
 
@@ -525,31 +546,19 @@ function parseSkillGroups(skillNodes: XmlNode[], lookup?: GameDataLookup): Poe2P
     const supports: Poe2PlannerSkillGemEntryRaw[] = []
 
     for (const g of gemNodes) {
-      const entry = resolvePobGemEntry(g, lookup)
-      if (!entry) continue
-      if (inferSupportGem(g, lookup)) supports.push(entry)
-      else actives.push(entry)
+      const gem = resolvePobGemEntry(g, lookup)
+      if (!gem) continue
+      if (gem.support) supports.push(gem.entry)
+      else actives.push(gem.entry)
     }
 
-    if (actives.length === 0) continue
-
-    if (actives.length === 1) {
+    for (const active of actives) {
       groups.push({
-        gems: [actives[0], ...supports],
+        gems: [active, ...supports],
         weaponSet,
-        enabled,
+        enabled: enabled && active.enabled !== false,
         ...(label ? { note: label } : {})
       })
-    } else {
-      // Multiple active gems in a single PoB group (e.g. auras or multi-skill link)
-      for (const act of actives) {
-        groups.push({
-          gems: [act, ...supports],
-          weaponSet,
-          enabled,
-          ...(label ? { note: label } : {})
-        })
-      }
     }
   }
 
@@ -578,13 +587,15 @@ function parseSkills(skillsNode: XmlNode | undefined, lookup?: GameDataLookup): 
     }
   }
 
-  const activeSetIdx = Number.parseInt(skillsNode.attrs.activeSkillSet ?? '1', 10)
-  const chosenStep =
-    Number.isFinite(activeSetIdx) && activeSetIdx >= 1 && activeSetIdx <= steps.length
-      ? steps[activeSetIdx - 1]
-      : steps[0]
-
-  const totalGroups = (chosenStep?.skills ?? []).filter((g) => g.enabled !== false).length
+  // PoB saves an ID, which need not match the order after rearranging sets.
+  // The sheet defaults to the first step for unlabelled alternatives.
+  const activeId = skillsNode.attrs.activeSkillSet?.trim()
+  if (activeId) {
+    const byId = skillSets.findIndex((s) => s.attrs.id?.trim() === activeId)
+    const index = byId >= 0 ? byId : Number(activeId) - 1
+    if (index > 0 && steps[index]) steps.unshift(...steps.splice(index, 1))
+  }
+  const totalGroups = (steps[0]?.skills ?? []).filter((g) => g.enabled !== false).length
   return { steps, totalGroups }
 }
 
@@ -932,6 +943,9 @@ export function parsePob2Xml(
   const treeNode = findChild(pobNode, 'Tree')
   const skillsNode = findChild(pobNode, 'Skills')
   const itemsNode = findChild(pobNode, 'Items')
+  if (!buildNode && !treeNode && !skillsNode && !itemsNode) {
+    throw new Error('No build, tree, skills, or items found in this PoB2 XML.')
+  }
 
   const rawClass = buildNode?.attrs.className?.trim()
   const rawAsc = buildNode?.attrs.ascendClassName?.trim()
@@ -973,7 +987,9 @@ export function parsePob2Xml(
   const profiles: Poe2PlannerVariant[] =
     specs.length > 0
       ? specs.map((spec) => {
-          const specAsc = spec.ascendancy && spec.ascendancy.toLowerCase() !== 'none' ? spec.ascendancy : ascendancy
+          const specInfo = opts?.lookup?.ascendancyLabel(spec.ascendancy) ?? resolvePoe2Ascendancy(spec.ascendancy)
+          const specAsc = specInfo.ascendancy ??
+            (spec.ascendancy && spec.ascendancy.toLowerCase() !== 'none' ? spec.ascendancy : ascendancy)
           const passiveVar: Poe2PlannerPassiveVariantRaw = {
             name: spec.title,
             history: spec.history,
@@ -982,7 +998,7 @@ export function parsePob2Xml(
           }
           return {
             name: spec.title,
-            class: className,
+            class: specInfo.ascendancy ? specInfo.className : className,
             ascendancy: specAsc,
             level,
             passives: { variants: [passiveVar], active: 0 },

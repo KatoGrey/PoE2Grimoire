@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { campaignRewards, formatElapsed, rewardsForZone, type JourneySnapshot } from '@shared/journey'
+import { recent } from '@shared/deal-math'
 import {
   buildExaltedRatesMap,
   formatExAmount,
+  lootLeague,
   resolveDropUnitEx,
+  SESSION_LOOT_LIMIT,
+  sessionLootPrices,
   summarizeSessionLoot,
   type SessionLootDrop
 } from '@shared/session-loot'
@@ -77,6 +81,43 @@ function StreamLevel({ level }: { level: number }) {
   )
 }
 
+function ClearLoot({ count, newRun = false, running = false }: {
+  count: number
+  newRun?: boolean
+  running?: boolean
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const action = newRun ? (running || count ? 'New run' : 'Start timer') : 'Clear'
+  const title = newRun
+    ? 'Clear run stats and this character’s loot, then start the timer. Keep reward checks.'
+    : 'Clear this character’s loot. Keep the run timer and visits.'
+  const clear = async () => {
+    setConfirm(false)
+    setFailed(false)
+    try {
+      if (newRun) await poe2.invoke('journey:reset')
+      else await poe2.invoke('journey:clearDrops')
+    } catch {
+      setFailed(true)
+    }
+  }
+  return (
+    <div className="jr-actions">
+      {confirm ? <>
+        <span className="jr-note">Clear {count} loot {count === 1 ? 'entry' : 'entries'}{newRun ? ' and restart the run' : ''}?</span>
+        <button type="button" className="btn btn-sm btn-primary" onClick={clear}>Confirm</button>
+        <button type="button" className="btn btn-sm" onClick={() => setConfirm(false)}>Cancel</button>
+      </> : (
+        <button type="button" className="btn btn-sm" title={title} onClick={() => count ? setConfirm(true) : void clear()}>
+          {action}
+        </button>
+      )}
+      {failed && <span role="alert">Couldn’t reset. Try again.</span>}
+    </div>
+  )
+}
+
 function Session({ state }: { state: AppState }) {
   const [error, setError] = useState(false)
   const { enabled, path } = state.settings.journey
@@ -116,11 +157,9 @@ function Session({ state }: { state: AppState }) {
           <span className="jr-tag" role="status">
             GeForce NOW · Local tracking paused
           </span>
-          {pinned && (
-            <button className="btn btn-sm" onClick={() => void togglePin()}>
-              Unpin from HUD
-            </button>
-          )}
+          <button className="btn btn-sm" aria-pressed={pinned} onClick={() => void togglePin()}>
+            {pinned ? 'Unpin from HUD' : 'Pin to HUD'}
+          </button>
         </div>
         <h2>Campaign progress</h2>
         <p className="jr-note">
@@ -182,13 +221,7 @@ function Session({ state }: { state: AppState }) {
             </div>
           </dl>
           <div className="jr-actions">
-            <button
-              className="btn btn-sm"
-              title="Clear run stats and start the timer. Keep reward checks."
-              onClick={() => void poe2.invoke('journey:reset')}
-            >
-              {run.startedAt ? 'New run' : 'Start timer'}
-            </button>
+            <ClearLoot key={state.sessionLoot?.at(-1)?.id} count={state.sessionLoot?.length ?? 0} newRun running={!!run.startedAt} />
             {run.level && run.level !== state.character.level && (
               <button
                 className="btn btn-sm"
@@ -211,11 +244,9 @@ function Session({ state }: { state: AppState }) {
         </p>
       )}
       <div className="jr-actions">
-        {(live || pinned) && (
-          <button className="btn btn-sm" aria-pressed={pinned} onClick={() => void togglePin()}>
-            {pinned ? 'Unpin from HUD' : 'Pin to HUD'}
-          </button>
-        )}
+        <button className="btn btn-sm" aria-pressed={pinned} onClick={() => void togglePin()}>
+          {pinned ? 'Unpin from HUD' : 'Pin to HUD'}
+        </button>
         <button className="btn btn-sm" onClick={choose} title={path || 'Path of Exile 2 / logs / Client.txt'}>
           {enabled ? 'Choose Client.txt' : 'Choose log & enable'}
         </button>
@@ -377,23 +408,21 @@ function SessionLootCard({
   drops: SessionLootDrop[]
   run?: JourneySnapshot
 }) {
-  const league =
-    state.settings.inlay.league || state.ee2.config?.leagueId || state.character.league || 'Standard'
-  const { data: economy } = useRates(league, true, 'Currency')
-  const rates = useMemo(() => buildExaltedRatesMap(economy), [economy])
+  const league = lootLeague(state)
+  const { data: economy, error } = useRates(league, true, 'Currency')
+  const current = recent(economy, league) ? economy : undefined
+  const rates = useMemo(() => buildExaltedRatesMap(current, league), [current, league])
+  const prices = useMemo(() => sessionLootPrices(rates), [rates])
 
   const [now, setNow] = useState(Date.now)
   const [customName, setCustomName] = useState('')
   const [customCount, setCustomCount] = useState('1')
   const [customEx, setCustomEx] = useState('')
+  const [failed, setFailed] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const full = drops.length >= SESSION_LOOT_LIMIT
 
-  const startedAt = useMemo(() => {
-    if (run?.startedAt) return run.startedAt
-    if (drops.length === 0) return undefined
-    let earliest = drops[0].at
-    for (const d of drops) if (d.at < earliest) earliest = d.at
-    return earliest
-  }, [run?.startedAt, drops])
+  const startedAt = run?.startedAt ?? drops[0]?.at
 
   useEffect(() => {
     if (!startedAt && drops.length === 0) return
@@ -407,26 +436,29 @@ function SessionLootCard({
     [drops, startedAt, now, run?.visits, rates]
   )
 
-  const logQuick = (name: string): void => {
-    const unitEx = resolveDropUnitEx({ name }, rates)
-    void poe2.invoke('journey:logDrop', name, 1, unitEx > 0 ? unitEx : undefined)
+  const priced = !summary.unpricedCount || summary.dropCount > summary.unpricedCount
+  const log = async (name: string, count = 1, manual?: number) => {
+    if (full || saving) return false
+    setSaving(true)
+    setFailed(false)
+    try {
+      const live = recent(current, league) ? rates : {}
+      const unitEx = manual ?? (resolveDropUnitEx({ name }, live) || undefined)
+      await poe2.invoke('journey:logDrop', name, count, unitEx)
+      return true
+    } catch {
+      setFailed(true)
+      return false
+    } finally {
+      setSaving(false)
+    }
   }
 
-  const submitCustom = (e: React.FormEvent): void => {
+  const submitCustom = async (e: React.FormEvent) => {
     e.preventDefault()
     const clean = customName.trim()
     if (!clean) return
-    const qty = Number(customCount)
-    const count = Number.isFinite(qty) && qty > 0 ? qty : 1
-    const rawEx = customEx.trim() ? Number(customEx) : undefined
-    const unitEx =
-      rawEx !== undefined && Number.isFinite(rawEx) && rawEx >= 0
-        ? rawEx
-        : (() => {
-            const live = resolveDropUnitEx({ name: clean }, rates)
-            return live > 0 ? live : undefined
-          })()
-    void poe2.invoke('journey:logDrop', clean, count, unitEx)
+    if (!await log(clean, Number(customCount), customEx.trim() ? Number(customEx) : undefined)) return
     setCustomName('')
     setCustomCount('1')
     setCustomEx('')
@@ -438,52 +470,54 @@ function SessionLootCard({
         <div>
           <span className="jr-tag">Session Loot &amp; Pace</span>
           <div className="jr-note" style={{ fontSize: '0.82em' }}>
-            {league}
+            {state.character.name.trim() && `${state.character.name.trim()} · `}{league}
             {rates['Divine Orb'] ? ` · 1 Div ≈ ${formatExAmount(rates['Divine Orb'])} ex` : ''}
           </div>
         </div>
-        {drops.length > 0 && (
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={() => void poe2.invoke('journey:clearDrops')}
-          >
-            Clear
-          </button>
-        )}
+        {drops.length > 0 && <ClearLoot key={drops.at(-1)?.id} count={drops.length} />}
       </div>
 
       <dl className="jr-stats jr-loot-stats">
         <div>
           <dt>Total</dt>
           <dd>
-            {formatExAmount(summary.totalExalted)} ex
-            {summary.totalDivine !== undefined && (
+            {priced ? `${formatExAmount(summary.totalExalted)} ex` : '—'}
+            {priced && summary.totalDivine !== undefined && (
               <small className="jr-sub-dd">{formatExAmount(summary.totalDivine)} div</small>
             )}
           </dd>
         </div>
         <div>
           <dt>Ex / hr</dt>
-          <dd>{summary.exaltedPerHour !== undefined ? formatExAmount(summary.exaltedPerHour) : '—'}</dd>
+          <dd>{priced && summary.exaltedPerHour !== undefined ? formatExAmount(summary.exaltedPerHour) : '—'}</dd>
         </div>
         <div>
           <dt>Div / hr</dt>
-          <dd>{summary.divinePerHour !== undefined ? formatExAmount(summary.divinePerHour) : '—'}</dd>
+          <dd>{priced && summary.divinePerHour !== undefined ? formatExAmount(summary.divinePerHour) : '—'}</dd>
         </div>
         <div>
           <dt>Ex / zone</dt>
-          <dd>{summary.exaltedPerZone !== undefined ? formatExAmount(summary.exaltedPerZone) : '—'}</dd>
+          <dd>{priced && summary.exaltedPerZone !== undefined ? formatExAmount(summary.exaltedPerZone) : '—'}</dd>
         </div>
       </dl>
 
+      {drops.length > 0 && (
+        <p className="jr-note">
+          {current ? 'Current currency rates and saved values' : error || economy ? 'Market unavailable · saved values only' : 'Checking currency rates…'}
+          {summary.unpricedCount > 0 && ` · ${summary.unpricedCount} unpriced`}
+          {startedAt && <> · {formatElapsed(now - Math.min(startedAt, drops[0].at))} elapsed</>}
+        </p>
+      )}
+      {full && <p role="status">Loot log full at {SESSION_LOOT_LIMIT} entries. Remove a drop or clear this log.</p>}
+      {failed && <p role="alert">Couldn’t update loot. Check the quantity, price and available log space.</p>}
       <div className="jr-quick-loot">
         {QUICK_CURRENCIES.map((c) => (
           <button
             key={c.name}
             type="button"
             className="btn btn-sm"
-            onClick={() => logQuick(c.name)}
+            disabled={full || saving}
+            onClick={() => void log(c.name)}
           >
             {c.label}
           </button>
@@ -505,6 +539,7 @@ function SessionLootCard({
           className="field-input jr-loot-num"
           min={1}
           max={100000}
+          required
           value={customCount}
           onChange={(e) => setCustomCount(e.target.value)}
           aria-label="Drop count"
@@ -519,9 +554,9 @@ function SessionLootCard({
           value={customEx}
           onChange={(e) => setCustomEx(e.target.value)}
           aria-label="Unit value in Exalted Orbs"
-          title="Optional Exalted value per item"
+          title="Exalted value per item when no current currency price is available"
         />
-        <button type="submit" className="btn btn-sm btn-primary" disabled={!customName.trim()}>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={full || saving || !customName.trim()}>
           + Log
         </button>
       </form>
@@ -539,9 +574,8 @@ function SessionLootCard({
 
       {drops.length > 0 ? (
         <div className="jr-loot-log">
-          {[...drops].reverse().slice(0, 20).map((d) => {
-            const unitEx = resolveDropUnitEx(d, rates)
-            const totalEx = unitEx * d.count
+          {[...drops].reverse().map((d) => {
+            const unitEx = prices.unitEx(d)
             return (
               <div key={d.id} className="jr-loot-row">
                 <span className="jr-loot-name">
@@ -549,13 +583,16 @@ function SessionLootCard({
                   {d.zone && <small> · {d.zone}</small>}
                 </span>
                 <span className="jr-loot-val">
-                  {totalEx > 0 ? `${formatExAmount(totalEx)} ex` : '—'}
+                  {unitEx !== undefined ? `${formatExAmount(unitEx * d.count)} ex` : '—'}
                 </span>
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost jr-loot-del"
                   aria-label={`Remove ${d.name}`}
-                  onClick={() => void poe2.invoke('journey:removeDrop', d.id)}
+                  onClick={() => {
+                    setFailed(false)
+                    void poe2.invoke('journey:removeDrop', d.id).catch(() => setFailed(true))
+                  }}
                 >
                   ×
                 </button>
@@ -565,7 +602,7 @@ function SessionLootCard({
         </div>
       ) : (
         <p className="jr-note">
-          Tap a currency above or click <strong>+ Log drop</strong> on any Ctrl+C / Smart Hover price bubble.
+          Tap a currency or enter a drop above.{!state.settings.geForceNow && <> You can also use <strong>+ Log drop</strong> on a copied item’s Ctrl+C bubble.</>}
         </p>
       )}
     </section>
@@ -582,7 +619,7 @@ export function Journey({ state }: { state: AppState }) {
       <div className="jr-layout">
         <div className="jr-left">
           <Session state={state} />
-          <SessionLootCard state={state} drops={drops} run={run} />
+          <SessionLootCard key={JSON.stringify([lootLeague(state), state.character.name])} state={state} drops={drops} run={run} />
           {run && run.visits > 0 && <Visits run={run} />}
         </div>
         <Rewards

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GearComparison } from './GearComparison'
 import { canEquip, verdictForSlot } from '@shared/gear-comparison'
-import { priceTarget } from '@shared/price'
-import { gearStatus } from '@shared/trade'
-import { buildExaltedRatesMap } from '@shared/session-loot'
+import { copiedStack, priceName, priceTarget } from '@shared/price'
+import { currentQuote, gearStatus } from '@shared/trade'
+import { lootLeague, SESSION_LOOT_LIMIT, type SessionLootDrop } from '@shared/session-loot'
 import { useRates } from '@r/lib/quotes'
 import { Art } from '@r/components/Art'
 import { PricePanel } from '@r/components/PricePanel'
@@ -105,11 +105,72 @@ function findGroupMatch(
   return undefined
 }
 
+/** Only an interactive copy can log a drop. Keep unit conversions on the quoted board. */
+export function bubbleLootDrop(payload: BubblePayload, league: string, now = Date.now()) {
+  const { copied, price } = payload
+  if (payload.source === 'hover' || price?.status === 'loading' || (price && price.league !== league)) return null
+  const quote = currentQuote(price, league, now)
+  const unique = payload.kind === 'equipment' && payload.verdict.item.rarity === 'unique'
+  if (!quote && !unique && copied?.kind !== 'currency') return null
+  if (copied?.kind === 'currency' && !priceTarget(copied)) return null
+  const name = (copied ? priceName(copied) : payload.kind === 'equipment'
+    ? payload.verdict.item.name || payload.verdict.item.baseType
+    : payload.kind === 'inlay' ? payload.hint.name : price?.name)?.trim()
+  if (!name) return null
+  const stack = copied && copiedStack(copied)
+  if (copied && /^Stack Size:/im.test(copied.raw) && !stack) return null
+  const count = stack ?? price?.stack ?? 1
+  if (!Number.isSafeInteger(count) || count < 1 || count > 100_000) return null
+
+  let unitPriceEx: number | undefined
+  if (quote && quote.low === quote.high && quote.unit.trim()) {
+    const ex = quote.unit === 'exalted' ? quote : price?.equivalents?.find((r) => r.unit === 'exalted')
+    if (ex && ex.low === ex.high && ex.low > 0 && Number.isFinite(ex.low)) unitPriceEx = ex.low
+  }
+  return { name, count, unitPriceEx }
+}
+
+function LogDropButton({ payload, league, drops }: {
+  payload: BubblePayload
+  league: string
+  drops: SessionLootDrop[]
+}) {
+  const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed'>('idle')
+  if (!bubbleLootDrop(payload, league)) return null
+  const full = drops.length >= SESSION_LOOT_LIMIT
+  const log = async () => {
+    const drop = bubbleLootDrop(payload, league)
+    if (!drop || full || status === 'pending' || status === 'saved') return
+    setStatus('pending')
+    try {
+      const next = await poe2.invoke('journey:logDrop', drop.name, drop.count, drop.unitPriceEx)
+      const added = next.at(-1)
+      setStatus(added && !drops.some((prior) => prior.id === added.id) ? 'saved' : 'failed')
+    } catch {
+      setStatus('failed')
+    }
+  }
+  return (
+    <div className="bubble-price-actions">
+      <button
+        type="button"
+        className={`btn btn-sm ${status === 'saved' ? 'btn-equipped' : ''}`}
+        onMouseDown={(e) => e.preventDefault()}
+        disabled={full || status === 'pending' || status === 'saved'}
+        onClick={log}
+        title="Log this drop in Journey"
+      >
+        {status === 'saved' ? 'Logged ✓' : full ? 'Loot log full' : status === 'pending' ? 'Saving…' : '+ Log drop'}
+      </button>
+      {status === 'failed' && <span role="alert">Couldn’t log drop. Check Journey.</span>}
+    </div>
+  )
+}
+
 export function Bubble() {
   const appState = useAppState()
   const [payload, setPayload] = useState<BubblePayload | null>(null)
-  const [loggedBubbleId, setLoggedBubbleId] = useState<string | null>(null)
-  const {data: rates} = useRates(payload?.price?.league ?? '', !!payload?.price?.league &&
+  const {data: rates} = useRates(payload?.price?.league ?? '', !!payload?.price?.league && payload.source !== 'hover' &&
     !!appState?.settings.inlay.prices && (payload.kind === 'inlay' || payload.copied?.kind === 'equipment'))
   const hasDirectUpdateRef = useRef(false)
   const frameRef = useRef<HTMLDivElement | null>(null)
@@ -222,46 +283,6 @@ export function Bubble() {
     )
   }
 
-  const loggableDrop = useMemo(() => {
-    if (!payload) return null
-    const isCurrencyOrPricedInlay =
-      payload.kind === 'inlay' && (Boolean(payload.price) || payload.copied?.kind === 'currency')
-    const isUniqueOrPricedEquip =
-      payload.kind === 'equipment' &&
-      (payload.verdict.item.rarity === 'unique' || Boolean(payload.price))
-    if (!isCurrencyOrPricedInlay && !isUniqueOrPricedEquip) return null
-
-    const name =
-      payload.kind === 'equipment'
-        ? (payload.verdict.item.name || payload.verdict.item.baseType).trim()
-        : payload.hint.name.trim()
-    if (!name) return null
-
-    const count =
-      payload.price?.stack ??
-      (payload.copied?.kind === 'currency' && payload.copied.stackSize ? payload.copied.stackSize : 1)
-
-    let unitPriceEx: number | undefined
-    const ratesMap = buildExaltedRatesMap(rates)
-    if (payload.price?.status === 'quoted' && payload.price.low !== undefined) {
-      const unit = (payload.price.unit ?? '').trim().toLowerCase()
-      if (!unit || unit.includes('exalt')) {
-        unitPriceEx = payload.price.low
-      } else if (unit.includes('divine') && ratesMap['Divine Orb']) {
-        unitPriceEx = payload.price.low * ratesMap['Divine Orb']
-      } else if (unit.includes('chaos') && ratesMap['Chaos Orb']) {
-        unitPriceEx = payload.price.low * ratesMap['Chaos Orb']
-      }
-    }
-    return { name, count, unitPriceEx }
-  }, [payload, rates])
-
-  const handleLogDrop = (): void => {
-    if (!payload || !loggableDrop || loggedBubbleId === payload.id) return
-    setLoggedBubbleId(payload.id)
-    void poe2.invoke('journey:logDrop', loggableDrop.name, loggableDrop.count, loggableDrop.unitPriceEx)
-  }
-
   if (!payload) return null
 
   const sourceTag =
@@ -305,39 +326,14 @@ export function Bubble() {
         </div>)}
         {payload.hint.detail && <div className="glance-detail">{payload.hint.detail}</div>}
       </div>}
-      {payload.price && (payload.source==='hover'?<PriceLine price={payload.price}/>:<>
+      {payload.source === 'hover' ? payload.price && <PriceLine price={payload.price}/> : <>
         <CopiedPrice payload={payload} />
-        {loggableDrop && (
-          <div className="bubble-price-actions">
-            <button
-              type="button"
-              className={`btn btn-sm ${loggedBubbleId === payload.id ? 'btn-equipped' : ''}`}
-              onMouseDown={(e) => e.preventDefault()}
-              disabled={loggedBubbleId === payload.id}
-              onClick={handleLogDrop}
-              title="Log this drop to your Journey Session Loot tracker"
-            >
-              {loggedBubbleId === payload.id ? 'Logged ✓' : '+ Log drop'}
-            </button>
-          </div>
-        )}
-        <RecentOffers check={payload} history={appState?.recentChecks??[]} snapshot={rates}/>
-        <ComparisonSummary check={payload} league={payload.price.league}/>
-      </>)}
-      {loggableDrop && (!payload.price || payload.source === 'hover') && (
-        <div className="bubble-price-actions">
-          <button
-            type="button"
-            className={`btn btn-sm ${loggedBubbleId === payload.id ? 'btn-equipped' : ''}`}
-            onMouseDown={(e) => e.preventDefault()}
-            disabled={loggedBubbleId === payload.id}
-            onClick={handleLogDrop}
-            title="Log this drop to your Journey Session Loot tracker"
-          >
-            {loggedBubbleId === payload.id ? 'Logged ✓' : '+ Log drop'}
-          </button>
-        </div>
-      )}
+        {appState && <LogDropButton payload={payload} league={lootLeague(appState)} drops={appState.sessionLoot ?? []} />}
+        {payload.price && <>
+          <RecentOffers check={payload} history={appState?.recentChecks??[]} snapshot={rates}/>
+          <ComparisonSummary check={payload} league={payload.price.league}/>
+        </>}
+      </>}
       {payload.kind === 'equipment' && (
         <EquipmentBubbleBody
           icon={payload.icon}
@@ -374,15 +370,14 @@ export function Bubble() {
 /* Equipment Verdict Body                                              */
 /* ================================================================== */
 
-function PriceLine({price}: {price: NonNullable<BubblePayload['price']>}) {
+export function PriceLine({price}: {price: NonNullable<BubblePayload['price']>}) {
   const amount=(v:number)=>v.toLocaleString(undefined,{maximumSignificantDigits:4})
-  const stack=price.stack ?? 1
-  const quoted=price.status==='quoted' && price.low!==undefined
+  const quoted = currentQuote(price, price.league, Date.now())
   return <div className="glance-market">
     <div className="market-caption"><span>poe.ninja · {price.league}</span><span>{quoted?'Estimate':''}</span></div>
     <strong>{!quoted ? (price.status==='loading'?'Checking prices…':price.status==='unavailable'?'Market unavailable':'No quote in this league') :
-      <>{amount(price.low!)}{price.high!==price.low && price.high!==undefined ? ' – '+amount(price.high):''} {price.unit}</>}</strong>
-    {quoted && stack>1 && <div>Stack of {stack} · {amount(price.low!*stack)} {price.unit}</div>}
+      <>{amount(quoted.low)}{quoted.high !== quoted.low ? ' – '+amount(quoted.high):''} {quoted.unit}</>}</strong>
+    {quoted && quoted.count>1 && <div>Stack of {quoted.count} · {amount(quoted.totalLow)} {quoted.unit}</div>}
   </div>
 }
 

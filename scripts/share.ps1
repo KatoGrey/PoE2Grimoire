@@ -9,6 +9,17 @@ $installer = "PoE2Grimoire-Setup-$version.exe"
 $checksum = "SHA256-$version.txt"
 $source = Join-Path $dist $installer
 $zip = Join-Path $dist "PoE2Grimoire-$version-Windows.zip"
+$unpacked = Join-Path $dist 'win-unpacked'
+$executable = Join-Path $unpacked 'PoE2Grimoire.exe'
+if ((Get-Item -LiteralPath $executable).VersionInfo.ProductVersion -ne "$version.0") {
+  throw "Rebuild the Windows release for $version before sharing."
+}
+foreach ($required in @('app.asar', 'live\TooltipReader.exe', 'live\noactivate64.dll', 'licenses\PoE2Grimoire.txt', 'licenses\OFL-Cinzel.txt', 'licenses\OFL-AlegreyaSans.txt')) {
+  $path = Join-Path (Join-Path $unpacked 'resources') $required
+  if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+    throw "Missing packaged file $required"
+  }
+}
 $installerHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
 "$installerHash  $installer" | Set-Content -LiteralPath (Join-Path $dist $checksum) -Encoding ASCII
 $files = [ordered]@{
@@ -40,4 +51,8 @@ try {
   }
 } finally { $archive.Dispose() }
 Move-Item -LiteralPath $temp -Destination $zip -Force
-Get-FileHash -LiteralPath $zip -Algorithm SHA256 | Format-List
+$zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+@("$installerHash  $installer", "$zipHash  $([IO.Path]::GetFileName($zip))") |
+  Set-Content -LiteralPath (Join-Path $dist $checksum) -Encoding Ascii
+Write-Output "Verified $zip"
+Get-Content -LiteralPath (Join-Path $dist $checksum)

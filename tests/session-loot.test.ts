@@ -1,19 +1,193 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { EconomyResponse } from '@shared/economy'
+import { marketLifetime, type EconomyResponse } from '@shared/economy'
+import type { BubblePayload } from '@shared/poe2-types'
 import {
   buildExaltedRatesMap,
+  clearSessionLoot,
   formatLootPace,
+  sanitizeSessionLoot,
+  scopedSessionLoot,
   summarizeSessionLoot,
+  tagLegacyLoot,
   type SessionLootDrop
 } from '@shared/session-loot'
 import { getBridge } from '@r/lib/bridge'
+import { bubbleLootDrop, PriceLine } from '@r/hud/Bubble'
+import { JourneyPin } from '@r/hud/Hud'
 import { Journey } from '@r/views/Journey'
 
 const BASE_TIME = 1_750_000_000_000
 
+const board: EconomyResponse = {
+  league: 'Standard', type: 'Currency', status: 'cached', fetched: BASE_TIME,
+  leagues: ['Standard'], unit: 'exalted', rates: { exalted: 1, divine: 0.005 },
+  rows: [{ id: 'divine', name: 'Divine Orb', price: 200, samples: [] }]
+}
+const drop: SessionLootDrop = { id: '1', name: 'Divine Orb', count: 2, unitPriceEx: 150, at: BASE_TIME }
+
+describe('session loot prices', () => {
+  it.each([
+    ['expired', { fetched: BASE_TIME - marketLifetime }],
+    ['future', { fetched: BASE_TIME + 1 }],
+    ['missing fetch time', { fetched: undefined }],
+    ['stale', { status: 'stale' }],
+    ['another league', { league: 'Hardcore' }],
+    ['another category', { type: 'Essences' }]
+  ] as const)('keeps recorded values for a board that is %s', (_, patch) => {
+    const rates = buildExaltedRatesMap({ ...board, ...patch }, 'Standard', BASE_TIME)
+    expect(rates).toEqual({ 'Exalted Orb': 1 })
+    expect(summarizeSessionLoot([drop], BASE_TIME, BASE_TIME + 60_000, 1, rates).totalExalted).toBe(300)
+  })
+
+  it('rejects ambiguous or untraded rows even when a core rate is present', () => {
+    const row = board.rows[0]
+    for (const rows of [
+      [row, { ...row, price: 800 }],
+      [{ ...row, ambiguous: true }],
+      [{ ...row, volume: 0 }],
+      [{ ...row, variant: 'other' }],
+      [{ ...row, corrupted: true }]
+    ]) {
+      expect(buildExaltedRatesMap({ ...board, rows }, 'Standard', BASE_TIME)['Divine Orb']).toBeUndefined()
+    }
+  })
+
+  it('derives the Exalted denominator from an observed row when the core rate is absent', () => {
+    const rates = buildExaltedRatesMap({
+      ...board, unit: 'chaos', rates: { chaos: 1 },
+      rows: [
+        { id: 'exalted', name: 'Exalted Orb', price: 4, samples: [] },
+        { id: 'divine', name: 'Divine Orb', price: 800, samples: [] }
+      ]
+    }, 'Standard', BASE_TIME)
+    expect(rates).toEqual({ 'Exalted Orb': 1, 'Divine Orb': 200, 'Chaos Orb': 0.25 })
+  })
+})
+
+describe('logging a copied item', () => {
+  const payload: BubblePayload = {
+    id: 'check', at: BASE_TIME, side: 'left', kind: 'inlay', source: 'ctrl-c',
+    hint: { name: 'Divine Orb', caption: 'Currency' },
+    copied: { kind: 'currency', name: 'Divine Orb', itemClass: 'Currency', raw: 'Divine Orb\nStack Size: 2/10', stackSize: 2 },
+    price: {
+      league: 'Standard', status: 'quoted', stack: 2, unit: 'chaos', low: 800, fetched: BASE_TIME,
+      equivalents: [{ unit: 'exalted', low: 200, high: 200 }]
+    }
+  }
+
+  it('only offers logging on an interactive check for the current league', () => {
+    expect(bubbleLootDrop({ ...payload, source: 'hover' }, 'Standard', BASE_TIME)).toBeNull()
+    expect(bubbleLootDrop(payload, 'Hardcore', BASE_TIME)).toBeNull()
+    expect(bubbleLootDrop(payload, 'Standard', BASE_TIME)).toEqual({
+      name: 'Divine Orb', count: 2, unitPriceEx: 200
+    })
+  })
+
+  it('does not save an expired, unlabelled, or range estimate as a unit price', () => {
+    for (const change of [
+      { unit: '' }, { high: 1000 }, { fetched: BASE_TIME - marketLifetime }, { snapshot: 'stale' as const }
+    ]) {
+      const current = { ...payload, price: { ...payload.price!, ...change } }
+      expect(bubbleLootDrop(current, 'Standard', BASE_TIME)?.unitPriceEx).toBeUndefined()
+    }
+  })
+
+  it('omits an estimate from Smart Hover when its unit is missing', () => {
+    const line = renderToStaticMarkup(createElement(PriceLine, { price: {
+      ...payload.price!, fetched: Date.now(), unit: ''
+    } }))
+    expect(line).not.toContain('800')
+    expect(line).not.toContain('Estimate')
+  })
+
+  it('will not log an invalid copied stack as a single orb', () => {
+    const copied = { kind: 'currency' as const, name: 'Divine Orb', itemClass: 'Currency', raw: 'Stack Size: 13/10' }
+    expect(bubbleLootDrop({ ...payload, copied, price: undefined }, 'Standard', BASE_TIME)).toBeNull()
+  })
+})
+
+describe('saved session loot', () => {
+  const second = { ...drop, id: '2', league: 'Hardcore', character: 'Ranger' }
+  const third = { ...drop, id: '3', league: 'Standard', character: 'Monk' }
+
+  it('migrates legacy drops only once and clears the active character and league independently', () => {
+    const initial = tagLegacyLoot([drop, second, third], 'Standard', 'Ranger')
+    const restored = tagLegacyLoot(sanitizeSessionLoot(initial), 'Hardcore', 'Monk')
+    expect(scopedSessionLoot(restored, 'Standard', ' Ranger ').map(d => d.id)).toEqual(['1'])
+    expect(scopedSessionLoot(restored, 'Hardcore', 'Monk')).toEqual([])
+    expect(clearSessionLoot(restored, 'Standard', 'Ranger')).toEqual([second, third])
+  })
+
+  it('keeps other characters when one reaches the 500-entry limit', () => {
+    const list = [third, ...Array.from({ length: 500 }, (_, i) => ({ ...second, id: 'item-' + i }))]
+    expect(sanitizeSessionLoot(list)).toEqual(list)
+  })
+
+  it('rejects bad stack counts and malformed times instead of manufacturing a new session', () => {
+    expect(sanitizeSessionLoot([
+      { ...drop, count: 0.5 }, { ...drop, count: 100_001 }, { ...drop, at: Infinity }, { ...drop, at: -1 }
+    ])).toEqual([])
+  })
+})
+
 describe('summarizeSessionLoot', () => {
+  it('labels saved prices and the league on the HUD while offline', () => {
+    const html = renderToStaticMarkup(createElement(JourneyPin, {
+      league: 'Standard', sessionLoot: [{ ...drop, at: Date.now() - 3_600_000 }]
+    }))
+    expect(html).toContain('Standard')
+    expect(html).toContain('Saved prices')
+    expect(html).toContain('+300 ex · 300 ex/hr')
+  })
+
+  it('allows manual tracking from a HUD pin with no log connection', () => {
+    const html = renderToStaticMarkup(createElement(JourneyPin, { league: 'Standard', sessionLoot: [] }))
+    expect(html).toContain('Log drops in Journey')
+    expect(html).not.toContain('Client.txt')
+  })
+
+  it('does not divide persisted loot by the shorter time and visits of a restarted tracker', () => {
+    const summary = summarizeSessionLoot([drop], BASE_TIME + 3_540_000, BASE_TIME + 3_600_000, 1, {})
+    expect(summary.exaltedPerHour).toBe(300)
+    expect(summary.exaltedPerZone).toBeUndefined()
+  })
+
+  it('flags incomplete totals when values are unknown', () => {
+    const summary = summarizeSessionLoot([{ ...drop, unitPriceEx: undefined }], BASE_TIME, BASE_TIME + 60_000, 1, {})
+    expect(formatLootPace(summary)).toContain('2 unpriced')
+    expect(formatLootPace(summary)).not.toContain('+0 ex')
+  })
+
+  it('distinguishes an explicitly zero-valued item from an unpriced item in the log', async () => {
+    const state = await getBridge().invoke('state:get')
+    const html = renderToStaticMarkup(createElement(Journey, { state: {
+      ...state, sessionLoot: [
+        { ...drop, name: 'Low roll', unitPriceEx: 0 },
+        { ...drop, id: '2', name: 'Unknown roll', unitPriceEx: undefined }
+      ]
+    } }))
+    expect(html).toContain('2 unpriced')
+    expect(html).toMatch(/Low roll<\/span><span class="jr-loot-val">0 ex/)
+    expect(html).toMatch(/Unknown roll<\/span><span class="jr-loot-val">—/)
+  })
+
+  it('reviews all recorded drops and warns that starting a run clears them', async () => {
+    const state = await getBridge().invoke('state:get')
+    const drops = [drop, ...Array.from({ length: 20 }, (_, i) => ({
+      ...drop, id: String(i + 2), name: 'Vaal Orb', unitPriceEx: undefined
+    }))]
+    const html = renderToStaticMarkup(createElement(Journey, { state: {
+      ...state, settings: { ...state.settings, journey: { enabled: true, path: '' } },
+      journey: { status: 'watching', deaths: 0, visits: 0, zoneDeaths: 0, recent: [] },
+      sessionLoot: drops
+    } }))
+    expect(html).toContain('Remove Divine Orb')
+    expect(html).toContain('40 unpriced')
+    expect(html).toMatch(/title="[^"]*clear[^"]*loot/i)
+  })
+
   it('re-evaluates drops against live rates, converts Divine/Exalted, and computes hourly & per-zone pace', () => {
     const drops: SessionLootDrop[] = [
       { id: '1', name: 'Divine Orb', count: 1, unitPriceEx: 150, at: BASE_TIME + 10_000, zone: 'Breachstone' },
@@ -91,6 +265,7 @@ describe('summarizeSessionLoot', () => {
       league: 'Standard',
       type: 'Currency',
       status: 'fresh',
+      fetched: Date.now(),
       leagues: ['Standard'],
       unit: 'exalted',
       rates: { exalted: 1, divine: 0.005, chaos: 0.25 },
@@ -109,6 +284,7 @@ describe('summarizeSessionLoot', () => {
       league: 'Standard',
       type: 'Currency',
       status: 'fresh',
+      fetched: Date.now(),
       leagues: ['Standard'],
       unit: 'chaos',
       rates: { chaos: 1, exalted: 0.25, divine: 0.00125 },
@@ -136,6 +312,24 @@ describe('summarizeSessionLoot', () => {
       map1
     )
     expect(formatLootPace(s2)).toBe('+12 ex')
+  })
+
+  it('offers manual loot tracking with no local log and no click-through hover instructions', async () => {
+    const state = await getBridge().invoke('state:get')
+    const html = renderToStaticMarkup(createElement(Journey, { state: {
+      ...state, settings: { ...state.settings, geForceNow: true }, sessionLoot: []
+    } }))
+    expect(html).not.toContain('Smart Hover')
+    expect(html).toContain('Pin to HUD')
+  })
+
+  it('discloses the log limit before another entry can be lost', async () => {
+    const state = await getBridge().invoke('state:get')
+    const html = renderToStaticMarkup(createElement(Journey, { state: {
+      ...state, sessionLoot: Array.from({ length: 500 }, (_, i) => ({ ...drop, id: String(i) }))
+    } }))
+    expect(html).toContain('500 entries')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>\+1 Divine/)
   })
 
   it('renders the Session Loot & Pace card in Journey with quick-tap buttons and logged drops', async () => {

@@ -4,6 +4,7 @@ import {
   MAX_SHARE_BUNDLE_BYTES,
   createFriendShareBundle,
   parseFriendShareBundle,
+  serializeFriendShareBundle,
   shareBundleSlug
 } from '@shared/share-bundle'
 
@@ -78,6 +79,7 @@ describe('Friend Share Bundle (.poe2grimoire)', () => {
       entry,
       accent: 'storm',
       league: 'Dawn of the Hunt',
+      includeProgress: true,
       appVersion: '0.6.0'
     })
 
@@ -200,5 +202,42 @@ describe('Friend Share Bundle (.poe2grimoire)', () => {
   it('produces clean filename slugs', () => {
     expect(shareBundleSlug('Spark Stormweaver (Lv 92)!')).toBe('spark-stormweaver-lv-92')
     expect(shareBundleSlug('   ')).toBe('poe2-build')
+  })
+})
+
+describe('friend share release regressions', () => {
+  const checkedGear = { '0:Boots': true, '0:Boots:056ab7d40fabb231': true, '1:Ring2': true, '0:Gloves:broken': true }
+  const opts = { entry: makeEntry({ checkedGear }), doc: makeGuideDoc(), appVersion: '0.6.0' }
+  it('exports the selected build without private checklist information by default', () => {
+    const clean = createFriendShareBundle(opts)
+    expect(clean.progress).toEqual({ variant: 1, notes: '', checkedGear: {}, checkedGems: {} })
+    expect(serializeFriendShareBundle(clean)).not.toContain(opts.entry.customName)
+  })
+
+  it('keeps precise target keys, dropping broader duplicates, when sharing progress', () => {
+    const bundle = createFriendShareBundle({ ...opts, includeProgress: true })
+    const result = parseFriendShareBundle(serializeFriendShareBundle(bundle))
+    expect(result.progress.checkedGear).toEqual({ '0:Boots:056ab7d40fabb231': true, '1:Ring2': true })
+    expect(result.progress.notes).toBe(opts.entry.notes)
+  })
+
+  it('removes unrelated outer profile metadata and URL tracking parameters', () => {
+    const doc = makeGuideDoc()
+    doc.url += '?ref=example'
+    const profile = { ...doc.profile!, localSourcePath: 'private-path', data: { ...doc.profile!.data, unsafeLocalPath: 'private-path' } }
+    const body = serializeFriendShareBundle(createFriendShareBundle({ ...opts, doc: { ...doc, profile } }))
+    expect(body).not.toContain('private-path')
+    expect(body).not.toContain('ref=example')
+    expect(parseFriendShareBundle(body).doc.profile?.data.profiles[0].level).toBe(92)
+  })
+
+  it('rejects invalid profile shapes before Library writes and unreadable friend files on export', () => {
+    const bundle = createFriendShareBundle(opts)
+    for (const profiles of [{}, [null], ['bad'], [{ skills: { steps: 'abc' } }]]) {
+      const doc = { ...bundle.doc, profile: { ...opts.doc.profile, data: { profiles } } }
+      expect(() => parseFriendShareBundle(JSON.stringify({ ...bundle, doc }))).toThrow(/build|profile/i)
+    }
+    const large = { ...bundle, progress: { ...bundle.progress, notes: 'Ω'.repeat(2200000) } }
+    expect(() => serializeFriendShareBundle(large)).toThrow(/4 MiB/)
   })
 })

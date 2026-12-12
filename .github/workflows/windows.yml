@@ -1,0 +1,87 @@
+name: Windows release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test and package Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Check version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag must match package.json version v$version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - run: npm ci --no-fund --no-audit
+      - run: node node_modules/electron/install.js
+      - run: npm run typecheck
+      - run: npm test -- --maxWorkers=4
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run dist
+      - run: npm run share
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PoE2Grimoire-${{ steps.version.outputs.version }}-Windows
+          path: |
+            dist/PoE2Grimoire-Setup-*.exe
+            dist/PoE2Grimoire-*-Windows.zip
+            dist/SHA256-*.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  draft:
+    name: Stage a draft for the matching tag
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.Substring(1)
+          $assets = @(
+            "assets/PoE2Grimoire-Setup-$version.exe",
+            "assets/PoE2Grimoire-$version-Windows.zip",
+            "assets/SHA256-$version.txt"
+          )
+          foreach ($asset in $assets) {
+            if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Missing $asset" }
+          }
+          $notes = "docs/releases/$tag.md"
+          if (!(Test-Path -LiteralPath $notes -PathType Leaf)) { throw "Missing $notes" }
+          gh release create $tag --verify-tag --draft --title "PoE2Grimoire $tag" --notes-file $notes @assets

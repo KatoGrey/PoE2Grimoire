@@ -733,6 +733,30 @@ describe('detectDuplicateSupports (Review Focus #5)', () => {
 })
 
 describe('buildPoe2Sheet', () => {
+  it('uses the named support tier for badges and shopping while keeping its separate crafting level', () => {
+    const doc = makeRichGuideDoc()
+    const closeCombat = 'Metadata/Items/Gems/SupportGemCloseCombat'
+    const pierce = 'Metadata/Items/Gems/SupportGemPierceTwo'
+    const lookup = createGameDataLookup({
+      data: {
+        items: {
+          [closeCombat]: { name: 'Close Combat I', skill_gem: { crafting_level: 3 } },
+          [pierce]: { name: 'Pierce II', skill_gem: { crafting_level: 3 } }
+        }
+      }
+    })
+    doc.profile!.data.profiles[1].skills = {
+      steps: [{ skills: [{ gems: ['Spark', pierce] }, { gems: ['Strike', closeCombat] }] }]
+    }
+    const sheet = buildPoe2Sheet(doc, 1, lookup)
+    expect(sheet.skillSteps[0].groups[0].supports[0]).toMatchObject({ name: 'Pierce II', tier: 2, uncutTier: 3 })
+    expect(sheet.skillSteps[0].groups[1].supports[0]).toMatchObject({ name: 'Close Combat I', tier: 1, uncutTier: 3 })
+    expect(sheet.shoppingList.uncutSupportGems).toMatchObject([
+      { name: 'Close Combat I', tier: 1 },
+      { name: 'Pierce II', tier: 2 }
+    ])
+  })
+
   it('builds a full PoE 2 sheet with all 17 gear slots, jewels, skills, weapon sets, Spirit budget, questMods, and shopping list', () => {
     const lookup = createGameDataLookup(makeGameDataBundle())
     const doc = makeRichGuideDoc()

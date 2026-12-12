@@ -7,6 +7,9 @@ import type { Poe2GameDataKind } from '@shared/poe2-types'
 import { POE2_ACCENTS, type AppState, type Settings as SettingsModel } from '@shared/types'
 import { POE2_ACCENT_META, poe2 } from '@r/lib/bridge'
 
+declare const __RELEASES_PAGE__: string
+const releasesPage = typeof __RELEASES_PAGE__ === 'string' ? __RELEASES_PAGE__ : ''
+
 interface SettingsProps {
   state: AppState
   onClose: () => void
@@ -883,13 +886,15 @@ export function Settings({ state, onClose }: SettingsProps) {
                   >
                     Import Friend Share (.poe2grimoire.json)
                   </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void poe2.invoke('app:checkUpdates')}
-                  >
-                    Check for Updates
-                  </button>
+                  {releasesPage && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void poe2.invoke('app:openExternal', releasesPage)}
+                    >
+                      GitHub releases ↗
+                    </button>
+                  )}
                 </div>
 
                 <div className="setting-row">

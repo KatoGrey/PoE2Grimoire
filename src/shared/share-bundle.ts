@@ -4,13 +4,14 @@
 import { z } from 'zod'
 import { parseMaxrollPoe2Url } from './maxroll-url'
 import { sanitizeMarkers, type PassiveMarker } from './passive-route'
-import { GEAR_SLOT_KEYS, type Poe2PlannerProfile } from './poe2-types'
+import type { Poe2PlannerProfile } from './poe2-types'
+import { readGearChecks } from './gear-progress'
 import { POE2_ACCENTS, type GuideDoc, type LibraryEntry, type Poe2Accent, type TocItem } from './types'
 
 export const MAX_SHARE_BUNDLE_BYTES = 4 * 1024 * 1024
 
 const SAFE_KEY_RE = /^(?:guide|planner|native|pob2):[a-z0-9_-]{1,120}$/i
-const GEAR_SLOT_SET = new Set<string>(GEAR_SLOT_KEYS)
+
 const ACCENT_SET = new Set<string>(POE2_ACCENTS)
 
 export interface FriendShareProgress {
@@ -109,10 +110,7 @@ function sanitizeStepsByVariant(raw: unknown): Record<number, number> | undefine
   return Object.keys(steps).length > 0 ? steps : undefined
 }
 
-function sanitizeBoolMap(
-  raw: unknown,
-  keyFilter?: (k: string) => boolean
-): Record<string, boolean> {
+function sanitizeBoolMap(raw: unknown): Record<string, boolean> {
   const out: Record<string, boolean> = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   let count = 0
@@ -120,20 +118,39 @@ function sanitizeBoolMap(
     if (count >= 2000) break
     if (v !== true) continue
     if (!k || k.length > 160) continue
-    if (keyFilter && !keyFilter(k)) continue
+    if (Object.hasOwn(Object.prototype, k)) continue
     out[k] = true
     count++
   }
   return out
 }
 
-function isGearCheckKey(k: string): boolean {
-  const sep = k.indexOf(':')
-  if (sep <= 0) return false
-  const variant = Number(k.slice(0, sep))
-  const slot = k.slice(sep + 1)
-  return validIndex(variant) && GEAR_SLOT_SET.has(slot)
-}
+// Keep the authored build data. Never include the originating app's surrounding
+// profile metadata, private backups or cached web page sections.
+const rows = z.array(z.looseObject({})).optional()
+const variantSchema = z.looseObject({
+  name: z.string().optional(),
+  equipment: z.looseObject({ variants: rows }).nullish(),
+  passives: z.looseObject({ variants: rows }).nullish(),
+  skills: z.looseObject({ steps: rows }).nullish()
+})
+const sharedProfile = z.object({
+  id: z.string(),
+  name: z.string(),
+  class: z.string().nullish(),
+  ascendancy: z.string().nullish(),
+  date: z.string().nullish(),
+  patch: z.string().nullish(),
+  category: z.string().nullish(),
+  data: z.object({
+    profiles: z.array(variantSchema),
+    items: z.record(z.string(), z.unknown()).default({}),
+    activeProfile: z.number().optional(),
+    lootfilterLinks: z.array(z.unknown()).optional(),
+    globalNotes: z.unknown().optional(),
+    noteLists: z.unknown().optional()
+  })
+})
 
 /**
  * Strictly sanitize a GuideDoc for friend sharing (supports `guide:`, `planner:`, `native:`, and `pob2:` keys).
@@ -153,7 +170,10 @@ export function sanitizeSharedGuideDoc(raw: unknown): GuideDoc | null {
   if (rawUrl) {
     const parsedUrl = parseMaxrollPoe2Url(rawUrl)
     if (!parsedUrl || parsedUrl.kind === 'other') return null
-    url = rawUrl
+    const base = 'https://maxroll.gg/poe2/'
+    url = parsedUrl.kind === 'guide'
+      ? base + 'build-guides/' + parsedUrl.slug
+      : base + 'planner/' + parsedUrl.id + (parsedUrl.variant != null ? '#' + (parsedUrl.variant + 1) : '')
   } else if (!isLocalKey) {
     return null
   }
@@ -185,25 +205,13 @@ export function sanitizeSharedGuideDoc(raw: unknown): GuideDoc | null {
   if (typeof r.nativeCode === 'string' && r.nativeCode.length > 0 && r.nativeCode.length <= 2 * 1024 * 1024) {
     doc.nativeCode = r.nativeCode
   }
-  if (r.profile && typeof r.profile === 'object' && !Array.isArray(r.profile)) {
-    doc.profile = r.profile as Poe2PlannerProfile
+  if (r.profile != null) {
+    const parsed = sharedProfile.safeParse(r.profile)
+    if (!parsed.success) return null
+    doc.profile = parsed.data as Poe2PlannerProfile
   }
-  if (Array.isArray(r.guideSections)) {
-    const sections: Array<{ id: string; title: string; text: string }> = []
-    for (const s of r.guideSections.slice(0, 120)) {
-      if (!s || typeof s !== 'object' || Array.isArray(s)) continue
-      const rec = s as { id?: unknown; title?: unknown; text?: unknown }
-      if (typeof rec.id === 'string' && typeof rec.title === 'string' && typeof rec.text === 'string') {
-        sections.push({
-          id: rec.id.slice(0, 120),
-          title: rec.title.slice(0, 200),
-          text: rec.text.slice(0, 20_000)
-        })
-      }
-    }
-    if (sections.length > 0) doc.guideSections = sections
-  }
-
+  if (isLocalKey && !doc.profile && !doc.nativeCode) return null
+  if (doc.nativeCode && !key.startsWith('native:')) return null
   return doc
 }
 
@@ -218,7 +226,7 @@ function sanitizeProgress(raw: unknown): FriendShareProgress {
       : undefined
   const passiveMarkers = r.passiveMarkers ? sanitizeMarkers(r.passiveMarkers) : undefined
   const ascendancyMarkers = r.ascendancyMarkers ? sanitizeMarkers(r.ascendancyMarkers) : undefined
-  const checkedGear = sanitizeBoolMap(r.checkedGear, isGearCheckKey)
+  const checkedGear = readGearChecks(sanitizeBoolMap(r.checkedGear))
   const checkedGems = sanitizeBoolMap(r.checkedGems)
   const checkedQuests = r.checkedQuests ? sanitizeBoolMap(r.checkedQuests) : undefined
   const notes = typeof r.notes === 'string' ? r.notes.slice(0, 4000) : ''
@@ -252,13 +260,14 @@ export function createFriendShareBundle(opts: {
   accent?: Poe2Accent
   league?: string
   appVersion: string
+  includeProgress?: boolean
 }): FriendShareBundle {
   const sanitizedDoc = sanitizeSharedGuideDoc(opts.doc)
   if (!sanitizedDoc) {
     throw new Error('This build cannot be exported as a share bundle.')
   }
 
-  const progress = sanitizeProgress({
+  const progress = sanitizeProgress(opts.includeProgress ? {
     customName: opts.entry.customName,
     notes: opts.entry.notes,
     variant: opts.entry.variant,
@@ -270,7 +279,7 @@ export function createFriendShareBundle(opts: {
     checkedGear: opts.entry.checkedGear,
     checkedGems: opts.entry.checkedGems,
     checkedQuests: opts.entry.checkedQuests
-  })
+  } : { variant: opts.entry.variant })
 
   const accent = sanitizeAccent(opts.accent)
   const league = sanitizeLeague(opts.league)
@@ -332,6 +341,14 @@ export function parseFriendShareBundle(raw: string): FriendShareBundle {
     ...(accent ? { accent } : {}),
     ...(league ? { league } : {})
   }
+}
+
+export function serializeFriendShareBundle(bundle: FriendShareBundle): string {
+  const raw = JSON.stringify(bundle)
+  if (new TextEncoder().encode(raw).byteLength > MAX_SHARE_BUNDLE_BYTES) {
+    throw new Error('This build is too large for a 4 MiB friend share file.')
+  }
+  return raw
 }
 
 export function shareBundleSlug(title: string): string {

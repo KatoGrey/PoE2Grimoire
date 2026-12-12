@@ -163,10 +163,14 @@ function inferSupportTier(
   name: string,
   id: string
 ): 1 | 2 | 3 | undefined {
+  // Crafting level is an unlock requirement. Pierce II, for example, unlocks at 3.
+  if (/\bIII$/i.test(name)) return 3
+  if (/\bII$/i.test(name)) return 2
+  if (/\bI$/i.test(name)) return 1
   if (uncutTier === 1 || uncutTier === 2 || uncutTier === 3) return uncutTier
-  if (/\bIII$/i.test(name) || /Three$/i.test(id)) return 3
-  if (/\bII$/i.test(name) || /Two$/i.test(id)) return 2
-  if (/\bI$/i.test(name) || /One$/i.test(id)) return 1
+  if (/Three$/i.test(id)) return 3
+  if (/Two$/i.test(id)) return 2
+  if (/One$/i.test(id)) return 1
   return undefined
 }
 

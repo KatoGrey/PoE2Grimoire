@@ -42,7 +42,7 @@ import {
   recomputeCharacterFromEquipped,
   reconcileFollowing
 } from '../src/main/app'
-import { devCspPlugin, relaxDevCsp } from '../electron.vite.config'
+import { devCspPlugin, relaxDevCsp, releasesPage } from '../electron.vite.config'
 
 function makeGuideDoc(overrides: Partial<GuideDoc> = {}): GuideDoc {
   return {
@@ -291,6 +291,34 @@ describe('Library CRUD, gem progress, gear checklist, and undoRemove', () => {
 
   afterEach(() => {
     rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  it('imports a single build without changing the recipient league or overwriting matching local progress', async () => {
+    const library = new Library(tempDir)
+    const doc = makeGuideDoc()
+    const { writeFileSync } = await import('node:fs')
+    const { dialog } = await import('electron')
+    const file = join(tempDir, 'friend.poe2grimoire.json')
+    const checkedGear = { '1:Boots:0123456789abcdef': true }
+    writeFileSync(file, JSON.stringify({
+      app: 'PoE2Grimoire', kind: 'friend-share', version: 1, doc,
+      league: 'Other', progress: { variant: 1, notes: 'Shared plan', checkedGear }
+    }))
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [file] })
+    const app = Object.assign(Object.create(PoE2GrimoireApp.prototype), {
+      library, codex: { win: {} }, gamedata: { get: () => ({}) },
+      characterStore: { value: { ...DEFAULT_CHARACTER, league: '' }, update: vi.fn() },
+      treeCache: new Map(), sheetCache: new Map(), openGuide: vi.fn(),
+      pushState: vi.fn(), pushCompanionUpdate: vi.fn(), toast: vi.fn(), sheet: vi.fn()
+    })
+    expect((await app.importShareBundle()).ok).toBe(true)
+    expect(library.entry(doc.key)?.checkedGear).toEqual(checkedGear)
+    expect(app.characterStore.update).not.toHaveBeenCalled()
+    library.patch(doc.key, { notes: 'My own local notes' })
+    await app.importShareBundle()
+    expect(library.entry(doc.key)?.notes).toBe('My own local notes')
+    expect(library.list()).toHaveLength(1)
+    library.flush()
   })
 
   it('previews private backups, keeps existing builds, restores only selected data and consumes the token once', async () => {
@@ -1083,4 +1111,47 @@ describe('applyHudIgnoreMouseEvents', () => {
     expect(setIgnoreMouseEvents).toHaveBeenNthCalledWith(2, false)
     expect(setIgnoreMouseEvents.mock.calls[1]).toHaveLength(1)
   })
+})
+
+describe('session loot on the desktop bridge', () => {
+  it('isolates additions, deletes and resets by the active character and league', () => {
+    const actions: Record<string, (...args: unknown[]) => any> = {}
+    const character = { ...DEFAULT_CHARACTER, name: 'Player One' }
+    const inventory = {
+      value: [] as unknown[],
+      set(next: unknown[]) { this.value = next },
+      update(fn: (v: unknown[]) => unknown[]) { return this.value = fn(this.value) }
+    }
+    let league = 'Standard'
+    const app = Object.assign(Object.create(PoE2GrimoireApp.prototype), {
+      handle: (name: string, fn: typeof actions[string]) => { actions[name] = fn },
+      sessionLootStore: inventory,
+      characterStore: { value: character }, itemLeague: () => league,
+      journey: { snapshot: () => ({ status: 'watching', zone: 'Old zone' }), reset: vi.fn() },
+      pushState: vi.fn()
+    })
+    app.registerIpc()
+    const record = actions['journey:logDrop']
+    const [first] = record('Divine Orb', 2, 10)
+    expect(first).toMatchObject({ character: 'Player One', league, count: 2, unitPriceEx: 10 })
+    expect(first.zone).toBeUndefined()
+    expect(() => record('Divine Orb', 1.5)).toThrow()
+    character.name = 'Other'
+    expect(record('Exalted Orb', 3)).toHaveLength(1)
+    expect(actions['journey:removeDrop'](first.id)).toHaveLength(1)
+    league = 'Challenge'
+    expect(record('Chaos Orb', 1)).toHaveLength(1)
+    actions['journey:reset']()
+    expect(inventory.value).toHaveLength(2)
+    league = 'Standard'
+    actions['journey:clearDrops']()
+    expect(inventory.value).toEqual([first])
+  })
+})
+
+it('only links to a configured GitHub repository for manual release downloads', () => {
+  expect(releasesPage('KatoGrey/PoE2Grimoire')).toBe('https://github.com/KatoGrey/PoE2Grimoire/releases')
+  expect(releasesPage()).toBe('')
+  expect(releasesPage('https://example.com/test')).toBe('')
+  expect(releasesPage('owner/project?x=1')).toBe('')
 })

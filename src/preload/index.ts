@@ -97,8 +97,7 @@ const INVOKE_ALLOW: Record<InvokeName, true> = {
   'gamedata:refresh': true,
   'app:copy': true,
   'app:openExternal': true,
-  'app:checkUpdates': true,
-  'app:installUpdate': true,
+
   'app:quit': true
 }
 

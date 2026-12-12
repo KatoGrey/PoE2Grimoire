@@ -9,7 +9,7 @@ import {
   shell,
   type Rectangle
 } from 'electron'
-import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { Inlays } from './live/inlays'
 import { buildPassiveRouteProgress } from './live/ocr-intelligence'
@@ -29,11 +29,15 @@ import {
   MAX_POB2_XML_BYTES,
   parsePob2Xml
 } from './build/pob2-import'
-import { sanitizeSessionLoot, type SessionLootDrop } from '@shared/session-loot'
+import {
+  clearSessionLoot, sanitizeSessionLoot, scopedSessionLoot, tagLegacyLoot, type SessionLootDrop,
+  SESSION_LOOT_LIMIT, SESSION_LOOT_STORE_LIMIT
+} from '@shared/session-loot'
 import {
   createFriendShareBundle,
   MAX_SHARE_BUNDLE_BYTES,
   parseFriendShareBundle,
+  serializeFriendShareBundle,
   shareBundleSlug
 } from '@shared/share-bundle'
 import { makeNativePlan, parseNativePlan,saveNativePlan } from './build/native-planner'
@@ -428,7 +432,7 @@ export class PoE2GrimoireApp {
   private afterState: Array<() => void> = []
   private sessionLocked = false
   private hovered = false
-  private update: { version: string; url: string; ready?: boolean; progress?: number } | undefined
+
 
   private keyboardOwner: KeyboardOwner | null = null
   private fadeTimer: NodeJS.Timeout | null = null
@@ -449,7 +453,7 @@ export class PoE2GrimoireApp {
   async start(): Promise<void> {
     this.settingsStore.set(normalizeSettings(this.settingsStore.value))
     this.characterStore.set(normalizeCharacter(this.characterStore.value))
-    this.sessionLootStore.set(sanitizeSessionLoot(this.sessionLootStore.value))
+
     if (!this.uiStore.value.buildSubTab) {
       this.uiStore.update((u) => ({ ...u, buildSubTab: 'gear' }))
     }
@@ -526,6 +530,9 @@ export class PoE2GrimoireApp {
 
     // Initial Exiled Exchange 2 config sync (league, hotkeys, map rules).
     this.syncEe2Config()
+    this.sessionLootStore.set(tagLegacyLoot(
+      sanitizeSessionLoot(this.sessionLootStore.value), this.itemLeague(), this.characterStore.value.name
+    ))
 
     if (!isTest() && !isShots()) {
       this.startWatchers()
@@ -906,6 +913,16 @@ export class PoE2GrimoireApp {
 
   private itemLeague(): string {
     return this.settings.inlay.league || this.ee2Status.config?.leagueId || this.characterStore.value.league || 'Standard'
+  }
+
+  private activeLoot(): SessionLootDrop[] {
+    return scopedSessionLoot(this.sessionLootStore.value, this.itemLeague(), this.characterStore.value.name)
+  }
+
+  private clearActiveLoot(): void {
+    this.sessionLootStore.update(rows =>
+      clearSessionLoot(rows, this.itemLeague(), this.characterStore.value.name)
+    )
   }
 
   private inspectPrice(id:string,item:ParsedClipboardEntry):void {
@@ -1542,7 +1559,7 @@ export class PoE2GrimoireApp {
       builds: pinnedBuildSheets(this.pinsStore.value, (key,variant)=>
         this.library.entry(key)?.hasBuild ? this.sheet(key,variant) : null
       ),
-      sessionLoot: this.sessionLootStore.value
+      sessionLoot: this.activeLoot()
     }
     this.hud.send('p:hud:update', payload)
   }
@@ -2009,7 +2026,7 @@ export class PoE2GrimoireApp {
       fullscreen: this.codex?.fullscreen ?? false,
       recentChecks: this.recentChecks,
       journey: this.settings.geForceNow?undefined:this.journey.snapshot(),
-      sessionLoot: this.sessionLootStore.value,
+      sessionLoot: this.activeLoot(),
       activeKey: ui.activeKey,
       tab: ui.tab,
       buildSubTab: ui.buildSubTab,
@@ -2034,7 +2051,7 @@ export class PoE2GrimoireApp {
       ...(this.activeBubble ? { bubble: this.activeBubble } : {}),
       displays: this.displays(),
       appVersion: app.getVersion(),
-      ...(this.update ? { update: this.update } : {}),
+
       character: this.characterStore.value,
       following: this.resolveFollowing(),
       wide: this.codex?.isWide ?? false
@@ -2300,38 +2317,42 @@ export class PoE2GrimoireApp {
       const result=await dialog.showOpenDialog(this.codex.win,{title:'Choose the Path of Exile 2 Client.txt log',properties:['openFile'],filters:[{name:'Game log',extensions:['txt']}]})
       return result.canceled ? null : result.filePaths[0] ?? null
     })
-    this.handle('journey:reset',()=>{this.journey.reset();this.sessionLootStore.set([]);this.pushState()})
-    this.handle('journey:logDrop', (name, count, unitPriceEx) => {
+    this.handle('journey:reset', () => {
+      this.journey.reset()
+      this.clearActiveLoot()
+      this.pushState()
+    })
+    this.handle('journey:logDrop', (name, count = 1, unitPriceEx) => {
       const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : ''
-      if (!cleanName) return this.sessionLootStore.value
-      const qty =
-        typeof count === 'number' && Number.isFinite(count) && count > 0
-          ? Math.min(100_000, Math.round(count * 100) / 100)
-          : 1
-      const priceEx =
-        typeof unitPriceEx === 'number' && Number.isFinite(unitPriceEx) && unitPriceEx >= 0
-          ? unitPriceEx
-          : undefined
+      if (!cleanName) throw new Error('Choose an item first.')
+      if (!Number.isInteger(count) || count < 1 || count > 100_000) {
+        throw new Error('Use a whole number between 1 and 100,000.')
+      }
+      if (unitPriceEx != null && (!Number.isFinite(unitPriceEx) || unitPriceEx < 0 || unitPriceEx > Number.MAX_SAFE_INTEGER / count)) {
+        throw new Error('Check the price and stack size.')
+      }
+      if (this.activeLoot().length >= SESSION_LOOT_LIMIT || this.sessionLootStore.value.length >= SESSION_LOOT_STORE_LIMIT) {
+        throw new Error('Loot log full. Remove a drop or clear a session first.')
+      }
       const snap = this.journey.snapshot()
       const drop: SessionLootDrop = {
-        id: 'drop-' + crypto.randomUUID(),
-        name: cleanName,
-        count: qty,
-        at: Date.now(),
-        ...(priceEx !== undefined ? { unitPriceEx: priceEx } : {}),
-        ...(snap.status === 'watching' && snap.zone ? { zone: snap.zone } : {})
+        id: 'drop-' + crypto.randomUUID(), name: cleanName, count, at: Date.now(),
+        league: this.itemLeague().trim(), character: this.characterStore.value.name.trim(),
+        ...(unitPriceEx != null ? { unitPriceEx } : {}),
+        ...(snap.status === 'watching' && snap.enteredAt && snap.zone ? { zone: snap.zone } : {})
       }
-      const next = this.sessionLootStore.update((list) => [...list, drop].slice(-500))
+      this.sessionLootStore.update(list => [...list, drop])
       this.pushState()
-      return next
+      return this.activeLoot()
     })
     this.handle('journey:removeDrop', (id) => {
-      const next = this.sessionLootStore.update((list) => list.filter((d) => d.id !== id))
+      const drop = this.activeLoot().find(d => d.id === id)
+      if (drop) this.sessionLootStore.update(list => list.filter(d => d !== drop))
       this.pushState()
-      return next
+      return this.activeLoot()
     })
     this.handle('journey:clearDrops', () => {
-      this.sessionLootStore.set([])
+      this.clearActiveLoot()
       this.pushState()
       return []
     })
@@ -2834,36 +2855,6 @@ export class PoE2GrimoireApp {
     this.handle('app:openExternal', (url) => {
       if (/^https:\/\//i.test(url)) void shell.openExternal(url)
     })
-    this.handle('app:checkUpdates', async () => {
-      if (!app.isPackaged) {
-        this.toast({ id: 'update', text: `PoE2Grimoire ${app.getVersion()} (dev build).`, tone: 'info' })
-        return null
-      }
-      try {
-        const { autoUpdater } = await import('electron-updater')
-        const result = await autoUpdater.checkForUpdates()
-        const version = result?.updateInfo?.version
-        if (version && version !== app.getVersion()) {
-          this.update = { version, url: '' }
-          this.pushState()
-          return { version, url: '' }
-        }
-        this.toast({ id: 'update', text: `You're on the latest version (${app.getVersion()}).`, tone: 'good' })
-        return null
-      } catch {
-        this.toast({ id: 'update', text: "Couldn't check for updates right now.", tone: 'bad' })
-        return null
-      }
-    })
-    this.handle('app:installUpdate', () => {
-      if (!app.isPackaged) return
-      void import('electron-updater')
-        .then(({ autoUpdater }) => {
-          if (this.update?.ready) autoUpdater.quitAndInstall()
-          else void autoUpdater.downloadUpdate()
-        })
-        .catch(() => undefined)
-    })
     this.handle('app:quit', () => app.quit())
   }
 
@@ -2875,7 +2866,7 @@ export class PoE2GrimoireApp {
     codeOrXml: string,
     name?: string
   ): Promise<{ key: string; title: string; warnings: string[]; stats: { passives: number; skills: number; items: number } }> {
-    if (!this.gamedata.get('tree')) {
+    if (!this.gamedata.get('tree') || !this.gamedata.get('data')) {
       await this.refreshGameData().catch(() => undefined)
     }
     const { doc, warnings, stats } = parsePob2Xml(codeOrXml, {
@@ -2903,7 +2894,18 @@ export class PoE2GrimoireApp {
     if (!entry || !doc) {
       return { ok: false, error: 'That build is no longer in your Grimoire.' }
     }
-    const slug = shareBundleSlug(entry.customName || entry.title)
+    const { response } = await dialog.showMessageBox(this.codex.win, {
+      type: 'question',
+      title: 'Share one build',
+      message: 'What should your friend receive?',
+      detail: 'Build only includes the original plan, its authored notes and the selected variant. You can also include your display name for this build, personal notes and checked progress. Neither choice includes My Gear or your Windows settings.',
+      buttons: ['Build only', 'Include notes and progress', 'Cancel'],
+      defaultId: 0,
+      cancelId: 2
+    })
+    if (response === 2) return { ok: false, error: '' }
+    const includeProgress = response === 1
+    const slug = shareBundleSlug((includeProgress && entry.customName) || entry.title)
     const res = await dialog.showSaveDialog(this.codex.win, {
       title: 'Export Friend Share Bundle',
       defaultPath: `${slug}.poe2grimoire.json`,
@@ -2916,10 +2918,10 @@ export class PoE2GrimoireApp {
         doc,
         entry,
         accent: this.settings.accent,
-        league: this.itemLeague(),
+        includeProgress,
         appVersion: app.getVersion()
       })
-      writeFileSync(res.filePath, JSON.stringify(bundle, null, 2), 'utf8')
+      await writeFile(res.filePath, serializeFriendShareBundle(bundle), 'utf8')
       this.toast({
         id: `share-export-${key}`,
         text: `Exported share bundle for ${entry.customName || entry.title}.`,
@@ -2927,7 +2929,7 @@ export class PoE2GrimoireApp {
       })
       return { ok: true, key: res.filePath }
     } catch (err) {
-      const msg = `Couldn't export share bundle: ${(err as Error).message}`
+      const msg = err instanceof Error && !('code' in err) ? err.message : 'Could not save the share file at this location.'
       this.toast({ id: 'share-export', text: msg, tone: 'bad' })
       return { ok: false, error: msg }
     }
@@ -2955,6 +2957,14 @@ export class PoE2GrimoireApp {
         doc = importNativePlan(doc.nativeCode, this.gamedata.get('tree')).doc
       }
 
+      const fileKey = (k: string) => k.replace(/[^a-z0-9_-]+/gi, '_').toLowerCase()
+      const existing = this.library.list().find(e => fileKey(e.key) === fileKey(doc.key))
+      if (existing) {
+        const msg = 'Already in your Library. Your local plan, notes and progress are unchanged.'
+        this.toast({ id: 'share-preserved', text: msg, tone: 'info' })
+        this.openGuide(existing.key, existing.hasBuild ? 'build' : 'guide')
+        return { ok: false, error: msg }
+      }
       this.library.add(doc)
       const p = bundle.progress
       this.library.patch(doc.key, {
@@ -2968,15 +2978,7 @@ export class PoE2GrimoireApp {
         ...(p.skillStep !== undefined ? { skillStep: p.skillStep } : {})
       })
 
-      for (const [ck, val] of Object.entries(p.checkedGear)) {
-        if (!val) continue
-        const sep = ck.indexOf(':')
-        if (sep > 0) {
-          const v = Number(ck.slice(0, sep))
-          const slot = ck.slice(sep + 1) as GearSlotKey
-          if (Number.isFinite(v)) this.library.toggleGear(doc.key, v, slot, true)
-        }
-      }
+      this.library.restoreGearChecks(doc.key, p.checkedGear)
       for (const [gk, val] of Object.entries(p.checkedGems)) {
         if (val) this.library.toggleGemChecked(doc.key, gk, true)
       }
@@ -2986,12 +2988,9 @@ export class PoE2GrimoireApp {
         }
       }
 
-      if (bundle.league && !this.characterStore.value.league) {
-        this.characterStore.update((c) => ({ ...c, league: bundle.league }))
-      }
-
       this.sheetCache.clear()
       this.treeCache.clear()
+      this.library.migrateGearChecks((key, variant) => this.sheet(key, variant))
       this.openGuide(doc.key, doc.profile ? 'build' : 'guide')
       this.toast({
         id: `share-import-${doc.key}`,
@@ -3012,7 +3011,7 @@ export class PoE2GrimoireApp {
       this.pushState()
       return { ok: true, key: doc.key }
     } catch (err) {
-      const msg = (err as Error).message || "Couldn't read that friend share bundle."
+      const msg = err instanceof Error && !('code' in err) ? err.message : 'Could not read that friend share file.'
       this.toast({ id: 'share-import', text: msg, tone: 'bad' })
       return { ok: false, error: msg }
     }

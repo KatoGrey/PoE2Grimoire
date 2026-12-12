@@ -14,6 +14,144 @@ function makeNode(partial: Partial<PassiveNodeView> & { id: number; name: string
 }
 
 describe('summarizePassiveTreeStats', () => {
+  it('charges the larger weapon set once and counts only the selected set’s bonuses and milestones', () => {
+    const nodes = [
+      makeNode({ id: 1, name: 'Shared', stats: ['+10 to Strength'] }),
+      makeNode({ id: 2, name: 'Heavy', weaponSet: 1, kind: 'notable', stats: ['+15 to Strength'] }),
+      makeNode({ id: 3, name: 'Glass', weaponSet: 2, kind: 'keystone', stats: ['-5 to Strength'] }),
+      makeNode({ id: 4, name: 'Socket', weaponSet: 2, kind: 'jewel' })
+    ]
+    const now = new Set([1, 2, 3])
+    const plan = new Set([1, 2, 3, 4])
+    const first = summarizePassiveTreeStats(nodes, now, plan)
+    const second = summarizePassiveTreeStats(nodes, now, plan, 2)
+    for (const summary of [first, second]) {
+      expect(summary).toMatchObject({ currentPoints: 2, plannedPoints: 3, hasWeaponSets: true })
+    }
+    expect(first.rows).toMatchObject([{ key: 'str', current: 25, planned: 25 }])
+    expect(first.notables).toEqual({ current: 1, planned: 1 })
+    expect(first.keystones.planned).toEqual([])
+    expect(first.jewelSockets.planned).toBe(0)
+    expect(second.rows).toMatchObject([{ key: 'str', current: 5, planned: 5 }])
+    expect(second.notables.planned).toBe(0)
+    expect(second.keystones.current).toEqual(['Glass'])
+    expect(second.jewelSockets).toEqual({ current: 0, planned: 1 })
+  })
+
+  it('uses the checkpoint weapon assignments before a refund and retake changes them', () => {
+    const first = makeNode({ id: 1, name: 'Haste', stats: ['4% increased Movement Speed'] })
+    const second = makeNode({ id: 2, name: 'Mana', stats: ['+20 to maximum Mana'], weaponSet: 2 })
+    const visits = new Map([[1, first], [2, second]])
+    const final = [{ ...first, weaponSet: 2 as const }, { ...second, weaponSet: 1 as const }]
+    const summary = summarizePassiveTreeStats(final, visits, new Set([1, 2]), 1)
+    expect(summary.currentPoints).toBe(2)
+    expect(summary.plannedPoints).toBe(1)
+    expect(summary.rows).toMatchObject([
+      { key: 'manaFlat', current: 0, planned: 20 },
+      { key: 'moveSpeed', current: 4, planned: 0 }
+    ])
+  })
+
+  it('ignores attribute scaling, conditional resistances and wrapped conditions', () => {
+    const node = makeNode({
+      id: 1,
+      name: 'Natural Immunity',
+      stats: [
+        '+2 to Stun Threshold per Strength',
+        '+2 to Ailment Threshold per Dexterity',
+        '+1 to Stun Threshold per Dexterity',
+        '+10 to Intelligence while Shapeshifted',
+        '+10% to Fire Resistance while you have a Totem',
+        '+5% to Fire Resistance per Cold Resistance',
+        '12% increased Damage\nwhile holding a Shield',
+        'While Shapeshifted:\n+12 to Strength',
+        '+5 to Strength and Intelligence',
+        '+7% to Cold and Lightning Resistances'
+      ]
+    })
+    const ids = new Set([1])
+    expect(summarizePassiveTreeStats([node], ids, ids).rows).toMatchObject([
+      { key: 'str', current: 5 },
+      { key: 'int', current: 5 },
+      { key: 'coldRes', current: 7 },
+      { key: 'lightningRes', current: 7 }
+    ])
+  })
+
+  it('keeps spell and attack critical modifiers separate from global bonuses', () => {
+    const node = makeNode({
+      id: 1,
+      name: 'Critical Hit',
+      stats: [
+        '12% increased Critical Hit Chance for Spells',
+        '20% increased Critical Hit Chance with Attacks',
+        '10% reduced Critical Hit Chance',
+        '15% increased Critical Spell Damage Bonus',
+        '25% increased Critical Damage Bonus for Attack Damage',
+        '15% increased Critical Damage Bonus',
+        '50% increased Critical Damage Bonus with Crossbows'
+      ]
+    })
+    const ids = new Set([1])
+    const summary = summarizePassiveTreeStats([node], ids, ids)
+    expect(Object.fromEntries(summary.rows.map((r) => [r.key, r.current]))).toEqual({
+      critChance: -10,
+      spellCritChance: 12,
+      attackCritChance: 20,
+      critBonus: 15,
+      spellCritBonus: 15,
+      attackCritBonus: 25
+    })
+  })
+
+  it('counts an already resolved travel choice once and keeps independent multiline bonuses', () => {
+    const node = makeNode({
+      id: 1,
+      name: 'Attribute',
+      attributeChoice: 'str',
+      stats: ['+5 to Strength\n8% increased Attack Speed']
+    })
+    const ids = new Set([1])
+    const summary = summarizePassiveTreeStats([node], ids, ids)
+    expect(summary.rows).toMatchObject([{ key: 'str', current: 5 }, { key: 'attackSpeed', current: 8 }])
+  })
+
+  it('includes common direct bonuses from the planner without folding scoped variants into them', () => {
+    const node = makeNode({
+      id: 1,
+      name: 'Planner modifiers',
+      stats: [
+        '15% increased Mana Regeneration Rate',
+        '10% increased Life Regeneration rate',
+        '5% increased Block chance',
+        '12% increased Stun Threshold',
+        '4% faster start of Energy Shield Recharge',
+        '20% slower start of Energy Shield Recharge',
+        '5% faster start of Energy Shield Recharge while Shapeshifted',
+        '12% increased Accuracy Rating',
+        '30% increased Stun Buildup',
+        '15% increased Freeze Buildup',
+        '8% reduced Skill Effect Duration',
+        '12% increased Area of Effect',
+        '6% increased Cooldown Recovery Rate',
+        '5% increased Projectile Speed',
+        '15% increased Totem Damage',
+        '10% increased Attack Area Damage',
+        '10% increased Area of Effect for Attacks',
+        '15% increased Damage with Two Handed Weapons',
+        '20% increased Accuracy Rating while Shapeshifted',
+        'Minions have 15% increased maximum Life'
+      ]
+    })
+    const ids = new Set([1])
+    const summary = summarizePassiveTreeStats([node], ids, ids)
+    expect(Object.fromEntries(summary.rows.map((r) => [r.key, r.current]))).toEqual({
+      manaRegen: 15, lifeRegen: 10, blockChance: 5, stunThreshold: 12, esRechargeStart: -16,
+      accuracy: 12, stunBuildup: 30, freezeBuildup: 15, skillDuration: -8, areaOfEffect: 12,
+      cooldownRecovery: 6, projectileSpeed: 5, totemDmg: 15, attackAreaDmg: 10
+    })
+  })
+
   it('aggregates Current Checkpoint vs Full Build stats across Attributes, Defences, and Offence', () => {
     const nodes: PassiveNodeView[] = [
       makeNode({ id: 1, name: 'Start', kind: 'classStart' }),

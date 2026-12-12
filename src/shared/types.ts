@@ -280,8 +280,7 @@ export interface Settings {
   peekKey: PeekKey
   peekOpacity: number
   accent: Poe2Accent
-  checkUpdates: boolean
-  autoUpdate: boolean
+
   setupDone: boolean
   /** Opt-in direct fetching from Maxroll's planner API (off by default). */
   importer: boolean
@@ -344,8 +343,7 @@ export const DEFAULT_SETTINGS: Settings = {
   peekKey: 'ctrl',
   peekOpacity: 0.55,
   accent: 'exalted',
-  checkUpdates: true,
-  autoUpdate: true,
+
   setupDone: false,
   importer: false,
   blockAds: true,
@@ -426,7 +424,7 @@ export interface AppState {
   bubble?: BubblePayload
   displays: DisplayInfo[]
   appVersion: string
-  update?: { version: string; url: string; ready?: boolean; progress?: number }
+
   character: Character
   /** Resolved followed build + variant driving live Companion & Sidecar verdicts. */
   following?: { key: string; variant: number }

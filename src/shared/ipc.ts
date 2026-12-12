@@ -178,8 +178,7 @@ export interface Invokes {
   'gamedata:refresh': () => AddResult
   'app:copy': (text: string) => void
   'app:openExternal': (url: string) => void
-  'app:checkUpdates': () => { version: string; url: string } | null
-  'app:installUpdate': () => void
+
   'app:quit': () => void
 }
 

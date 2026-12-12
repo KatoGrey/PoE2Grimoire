@@ -31,6 +31,12 @@ export function devCspPlugin(): Plugin {
   }
 }
 
+export function releasesPage(repository?: string): string {
+  return repository && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository)
+    ? 'https://github.com/' + repository + '/releases'
+    : ''
+}
+
 export default defineConfig({
   main: {
     build: {
@@ -52,6 +58,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve('src/renderer'),
+    define: { __RELEASES_PAGE__: JSON.stringify(releasesPage(process.env.GITHUB_REPOSITORY)) },
     plugins: [react(), devCspPlugin()],
     resolve: { alias: { '@shared': resolve('src/shared'), '@r': resolve('src/renderer/src') } },
     build: {

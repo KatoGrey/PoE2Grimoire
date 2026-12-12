@@ -17,6 +17,7 @@ export interface PassiveStatRow {
 export interface PassiveStatsSummary {
   currentPoints: number
   plannedPoints: number
+  hasWeaponSets: boolean
   rows: PassiveStatRow[]
   byCategory: Record<PassiveStatCategory, PassiveStatRow[]>
   keystones: { current: string[]; planned: string[] }
@@ -30,6 +31,24 @@ interface StatDef {
   category: PassiveStatCategory
   unit: 'flat' | 'pct'
 }
+
+// These labels match the full English text after "increased" or "reduced".
+const DIRECT_MODIFIERS: readonly StatDef[] = [
+  { key: 'manaRegen', label: 'Mana Regeneration Rate', category: 'defences', unit: 'pct' },
+  { key: 'lifeRegen', label: 'Life Regeneration Rate', category: 'defences', unit: 'pct' },
+  { key: 'blockChance', label: 'Block Chance', category: 'defences', unit: 'pct' },
+  { key: 'stunThreshold', label: 'Stun Threshold', category: 'defences', unit: 'pct' },
+  { key: 'accuracy', label: 'Accuracy Rating', category: 'offence', unit: 'pct' },
+  { key: 'stunBuildup', label: 'Stun Buildup', category: 'offence', unit: 'pct' },
+  { key: 'freezeBuildup', label: 'Freeze Buildup', category: 'offence', unit: 'pct' },
+  { key: 'skillDuration', label: 'Skill Effect Duration', category: 'offence', unit: 'pct' },
+  { key: 'areaOfEffect', label: 'Area of Effect', category: 'offence', unit: 'pct' },
+  { key: 'cooldownRecovery', label: 'Cooldown Recovery Rate', category: 'offence', unit: 'pct' },
+  { key: 'projectileSpeed', label: 'Projectile Speed', category: 'offence', unit: 'pct' },
+  { key: 'totemDmg', label: 'Totem Damage', category: 'offence', unit: 'pct' },
+  { key: 'attackAreaDmg', label: 'Attack Area Damage', category: 'offence', unit: 'pct' }
+]
+const DIRECT_KEYS = new Map(DIRECT_MODIFIERS.map(({ label, key }) => [label.toLowerCase(), key]))
 
 const STAT_DEFS: readonly StatDef[] = [
   // Attributes
@@ -45,6 +64,7 @@ const STAT_DEFS: readonly StatDef[] = [
   { key: 'manaFlat', label: 'Maximum Mana', category: 'defences', unit: 'flat' },
   { key: 'esPct', label: 'Maximum Energy Shield', category: 'defences', unit: 'pct' },
   { key: 'esFlat', label: 'Maximum Energy Shield', category: 'defences', unit: 'flat' },
+  { key: 'esRechargeStart', label: 'Faster Start of ES Recharge', category: 'defences', unit: 'pct' },
   { key: 'armourPct', label: 'Armour', category: 'defences', unit: 'pct' },
   { key: 'evasionPct', label: 'Evasion', category: 'defences', unit: 'pct' },
   { key: 'allEleRes', label: 'All Elemental Resistances', category: 'defences', unit: 'pct' },
@@ -71,11 +91,17 @@ const STAT_DEFS: readonly StatDef[] = [
   { key: 'castSpeed', label: 'Cast Speed', category: 'offence', unit: 'pct' },
   { key: 'attackSpeed', label: 'Attack Speed', category: 'offence', unit: 'pct' },
   { key: 'critChance', label: 'Critical Hit Chance', category: 'offence', unit: 'pct' },
+  { key: 'spellCritChance', label: 'Spell Critical Hit Chance', category: 'offence', unit: 'pct' },
+  { key: 'attackCritChance', label: 'Attack Critical Hit Chance', category: 'offence', unit: 'pct' },
   { key: 'critBonus', label: 'Critical Damage Bonus', category: 'offence', unit: 'pct' },
-  { key: 'moveSpeed', label: 'Movement Speed', category: 'offence', unit: 'pct' }
+  { key: 'spellCritBonus', label: 'Spell Critical Damage Bonus', category: 'offence', unit: 'pct' },
+  { key: 'attackCritBonus', label: 'Attack Critical Damage Bonus', category: 'offence', unit: 'pct' },
+  { key: 'moveSpeed', label: 'Movement Speed', category: 'offence', unit: 'pct' },
+  ...DIRECT_MODIFIERS
 ]
 
-const SKIP_LINE_RE = /\b(?:per\s+\d+|per\s+[a-z]+\s+on|enemies\b|against\s+|nearby\s+enemies|while\s+you\s+have\s+no|for\s+each\b|by\s+enemies)\b/i
+const ATTRIBUTES = { strength: 'str', dexterity: 'dex', intelligence: 'int' }
+const RESISTANCES = { fire: 'fireRes', cold: 'coldRes', lightning: 'lightningRes', chaos: 'chaosRes' }
 
 const DAMAGE_TOKEN_MAP: Record<string, string> = {
   spell: 'spellDmg',
@@ -97,10 +123,21 @@ function addStat(totals: Map<string, number>, key: string, delta: number): void 
   totals.set(key, Math.round(next * 100) / 100)
 }
 
+// Require the entire list to match. "Stun Threshold per Strength" grants no Strength.
+function addNamedStats(
+  totals: Map<string, number>,
+  names: string,
+  keys: Record<string, string>,
+  value: number
+): void {
+  const parts = names.split(/\s*,\s*(?:and\s+)?|\s+and\s+/)
+  if (parts.every((part) => Object.hasOwn(keys, part))) {
+    for (const part of new Set(parts)) addStat(totals, keys[part], value)
+  }
+}
+
 function parseStatLine(rawLine: string, totals: Map<string, number>): void {
-  const line = rawLine.trim().replace(/\.$/, '')
-  if (!line || SKIP_LINE_RE.test(line)) return
-  if (/any\s+attribute|choose\s+/i.test(line)) return
+  const line = rawLine.trim().replace(/\.$/, '').replace(/\s+/g, ' ')
 
   // 1. Minions deal X% increased/reduced Damage
   const minionDmg = /^Minions\s+deal\s+(\d+(?:\.\d+)?)%\s+(increased|reduced)\s+Damage$/i.exec(line)
@@ -113,20 +150,19 @@ function parseStatLine(rawLine: string, totals: Map<string, number>): void {
   // Skip other minion-only / totem / ally lines so they don't fold into player stats
   if (/^(?:Minions|Totems|Allies|Companions)\b/i.test(line)) return
 
+  const recharge = /^(\d+(?:\.\d+)?)% (faster|slower) start of Energy Shield Recharge$/i.exec(line)
+  if (recharge) {
+    addStat(totals, 'esRechargeStart', Number(recharge[1]) * (recharge[2].toLowerCase() === 'slower' ? -1 : 1))
+    return
+  }
+
   // 2. Flat signed stats: `+[N] to ...` or `-[N] to ...`
   const flatRes = /^([+-]?\d+(?:\.\d+)?)%\s+to\s+(.+?)\s+Resistances?$/i.exec(line)
   if (flatRes) {
     const val = Number.parseFloat(flatRes[1])
     const body = flatRes[2].toLowerCase()
-    if (/\bmaximum\b/.test(body)) return
-    if (/all\s+elemental/.test(body)) {
-      addStat(totals, 'allEleRes', val)
-      return
-    }
-    if (/\bfire\b/.test(body)) addStat(totals, 'fireRes', val)
-    if (/\bcold\b/.test(body)) addStat(totals, 'coldRes', val)
-    if (/\blightning\b/.test(body)) addStat(totals, 'lightningRes', val)
-    if (/\bchaos\b/.test(body)) addStat(totals, 'chaosRes', val)
+    if (body === 'all elemental') addStat(totals, 'allEleRes', val)
+    else addNamedStats(totals, body, RESISTANCES, val)
     return
   }
 
@@ -145,12 +181,6 @@ function parseStatLine(rawLine: string, totals: Map<string, number>): void {
       addStat(totals, 'allAttr', val)
       return
     }
-    if (/\b(?:strength|dexterity|intelligence)\b/.test(target)) {
-      if (/\bstrength\b/.test(target)) addStat(totals, 'str', val)
-      if (/\bdexterity\b/.test(target)) addStat(totals, 'dex', val)
-      if (/\bintelligence\b/.test(target)) addStat(totals, 'int', val)
-      return
-    }
     if (/^(?:maximum\s+)?spirit$/.test(target)) {
       addStat(totals, 'spirit', val)
       return
@@ -167,6 +197,7 @@ function parseStatLine(rawLine: string, totals: Map<string, number>): void {
       addStat(totals, 'esFlat', val)
       return
     }
+    addNamedStats(totals, target, ATTRIBUTES, val)
     return
   }
 
@@ -177,6 +208,11 @@ function parseStatLine(rawLine: string, totals: Map<string, number>): void {
   const sign = pctMatch[2].toLowerCase() === 'reduced' ? -1 : 1
   const val = Number.parseFloat(pctMatch[1]) * sign
   const body = pctMatch[3].trim().toLowerCase()
+  const direct = DIRECT_KEYS.get(body)
+  if (direct) {
+    addStat(totals, direct, val)
+    return
+  }
 
   // Defences (including multi-defence lines like "Armour and Energy Shield", "Armour, Evasion and Energy Shield")
   if (
@@ -214,12 +250,23 @@ function parseStatLine(rawLine: string, totals: Map<string, number>): void {
   }
 
   // Critical Hit / Strike Chance & Critical Damage Bonus
-  if (/^critical\s+(?:hit|strike)\s+chance(?:\s+(?:for\s+spells|with\s+attacks))?$/.test(body)) {
-    addStat(totals, 'critChance', val)
+  const critChance = /^critical (?:hit|strike) chance(?: (?:for|with) (spells|attacks))?$/.exec(body)
+  if (critChance) {
+    const scope = critChance[1]
+    const key = scope === 'spells' ? 'spellCritChance' : scope === 'attacks' ? 'attackCritChance' : 'critChance'
+    addStat(totals, key, val)
     return
   }
-  if (/^critical\s+damage\s+bonus$/.test(body)) {
+  if (body === 'critical damage bonus') {
     addStat(totals, 'critBonus', val)
+    return
+  }
+  if (body === 'critical spell damage bonus') {
+    addStat(totals, 'spellCritBonus', val)
+    return
+  }
+  if (body === 'critical damage bonus for attack damage') {
+    addStat(totals, 'attackCritBonus', val)
     return
   }
 
@@ -229,46 +276,42 @@ function parseStatLine(rawLine: string, totals: Map<string, number>): void {
     return
   }
   const dmgMatch = /^(.+?)\s+damage$/.exec(body)
-  if (dmgMatch) {
-    const qualifiers = dmgMatch[1]
-      .split(/\s*(?:,|and)\s+/)
-      .map((q) => q.trim())
-      .filter(Boolean)
-    const keys = qualifiers
-      .map((q) => DAMAGE_TOKEN_MAP[q])
-      .filter((k): k is string => Boolean(k))
-    if (keys.length === qualifiers.length && keys.length > 0) {
-      for (const k of new Set(keys)) addStat(totals, k, val)
-    }
-  }
+  if (dmgMatch) addNamedStats(totals, dmgMatch[1], DAMAGE_TOKEN_MAP, val)
 }
+
+// Route visits preserve the weapon assignment before a refund and reallocation.
+type Checkpoint = ReadonlySet<number> | ReadonlyMap<number, PassiveNodeView>
 
 function accumulateNodes(
   nodes: PassiveNodeView[],
-  idSet: Set<number>
+  allocated: Checkpoint,
+  weaponSet: 1 | 2
 ): {
   totals: Map<string, number>
   points: number
+  hasWeaponSets: boolean
   keystones: string[]
   notables: number
   jewelSockets: number
 } {
   const totals = new Map<string, number>()
   const keystones: string[] = []
-  let points = 0
+  const split = [0, 0, 0]
   let notables = 0
   let jewelSockets = 0
   const seen = new Set<number>()
 
   for (const node of nodes) {
-    if (!idSet.has(node.id) || seen.has(node.id)) continue
+    if (!allocated.has(node.id) || seen.has(node.id)) continue
     seen.add(node.id)
 
     if (node.kind === 'classStart' || node.kind === 'ascendancyStart' || node.kind === 'mastery') {
       continue
     }
 
-    points++
+    const set = 'get' in allocated ? allocated.get(node.id)?.weaponSet : node.weaponSet
+    split[set ?? 0]++
+    if (set && set !== weaponSet) continue
     if (node.kind === 'keystone') {
       if (node.name && !keystones.includes(node.name)) keystones.push(node.name)
     } else if (node.kind === 'notable') {
@@ -277,18 +320,21 @@ function accumulateNodes(
       jewelSockets++
     }
 
-    if (node.attributeChoice === 'str') addStat(totals, 'str', 5)
-    else if (node.attributeChoice === 'dex') addStat(totals, 'dex', 5)
-    else if (node.attributeChoice === 'int') addStat(totals, 'int', 5)
-
+    const choice = node.attributeChoice
+    const before = choice && totals.get(choice)
     for (const rawStat of node.stats) {
-      for (const subline of rawStat.split('\n')) {
-        parseStatLine(subline, totals)
-      }
+      // A translated modifier may wrap a condition onto a second line.
+      const lines = rawStat.trim().split(/\r?\n/)
+      if (lines.length > 1 && lines.some((line) => !/^\s*(?:[+-]?\d|Minions deal )/i.test(line))) continue
+      for (const line of lines) parseStatLine(line, totals)
     }
+    // Some legacy trees already spell out the selected travel bonus.
+    if (choice && totals.get(choice) === before) addStat(totals, choice, 5)
   }
 
-  return { totals, points, keystones, notables, jewelSockets }
+  // Both weapon sets share a point budget, even when viewing the smaller set.
+  const points = split[0] + Math.max(split[1], split[2])
+  return { totals, points, hasWeaponSets: !!(split[1] || split[2]), keystones, notables, jewelSockets }
 }
 
 /**
@@ -297,11 +343,12 @@ function accumulateNodes(
  */
 export function summarizePassiveTreeStats(
   nodes: PassiveNodeView[],
-  takenUpToIds: Set<number>,
-  allPlannedIds: Set<number>
+  takenUpToIds: Checkpoint,
+  allPlannedIds: ReadonlySet<number>,
+  weaponSet: 1 | 2 = 1
 ): PassiveStatsSummary {
-  const cur = accumulateNodes(nodes, takenUpToIds)
-  const full = accumulateNodes(nodes, allPlannedIds)
+  const cur = accumulateNodes(nodes, takenUpToIds, weaponSet)
+  const full = accumulateNodes(nodes, allPlannedIds, weaponSet)
 
   const rows: PassiveStatRow[] = []
   const byCategory: Record<PassiveStatCategory, PassiveStatRow[]> = {
@@ -329,6 +376,7 @@ export function summarizePassiveTreeStats(
   return {
     currentPoints: cur.points,
     plannedPoints: full.points,
+    hasWeaponSets: cur.hasWeaponSets || full.hasWeaponSets,
     rows,
     byCategory,
     keystones: {

@@ -504,7 +504,7 @@ export function Library({ state }: LibraryProps) {
                       <button
                         type="button"
                         className="btn btn-sm"
-                        title="Export this build, notes, and checklist as a privacy-safe .poe2grimoire.json file for a friend"
+                        title="Share this build with a friend. Your own notes and progress are optional."
                         onClick={() => void poe2.invoke('share:exportBuild', entry.key)}
                       >
                         Share

@@ -129,8 +129,7 @@ export function normalizeSettings(raw: unknown): Settings {
     peekKey: PEEK_KEYS.includes(s.peekKey as Settings['peekKey']) ? (s.peekKey as Settings['peekKey']) : d.peekKey,
     peekOpacity: Math.round(clamp(s.peekOpacity, PEEK_OPACITY_MIN, PEEK_OPACITY_MAX, d.peekOpacity) * 100) / 100,
     accent: POE2_ACCENTS.includes(s.accent as Poe2Accent) ? (s.accent as Poe2Accent) : d.accent,
-    checkUpdates: s.checkUpdates !== false,
-    autoUpdate: s.autoUpdate !== false,
+
     setupDone: s.setupDone === true,
     importer: s.importer === true,
     blockAds: s.blockAds !== false,

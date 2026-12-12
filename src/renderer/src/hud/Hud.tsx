@@ -9,11 +9,13 @@ import { useGoals } from '@r/lib/goals'
 import { describeGoal, goalFor, threshold } from '@shared/price-goals'
 import { watchQuotes } from '@shared/workspace'
 import { categories } from '@shared/economy'
+import { recent } from '@shared/deal-math'
 import type { HudUpdatePayload } from '@shared/ipc'
 import { formatElapsed, type JourneySnapshot } from '@shared/journey'
 import {
   buildExaltedRatesMap,
   formatLootPace,
+  lootLeague,
   summarizeSessionLoot,
   type SessionLootDrop
 } from '@shared/session-loot'
@@ -161,18 +163,14 @@ export function Hud() {
           }
           if (pin.kind === 'market') return <MarketPin key={pin.id + pin.league} pin={pin} unpin={unpin} />
           if (pin.kind === 'journey') {
-            const league =
-              appState?.settings.inlay.league ||
-              appState?.ee2.config?.leagueId ||
-              appState?.character.league ||
-              'Standard'
+            // One snapshot keeps the character's drops, league and run in sync.
             return (
               <JourneyPin
                 key={pin.id}
                 build={appState?.following?.key}
-                journey={appState?.journey}
-                sessionLoot={hudUpdate?.sessionLoot ?? appState?.sessionLoot}
-                league={league}
+                journey={appState?.settings.journey.enabled && !appState.settings.geForceNow ? appState.journey : undefined}
+                sessionLoot={appState?.sessionLoot}
+                league={appState ? lootLeague(appState) : 'Standard'}
                 unpin={unpin}
               />
             )
@@ -224,7 +222,7 @@ function MarketPin({pin,unpin}:{pin:Extract<Pin,{kind:'market'}>; unpin?:()=>voi
   </section>
 }
 
-function JourneyPin({
+export function JourneyPin({
   journey,
   sessionLoot,
   league,
@@ -240,21 +238,19 @@ function JourneyPin({
   const hasLoot = Boolean(sessionLoot && sessionLoot.length > 0)
   const [now, setNow] = useState(Date.now)
   const { data: economy } = useRates(league, hasLoot, 'Currency')
-  const rates = useMemo(() => buildExaltedRatesMap(economy), [economy])
+  const current = recent(economy, league) ? economy : undefined
+  const rates = useMemo(() => buildExaltedRatesMap(current, league), [current, league])
 
   useEffect(() => {
     if (!journey?.enteredAt && !hasLoot) return
+    setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), journey?.enteredAt ? 1000 : 5000)
     return () => clearInterval(timer)
   }, [journey?.enteredAt, hasLoot])
 
   const lootPace = useMemo(() => {
     if (!sessionLoot || sessionLoot.length === 0) return null
-    let startedAt = journey?.startedAt
-    if (startedAt === undefined) {
-      startedAt = sessionLoot[0].at
-      for (const d of sessionLoot) if (d.at < startedAt) startedAt = d.at
-    }
+    const startedAt = journey?.startedAt ?? sessionLoot[0].at
     const summary = summarizeSessionLoot(sessionLoot, startedAt, now, journey?.visits ?? 0, rates)
     return formatLootPace(summary)
   }, [sessionLoot, journey?.startedAt, journey?.visits, now, rates])
@@ -264,13 +260,16 @@ function JourneyPin({
     <header className="hud-card-head"><span className="hud-card-title">{journey?.status==='watching'&&journey.zone?(journey.enteredAt?'':'Last recorded · ')+journey.zone:'Journey'}</span>
     <span className="hud-card-right">{journey?.enteredAt ? formatElapsed(now-journey.enteredAt) : journey?.status}
     {unpin && <button className="hud-unpin-btn" onClick={unpin} title="Unpin journey">×</button>}</span></header>
-    <div className="hud-card-body">{journey?.status==='watching'?<>
-      <div className="hud-muted">{journey.areaLevel ? 'Area '+journey.areaLevel+' · ':''}{journey.visits} {journey.visits===1?'visit':'visits'} · {journey.deaths} {journey.deaths===1?'death':'deaths'}</div>
-      {lootPace && <div className="hud-loot-pace num">{lootPace}</div>}
+    <div className="hud-card-body">
+      {journey?.status === 'watching' && (
+        <div className="hud-muted">{journey.areaLevel ? 'Area '+journey.areaLevel+' · ':''}{journey.visits} {journey.visits===1?'visit':'visits'} · {journey.deaths} {journey.deaths===1?'death':'deaths'}</div>
+      )}
+      {lootPace ? <>
+        <div className="hud-loot-pace num">{lootPace}</div>
+        <div className="hud-muted">{league}{!current && sessionLoot?.some(d => d.unitPriceEx !== undefined) && ' · Saved prices'}</div>
+      </> : journey?.status !== 'watching' && 'Log drops in Journey to see your pace.'}
       {reward && <div className="hud-note-body">{reward.tip} <b>{reward.reward}</b></div>}
-    </>:<>
-      {lootPace ? <div className="hud-loot-pace num">{lootPace}</div> : 'Open Journey to connect Client.txt'}
-    </>}</div>
+    </div>
   </section>
 }
 
