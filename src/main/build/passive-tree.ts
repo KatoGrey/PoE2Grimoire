@@ -13,7 +13,7 @@ import type {
   Poe2PlannerVariant
 } from '@shared/poe2-types'
 import type { GuideDoc } from '@shared/types'
-import { formatIconUrl, humanizeMetadataId, resolvePoe2Ascendancy } from '../gamedata/lookup'
+import { formatIconUrl, humanizeMetadataId, normalizePassiveSkill, resolvePoe2Ascendancy } from '../gamedata/lookup'
 
 type Obj = Record<string, unknown>
 
@@ -182,7 +182,14 @@ export function replayPassiveHistory(
 
   if (passiveVariant) {
     if (Array.isArray(passiveVariant.history) && passiveVariant.history.length > 0) {
-      rawSteps.push(...passiveVariant.history)
+      for (const step of passiveVariant.history) {
+        if (typeof step === 'number') rawSteps.push({ add: [step] })
+        else if (isObj(step)) {
+          if (typeof step.id === 'number' && !('add' in step) && !('remove' in step)) {
+            rawSteps.push({ add: [{ id: step.id, set: finiteNum(step.set) }] })
+          } else rawSteps.push(step)
+        }
+      }
     } else if (Array.isArray(passiveVariant.nodes) && passiveVariant.nodes.length > 0) {
       rawSteps.push({ name: passiveVariant.name ?? 'Passives', add: numberList(passiveVariant.nodes) })
     }
@@ -217,19 +224,25 @@ export function replayPassiveHistory(
     let removedCount = 0
     const stepAddedIds: number[] = []
 
-    for (const id of numberList(step.remove)) {
+    for (const item of Array.isArray(step.remove) ? step.remove : []) {
+      const id = finiteNum(isObj(item) ? item.id : item)
+      if (id === undefined) continue
       if (working.delete(id)) removedCount++
     }
 
-    for (const id of numberList(step.add)) {
+    for (const item of Array.isArray(step.add) ? step.add : []) {
+      const id = finiteNum(isObj(item) ? item.id : item)
+      if (id === undefined) continue
+      const set = isObj(item) ? finiteNum(item.set) : undefined
       const existing = working.get(id)
       if (!existing) {
         working.set(id, { id, order: nextOrder++, stepIndex: idx })
         addedCount++
         stepAddedIds.push(id)
-      } else if (existing.weaponSet !== undefined) {
-        delete existing.weaponSet
       }
+      const allocation = working.get(id)!
+      if (set === 1 || set === 2) allocation.weaponSet = set
+      else delete allocation.weaponSet
     }
 
     for (const id of numberList(step.set1)) {
@@ -452,13 +465,13 @@ function parseTreeGraph(treeData: unknown): Map<number, ParsedTreeNode> {
     const id = finiteNum(nodeObj.id) ?? finiteNum(rawKey) ?? finiteNum(nodeObj.skill)
     if (id === undefined) continue
 
-    const skillRef = finiteNum(nodeObj.skill)
+    const skillRef = nonEmpty(nodeObj.skill_id) ?? finiteNum(nodeObj.skill)
     const skillData = skillRef !== undefined ? skillsByKey.get(String(skillRef)) : skillsByKey.get(String(id))
-    const merged: Obj = skillData ? { ...skillData, ...nodeObj } : nodeObj
+    const merged = normalizePassiveSkill(skillData ? { ...skillData, ...nodeObj } : nodeObj)
 
-    const groupId = finiteNum(merged.group) ?? nodeToGroup.get(id)
-    const orbit = finiteNum(merged.orbit)
-    const orbitIndex = finiteNum(merged.orbitIndex ?? merged.orbit_index ?? merged.oidx) ?? 0
+    const groupId = finiteNum(merged.group ?? merged.parent) ?? nodeToGroup.get(id)
+    const orbit = finiteNum(merged.orbit ?? merged.radius)
+    const orbitIndex = finiteNum(merged.orbitIndex ?? merged.orbit_index ?? merged.oidx ?? merged.position) ?? 0
     const group = groupId !== undefined ? groups.get(groupId) : undefined
 
     const directX = finiteNum(merged.x)

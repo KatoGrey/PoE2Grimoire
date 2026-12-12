@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PLANNER_CLASSES } from '@shared/classes'
 import type { InvokeName, Invokes, Poe2Bridge, Pushes } from '@shared/ipc'
 import type { Poe2Attribute, Poe2BuildSheet, Poe2Rarity } from '@shared/poe2-types'
 import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type AppState, type Poe2Accent } from '@shared/types'
@@ -42,16 +43,10 @@ export interface Poe2ClassOption {
   ascendancies: readonly string[]
 }
 
-export const POE2_CLASSES: readonly Poe2ClassOption[] = [
-  { className: 'Sorceress', ascendancies: ['Stormweaver', 'Chronomancer', 'Disciple of Varashta'] },
-  { className: 'Witch', ascendancies: ['Infernalist', 'Blood Mage', 'Lich', 'Abyssal Lich'] },
-  { className: 'Ranger', ascendancies: ['Deadeye', 'Pathfinder'] },
-  { className: 'Monk', ascendancies: ['Invoker', 'Acolyte of Chayula'] },
-  { className: 'Warrior', ascendancies: ['Titan', 'Warbringer', 'Smith of Kitava'] },
-  { className: 'Mercenary', ascendancies: ['Witchhunter', 'Gemling Legionnaire', 'Tactician'] },
-  { className: 'Huntress', ascendancies: ['Amazon', 'Ritualist'] },
-  { className: 'Druid', ascendancies: ['Shaman', 'Oracle'] }
-]
+export const POE2_CLASSES: readonly Poe2ClassOption[] = PLANNER_CLASSES.map(([, className, ids]) => ({
+  className,
+  ascendancies: Object.values(ids)
+}))
 
 export const POE2_ACCENT_META: Record<
   Poe2Accent,

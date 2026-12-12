@@ -245,8 +245,9 @@ export class WebPane extends EventEmitter {
 
     dbg
       .sendCommand('Network.enable', {
-        maxTotalBufferSize: 64 * 1024 * 1024,
-        maxResourceBufferSize: 24 * 1024 * 1024
+        // Maxroll's 26 MB game dictionary can occupy over 50 MB as decoded text.
+        maxTotalBufferSize: 128 * 1024 * 1024,
+        maxResourceBufferSize: 80 * 1024 * 1024
       })
       .then(() => {
         this.tapReady = true

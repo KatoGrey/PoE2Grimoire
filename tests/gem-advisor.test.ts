@@ -759,6 +759,21 @@ describe('Gem Advisor (adviseForGem)', () => {
       expect(unusedSupport.usedBySkills).toEqual([])
     })
 
+    it('recommends a separate ordinary support for the second skill without a conflict warning', () => {
+      const sheet = makeSheet({ ascendancy: 'Assassin' })
+      const groups = sheet.skillSteps[0].groups
+      const support = groups[0].supports[0]
+      support.reusableSupport = true
+      groups[1].supports.push({ ...support })
+      const opts = { lookup: makeLookup(), stepIndex: 0 }
+      const copies = adviseForGem(makeParsedUncutGem({ uncutKind: 'support', level: 2 }), sheet, opts)
+      expect(copies.uncutRecommendations?.filter(r => r.gemId === support.id)).toHaveLength(2)
+      const skill = adviseForGem(makeParsedSkillGem({ name: 'Arc' }), sheet, opts)
+      expect(skill.warnings.some(w => w.includes(support.name))).toBe(false)
+      const gem = adviseForGem(makeParsedSupportGem({ name: support.name }), sheet, opts)
+      expect(gem.warnings).toEqual([])
+    })
+
     it('allows Gemling Legionnaire to receive an uncut support recommendation for a 2nd copy when the 1st copy is checked', () => {
       const lookup = makeLookup()
       const gemlingSheet = makeSheet({ className: 'Mercenary', ascendancy: 'Gemling Legionnaire' })

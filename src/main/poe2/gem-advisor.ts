@@ -159,12 +159,12 @@ function formatDuplicateWarning(
   fromSupportView = false
 ): string {
   if (isGemlingLegionnaire(ascendancy)) {
-    return `Duplicate support "${supportName}" is linked on ${allSkills.length} skills (${allSkills.join(', ')}) — Gemling Legionnaire allows at most 2 copies.`
+    return `Duplicate support "${supportName}" is linked on ${allSkills.length} skills (${allSkills.join(', ')}). Check restrictions for Gemling Legionnaire.`
   }
   if (fromSupportView) {
-    return `Duplicate support "${supportName}" is linked on ${allSkills.join(', ')} — PoE 2 allows only 1 copy per support gem (except Gemling Legionnaire).`
+    return `Duplicate support "${supportName}" is linked on ${allSkills.join(', ')}. Check this support's restrictions.`
   }
-  return `Duplicate support "${supportName}" is also linked on ${otherSkills.join(', ')} — PoE 2 allows only 1 copy per support gem (except Gemling Legionnaire).`
+  return `Duplicate support "${supportName}" is also linked on ${otherSkills.join(', ')}. Check this support's restrictions.`
 }
 
 function computeGroupSpirit(group: SkillGroup): number {
@@ -496,7 +496,7 @@ function adviseForUncutGem(
           const reqTier = resolveRequiredSupportTier(sup, opts.lookup)
           if (reqTier > entry.level) continue
 
-          const dedupeKey = allowTwoCopies
+          const dedupeKey = allowTwoCopies || sup.reusableSupport
             ? `${sup.id.trim().toLowerCase()}::${group.active.id.trim().toLowerCase()}`
             : sup.id.trim().toLowerCase()
           if (seenKeys.has(dedupeKey)) continue
@@ -746,7 +746,7 @@ function adviseForSupportGem(
     const maxAllowed = isGemlingLegionnaire(sheet.ascendancy) ? 2 : 1
     const matchedName = activeMatch.matchedGem?.name ?? entry.name
 
-    if (activeMatch.usedBySkills.length > maxAllowed) {
+    if (!activeMatch.matchedGem?.reusableSupport && activeMatch.usedBySkills.length > maxAllowed) {
       const skillNames = activeMatch.usedBySkills.map((u) => u.skillName)
       warnings.push(
         formatDuplicateWarning(matchedName, skillNames, skillNames.slice(1), sheet.ascendancy, true)

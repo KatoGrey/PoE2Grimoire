@@ -2,6 +2,7 @@
 // Zero Electron or Node runtime imports so it can be shared and tested anywhere.
 
 import type { AnointRecipe, GemKind, Poe2Attribute, Poe2GameDataKind } from '@shared/poe2-types'
+import { PLANNER_CLASSES } from '@shared/classes'
 
 type Obj = Record<string, unknown>
 
@@ -46,18 +47,8 @@ interface ClassAscendancyEntry {
   ascendancy?: string
 }
 
-const BUILTIN_CLASSES: Record<string, readonly string[]> = {
-  Sorceress: ['Stormweaver', 'Chronomancer', 'Disciple of Varashta'],
-  Witch: ['Infernalist', 'Blood Mage', 'Lich', 'Abyssal Lich'],
-  Ranger: ['Deadeye', 'Pathfinder'],
-  Monk: ['Invoker', 'Acolyte of Chayula'],
-  Warrior: ['Titan', 'Warbringer', 'Smith of Kitava'],
-  Mercenary: ['Witchhunter', 'Gemling Legionnaire', 'Tactician'],
-  Huntress: ['Amazon', 'Ritualist'],
-  Druid: ['Shaman', 'Oracle']
-}
-
 export interface ResolvedGemInfo {
+  reusableSupport?: boolean
   id: string
   name: string
   kind: GemKind
@@ -317,9 +308,11 @@ export function resolvePoe2Ascendancy(
 }
 
 const BUILTIN_ASCENDANCY_MAP = new Map<string, ClassAscendancyEntry>()
-for (const [className, ascendancies] of Object.entries(BUILTIN_CLASSES)) {
+for (const [classId, className, ascendancies] of PLANNER_CLASSES) {
+  BUILTIN_ASCENDANCY_MAP.set(normalizeKey(classId), { className })
   BUILTIN_ASCENDANCY_MAP.set(normalizeKey(className), { className })
-  for (const ascendancy of ascendancies) {
+  for (const [id, ascendancy] of Object.entries(ascendancies)) {
+    BUILTIN_ASCENDANCY_MAP.set(normalizeKey(id), { className, ascendancy })
     BUILTIN_ASCENDANCY_MAP.set(normalizeKey(ascendancy), { className, ascendancy })
   }
 }
@@ -404,6 +397,20 @@ function parseUncutKind(raw: unknown): 'skill' | 'support' | 'spirit' | undefine
   if (lower.includes('spirit') || lower.includes('meta') || lower.includes('persistent')) return 'spirit'
   if (lower.includes('skill') || lower.includes('active')) return 'skill'
   return undefined
+}
+
+/** Map the split Maxroll tree fields once for both the sheet and the canvas. */
+export function normalizePassiveSkill(entry: Obj): Obj {
+  const asc = nonEmpty(entry.ascendancy)
+  return {
+    ...entry,
+    isClassStart: entry.isClassStart ?? Array.isArray(entry.starting_node),
+    isAscendancyStart: entry.isAscendancyStart ?? entry.is_ascendancy_root,
+    isNotable: entry.isNotable ?? entry.is_notable,
+    isKeystone: entry.isKeystone ?? entry.is_keystone,
+    isJewelSocket: entry.isJewelSocket ?? entry.is_jewel_socket,
+    ascendancyName: entry.ascendancyName ?? (asc ? resolvePoe2Ascendancy(asc).ascendancy ?? asc : undefined)
+  }
 }
 
 function iterEntries(section: unknown): Array<[string, Obj]> {
@@ -491,16 +498,18 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
 
   /* 2. Characters / Ascendancies augmented from data.min.json */
   const ascendancyTable = new Map<string, ClassAscendancyEntry>(BUILTIN_ASCENDANCY_MAP)
-  for (const [, ch] of iterEntries(data.characters)) {
+  for (const [classKey, ch] of iterEntries(data.characters)) {
     const className = nonEmpty(ch.name) ?? nonEmpty(ch.id)
     if (!className) continue
+    ascendancyTable.set(normalizeKey(classKey), { className })
     ascendancyTable.set(normalizeKey(className), { className })
     const idKey = nonEmpty(ch.id)
     if (idKey) ascendancyTable.set(normalizeKey(idKey), { className })
     const ascList = ch.ascendancies ?? ch.ascendancy_classes
-    for (const [, asc] of iterEntries(ascList)) {
+    for (const [ascKey, asc] of iterEntries(ascList)) {
       const ascName = nonEmpty(asc.name) ?? nonEmpty(asc.id)
-      if (!ascName) continue
+      if (!ascName || ascName.startsWith('[DNT-UNUSED]')) continue
+      ascendancyTable.set(normalizeKey(ascKey), { className, ascendancy: ascName })
       ascendancyTable.set(normalizeKey(ascName), { className, ascendancy: ascName })
       const ascId = nonEmpty(asc.id)
       if (ascId) ascendancyTable.set(normalizeKey(ascId), { className, ascendancy: ascName })
@@ -594,8 +603,13 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     const baseItem = nonEmpty(entry.base_item)
     const id = nonEmpty(entry.id) ?? baseItem ?? rawKey
     const name = nonEmpty(entry.name) ?? nonEmpty(entry.display_name) ?? (humanizeMetadataId(id) || 'Unknown Gem')
-    const tags = mapTags(entry.gem_tags ?? entry.tags)
-    const lowerTags = new Set(tags.map((t) => t.toLowerCase()))
+    const skillGem = isObj(entry.skill_gem) ? entry.skill_gem : undefined
+    const effectTags = Array.isArray(skillGem?.effects)
+      ? skillGem.effects.filter(isObj).flatMap(effect => stringList(effect.tags))
+      : []
+    const tags = mapTags(entry.gem_tags ?? (effectTags.length ? effectTags : entry.tags))
+      .map(t => t.replace(/^\[(?:[^|\]]+\|)?([^\]]+)\]$/, '$1'))
+    const lowerTags = new Set([...tags, ...effectTags].map((t) => t.toLowerCase()))
     const spiritCost = finiteNum(entry.spiritCost ?? entry.spirit_cost ?? entry.spirit ?? entry.reservation)
     const acq = findAcq(id) ?? (baseItem ? findAcq(baseItem) : undefined) ?? findAcq(name)
 
@@ -631,9 +645,11 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
       kind = hintKind ?? 'active'
     }
 
-    const attribute = parseAttribute(entry.attribute ?? entry.primary_attribute ?? entry.color, entry)
+    const attribute = parseAttribute(entry.attribute ?? entry.primary_attribute ?? entry.color, skillGem ?? entry)
     const icon = resolveIcon(entry.icon ?? entry.icon_dds ?? entry.image)
-    const uncutTier = finiteNum(entry.uncutTier ?? entry.tier) ?? acq?.tier
+    const craftingLevel = finiteNum(skillGem?.crafting_level)
+    const uncutTier = finiteNum(entry.uncutTier ?? entry.tier) ??
+      (craftingLevel && craftingLevel > 0 ? craftingLevel : acq?.tier)
     const requiredLevel = finiteNum(entry.requiredLevel ?? entry.required_level ?? entry.reqLevel) ?? acq?.requiredLevel
 
     const prev =
@@ -647,6 +663,9 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
       kind: prev && prev.kind !== 'active' && kind === 'active' ? prev.kind : kind,
       attribute: attribute !== 'none' ? attribute : prev?.attribute ?? 'none',
       tags: tags.length > 0 ? tags : prev?.tags ?? []
+    }
+    if (kind === 'support' && effectTags.length && !lowerTags.has('lineage') && !lowerTags.has('persistent')) {
+      merged.reusableSupport = true
     }
     const finalSpirit = spiritCost ?? prev?.spiritCost
     if (finalSpirit !== undefined) merged.spiritCost = finalSpirit
@@ -925,7 +944,7 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
   }
 
   const mergePassiveSkillRef = (entry: Obj): Obj => {
-    const skillRef = finiteNum(entry.skill)
+    const skillRef = nonEmpty(entry.skill_id) ?? finiteNum(entry.skill)
     if (skillRef === undefined) return entry
     const referenced = passiveSkillsByKey.get(String(skillRef))
     if (!referenced) return entry
@@ -947,7 +966,7 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
   }
 
   for (const source of [tree.nodes, passiveTreeNodes, atlasTreeNodes, ...atlasSubTreeNodes]) {
-    for (const [k, entry] of iterEntries(source)) registerPassive(k, mergePassiveSkillRef(entry))
+    for (const [k, entry] of iterEntries(source)) registerPassive(k, normalizePassiveSkill(mergePassiveSkillRef(entry)))
   }
   for (const [k, entry] of iterEntries(tree.passive_skills)) {
     registerPassive(k, entry)

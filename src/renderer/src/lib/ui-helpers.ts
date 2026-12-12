@@ -392,6 +392,7 @@ export function detectStepDuplicateSupports(
     if (!activeName) continue
     const seenInGroup = new Set<string>()
     for (const sup of group.supports) {
+      if (sup.reusableSupport) continue
       const id = sup.id.trim().toLowerCase()
       if (!id || seenInGroup.has(id)) continue
       seenInGroup.add(id)

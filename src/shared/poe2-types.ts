@@ -152,10 +152,13 @@ export interface Poe2PlannerSkillStepRaw {
   [key: string]: unknown
 }
 
+export type PassiveAllocationRaw = number | { id: number; set?: number }
+export type PassiveHistoryRaw = (PassiveAllocationRaw | Poe2PlannerPassiveHistoryStepRaw)[]
+
 export interface Poe2PlannerPassiveHistoryStepRaw {
   name?: string
-  add?: number[]
-  remove?: number[]
+  add?: PassiveAllocationRaw[]
+  remove?: PassiveAllocationRaw[]
   set1?: number[]
   set2?: number[]
   [key: string]: unknown
@@ -163,7 +166,7 @@ export interface Poe2PlannerPassiveHistoryStepRaw {
 
 export interface Poe2PlannerPassiveVariantRaw {
   name?: string
-  history?: Poe2PlannerPassiveHistoryStepRaw[]
+  history?: PassiveHistoryRaw
   attributes?: Record<string, 0 | 1 | 2 | 'str' | 'dex' | 'int'>
   jewels?: Record<string, string | number>
   masteries?: Record<string, number | string>
@@ -190,7 +193,7 @@ export interface Poe2PlannerVariant {
   }
   passives?: {
     variants?: Poe2PlannerPassiveVariantRaw[]
-    history?: Poe2PlannerPassiveHistoryStepRaw[]
+    history?: PassiveHistoryRaw
     attributes?: Record<string, 0 | 1 | 2 | 'str' | 'dex' | 'int'>
     jewels?: Record<string, string | number>
     masteries?: Record<string, number | string>
@@ -247,6 +250,8 @@ export interface Poe2PlannerProfile {
 export type GemKind = 'active' | 'spirit' | 'meta' | 'support'
 
 export interface GemRef {
+  /** Ordinary support that can be linked independently on multiple skills. */
+  reusableSupport?: boolean
   id: string
   name: string
   kind: GemKind

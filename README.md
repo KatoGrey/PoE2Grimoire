@@ -10,8 +10,8 @@
 - Automatically opens beside Path of Exile 2's in-game Skills (`G`) or Passive Tree (`P`) panel using passive key-edge detection (only while PoE 2 is foreground and chat-safe).
 - **Skills Mode (`G`):**
   - Selects the matching Maxroll leveling skill step for your character level, with `<` / `>` step controls.
-  - Displays every Active, Spirit, and Meta skill with its ordered **Support Gems (1 → 5)**, attribute color coding (`STR`/`DEX`/`INT`), Support Tier (`I`/`II`/`III`), Weapon Set (`I`/`II`) badges, **Spirit reservation budget**, and **Duplicate Support warnings** (respecting Gemling Legionnaire's 2-copy rule).
-  - Click any gem directly in-game to check it off without stealing focus or audio from Path of Exile 2 (`noactivate64.dll`), staying synchronized with the Build Sheet and Plan shopping list.
+  - Displays Active, Spirit, and Meta skills with ordered **Support Gems (1 → 5)**, attribute colors, support tiers, weapon sets and a Spirit budget where available. Check flagged support restrictions in game, especially when the planner lacks gem data.
+  - Click a gem in the companion to check it off. When the same support appears on several skills, each link has its own checkbox. The Build Sheet and Plan shopping list stay synchronized.
 - **Passives Mode (`P`):**
   - Highlights your **Next Notable** and **Next Keystone** (`X pts away`).
   - Lists your next 10 passive allocations in order with `STR`/`DEX`/`INT` travel-node picks and Weapon Set `I`/`II` split badges.

@@ -16,7 +16,6 @@ import {
   attrLabel,
   countSupportOccurrencesInStep,
   formatSignedDelta,
-  isGemlingAscendancy,
   poe2,
   rarityColor,
   resolveOverlayBuildMeta,
@@ -187,7 +186,6 @@ export function Bubble() {
 
   const activeStep = appState?.companion.skillStep
   const checkedGems = buildMeta.entry?.checkedGems ?? appState?.companion.checkedGems ?? {}
-  const isGemling = isGemlingAscendancy(buildMeta.ascendancy)
 
   const handleToggleGem = (
     gemId: string,
@@ -199,7 +197,6 @@ export function Bubble() {
     const match = findGroupMatch(activeStep, skillIdOrName)
     const perGroup =
       Boolean(match) &&
-      isGemling &&
       isSupport &&
       countSupportOccurrencesInStep(activeStep, gemId) > 1
 

@@ -188,7 +188,7 @@ export function selectSkillStepForLevel(steps: SkillStep[], level: number | unde
 
 /**
  * Detect Support Gems socketed on more than the allowed number of distinct active skills.
- * PoE 2 allows 1 copy per Support Gem globally across all skills (2 copies for Gemling Legionnaire).
+ * Ordinary support copies are independent. Keep the legacy check for unclassified gems.
  * Returns a Map from canonical lowercase support gem ID -> ordered distinct active skill names.
  */
 export function detectDuplicateSupports(
@@ -205,6 +205,7 @@ export function detectDuplicateSupports(
 
     const seenInGroup = new Set<string>()
     for (const support of group.supports) {
+      if (support.reusableSupport) continue
       const canonicalId = support.id.trim().toLowerCase()
       if (!canonicalId || seenInGroup.has(canonicalId)) continue
       seenInGroup.add(canonicalId)
@@ -291,6 +292,7 @@ function resolveGemEntry(
   if (uncutTier !== undefined) gem.uncutTier = uncutTier
 
   if (kind === 'support') {
+    if (resolved.reusableSupport) gem.reusableSupport = true
     const tier = inferSupportTier(uncutTier, name, id)
     if (tier !== undefined) gem.tier = tier
   }
@@ -384,6 +386,7 @@ function resolveSkillSteps(
     rawSteps = rawSkills.steps.filter(isObj) as Poe2PlannerSkillStepRaw[]
   }
 
+  let previousMax: number | undefined
   return rawSteps.map((rawStep, stepIndex) => {
     const name = nonEmpty(rawStep.name) ?? `Step ${stepIndex + 1}`
     const explicitMin = finiteNum(rawStep.minLevel)
@@ -433,7 +436,13 @@ function resolveSkillSteps(
       groups,
       totalSpirit: computeStepSpirit(groups)
     }
-    if (minLevel !== undefined) step.minLevel = minLevel
+    // A broad label like "Act 1" after "Level 6 to 13" means the rest of that act.
+    if (minLevel !== undefined) {
+      step.minLevel = explicitMin === undefined && previousMax !== undefined && /^act\s*\d+$/i.test(name)
+        ? Math.max(minLevel, previousMax + 1)
+        : minLevel
+    }
+    previousMax = maxLevel
     if (maxLevel !== undefined) step.maxLevel = maxLevel
     return step
   })
@@ -1733,8 +1742,8 @@ export function buildPoe2Sheet(
   for (const [supportId, skills] of dupMap.entries()) {
     const supportName = supportNamesById.get(supportId) ?? lookup.gemById(supportId).name
     const ruleHint = isGemlingLegionnaire(ascendancy)
-      ? 'Gemling Legionnaire allows at most 2 copies'
-      : 'PoE 2 allows only 1 copy per support gem except Gemling Legionnaire'
+      ? 'check restrictions for Gemling Legionnaire'
+      : 'check restrictions on this support'
     warnings.push(
       `Duplicate support "${supportName}" used on ${skills.join(', ')} (${ruleHint}).`
     )

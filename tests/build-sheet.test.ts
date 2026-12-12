@@ -556,7 +556,53 @@ function makeGroup(
   }
 }
 
+it('replays single-node and grouped Maxroll allocations with named skills and orbit positions', () => {
+  const doc = makeRichGuideDoc()
+  const variant = doc.profile!.data.profiles[1]
+  variant.ascendancy = 'Shadow1'
+  variant.passives = { variants: [{ history: [
+    10364, { id: 42857, set: 1 }, { add: [{ id: 7576, set: 2 }, 11312] }
+  ] }] }
+  const tree = {
+    passive_tree: {
+      groups: { 1201: { x: 1800, y: -1200 } },
+      nodes: {
+        10364: { skill_id: 'attack_speed25', parent: 1201, radius: 1, position: 0 },
+        42857: { skill_id: 'speed' }, 7576: { skill_id: 'speed' },
+        11312: { skill_id: 'AscendancyShadow1Notable7' }
+      }
+    },
+    passive_skills: {
+      attack_speed25: { name: 'Attack Damage' }, speed: { name: 'Speed' },
+      AscendancyShadow1Notable7: { name: 'Into the Shadows', is_notable: true, ascendancy: 'Shadow1' }
+    }
+  }
+  const view = buildPassiveTreeView(doc, 1, tree)
+  expect(view.allocationOrder).toEqual([10364, 42857, 7576, 11312])
+  expect(view.nodes.find(n => n.id === 10364)).toMatchObject({ name: 'Attack Damage', x: 1800, y: -1282 })
+  expect(view.nodes.find(n => n.id === 11312)).toMatchObject({ kind: 'notable', ascendancyName: 'Assassin' })
+  expect(view.nodes.find(n => n.id === 42857)?.weaponSet).toBe(1)
+  expect(view.nodes.find(n => n.id === 7576)?.weaponSet).toBe(2)
+  expect(view.totalPoints).toBe(2)
+  expect(view.ascendancyPoints).toBe(1)
+  const lookup = createGameDataLookup({ tree })
+  expect(lookup.passiveNode(11312)).toMatchObject({ name: 'Into the Shadows', isNotable: true })
+  expect(buildPoe2Sheet(doc, 1, lookup).passivesSummary.ascendancyPoints).toBe(1)
+})
+
 describe('selectSkillStepForLevel', () => {
+  it('keeps later act labels after explicit leveling ranges in planner order', () => {
+    const doc = makeRichGuideDoc()
+    doc.profile!.data.profiles[1].skills!.steps = [
+      'Level 2: Clearfell', 'Level 2: Defeat Areagne', 'Level 3 to 5', 'Level 6 to 13', 'Act 1', 'Act 2'
+    ].map(name => ({ name, skills: [] }))
+    const { skillSteps } = buildPoe2Sheet(doc, 1, createGameDataLookup({}))
+    expect(selectSkillStepForLevel(skillSteps, 1)).toBe(0)
+    expect(selectSkillStepForLevel(skillSteps, 13)).toBe(3)
+    expect(selectSkillStepForLevel(skillSteps, 14)).toBe(4)
+    expect(selectSkillStepForLevel(skillSteps, 16)).toBe(5)
+  })
+
   const steps: SkillStep[] = [
     { index: 0, name: 'Level 2: Clearfell', groups: [], totalSpirit: 0 },
     { index: 1, name: 'Level 3 to 5', groups: [], totalSpirit: 0 },

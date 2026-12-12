@@ -5,7 +5,6 @@ import {
   attrLabel,
   countSupportOccurrencesInStep,
   isGemChecked,
-  isGemlingAscendancy,
   poe2,
   resolveOverlayBuildMeta,
   romanTier,
@@ -82,7 +81,6 @@ export function Companion() {
   )
 
   const checkedGems = companion?.checkedGems ?? buildMeta.entry?.checkedGems ?? {}
-  const isGemling = isGemlingAscendancy(buildMeta.ascendancy)
   const activeStep = companion?.skillStep
   const mode: CompanionMode = companion?.mode ?? 'skills'
   const charLevel = companion?.characterLevel ?? appState?.character.level ?? 1
@@ -143,7 +141,7 @@ export function Companion() {
   ): void => {
     if (!guideKey || !activeStep) return
     const perGroup =
-      isGemling && isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
+      isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
     toggleStepGemCheckedSynced(
       guideKey,
       checkedGems,

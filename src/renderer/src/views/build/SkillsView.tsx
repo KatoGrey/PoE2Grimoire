@@ -60,7 +60,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
   ): void => {
     if (!activeStep) return
     const perGroup =
-      isGemling && isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
+      isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
     toggleGroupGemCheckedSynced(
       entry.key,
       entry.checkedGems,
@@ -154,7 +154,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
         <div className="dup-warning-banner" role="alert">
           <strong style={{ color: '#ff8a8a' }}>
             ⚠ Duplicate Support Gem{dupEntries.length > 1 ? 's' : ''} Detected
-            {isGemling ? ' (Gemling Legionnaire max 2 copies)' : ' (PoE 2 allows 1 copy per support)'}
+            {isGemling ? ' (check Gemling allowances)' : ' (check support restrictions)'}
           </strong>
           {dupEntries.map(([id, rec]) => (
             <div key={id}>

@@ -8,6 +8,33 @@ import type { Poe2GameDataKind } from '@shared/poe2-types'
 
 const tempDirs: string[] = []
 
+it('reads nested support requirements and separates repeatable gems from Lineage and persistent effects', () => {
+  const support = (tags: string[]) => ({
+    item_class: 'Support Skill Gem',
+    skill_gem: { requirements: { dex: 100 }, effects: [{ tags: ['support', ...tags] }], crafting_level: 2 }
+  })
+  const lookup = createGameDataLookup({ data: { items: {
+    ordinary: support(['attack']), lineage: support(['lineage']), reserved: support(['persistent'])
+  } } })
+  expect(lookup.gemById('ordinary')).toMatchObject({ attribute: 'dex', uncutTier: 2, reusableSupport: true })
+  expect(lookup.gemById('lineage').reusableSupport).toBeFalsy()
+  expect(lookup.gemById('reserved').reusableSupport).toBeFalsy()
+})
+
+it('labels the Shadow planner before the game data finishes loading', () => {
+  const lookup = createGameDataLookup({})
+  expect(lookup.ascendancyLabel('DexIntFour').className).toBe('Shadow')
+  expect(lookup.ascendancyLabel('Shadow1').ascendancy).toBe('Assassin')
+})
+
+it('resolves planner class and ascendancy IDs stored as game data dictionary keys', () => {
+  const lookup = createGameDataLookup({ data: { characters: {
+    IntFourb: { name: 'Sorceress', ascendancies: { StormID: { name: 'Stormweaver' } } }
+  } } })
+  expect(lookup.ascendancyLabel('IntFourb').className).toBe('Sorceress')
+  expect(lookup.ascendancyLabel('StormID').ascendancy).toBe('Stormweaver')
+})
+
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'poe2grimoire-gamedata-'))
   tempDirs.push(dir)
