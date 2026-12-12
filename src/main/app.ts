@@ -9,7 +9,7 @@ import {
   shell,
   type Rectangle
 } from 'electron'
-import { existsSync, readFileSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Inlays } from './live/inlays'
 import { buildPassiveRouteProgress } from './live/ocr-intelligence'
@@ -23,7 +23,7 @@ import {focusCandidate} from '@shared/link-focus'
 import {listPlans,readPlan} from './build/planner-shelf'
 import {importNativePlan} from './build/native-import'
 import { makeNativePlan, parseNativePlan,saveNativePlan } from './build/native-planner'
-import { readFile,stat } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import type { ParsedClipboardEntry,PriceInfo } from '@shared/poe2-types'
 import { JourneyTracker } from './live/journey'
 import { manualCopies } from './ee2/manual-copies'
@@ -87,7 +87,9 @@ import { GAME_DATA_KINDS, GameDataStore } from './gamedata/store'
 import { buildReferenceCatalog } from './gamedata/reference-data'
 import type { ReferenceCatalog } from '@shared/reference-types'
 import { HotkeyManager, findAllEe2Conflicts, assertShortcutEdit } from './hotkeys'
-import { Library, sanitizeImportedDoc, type RemovedLibraryItem } from './library'
+import { Library, sanitizeImportedDoc, visibleVariants, type RemovedLibraryItem } from './library'
+import { portableCharacter, portableSettings, restorePins } from './backup'
+import { copyRecords, type PortableRecords, type PreviewResult, type RestoreChoices, type RestorePreview, type RestoreResult } from '@shared/portable-data'
 import { PanelCompanionWatcher,resolveSingleVk } from './live/panel-companion'
 import { attachPlannerToGuide } from './maxroll/capture'
 import { Importer } from './maxroll/importer'
@@ -2562,8 +2564,12 @@ export class PoE2GrimoireApp {
       this.pushState()
       return { ok: true, key, pending: true }
     })
-    this.handle('library:export', () => this.exportLibrary())
+    this.handle('library:export', records => this.exportLibrary(records))
     this.handle('library:import', () => this.importLibrary())
+    this.handle('library:restore', (token, choices) => this.restoreLibrary(token, choices))
+    this.handle('library:cancelRestore', token => {
+      if (this.pendingRestore?.preview.token === token) this.pendingRestore = undefined
+    })
 
     this.handle('toggleGemChecked', (key, gemKey, checked) => {
       this.library.toggleGemChecked(key, gemKey, checked)
@@ -2777,7 +2783,7 @@ export class PoE2GrimoireApp {
   /* Backup Export / Import & Shutdown                                 */
   /* ---------------------------------------------------------------- */
 
-  private async exportLibrary(): Promise<AddResult> {
+  private async exportLibrary(records?: PortableRecords): Promise<AddResult> {
     const res = await dialog.showSaveDialog(this.codex.win, {
       title: 'Back up your PoE2Grimoire',
       defaultPath: `PoE2Grimoire-backup-${new Date().toISOString().slice(0, 10)}.json`,
@@ -2788,54 +2794,135 @@ export class PoE2GrimoireApp {
     const docs = library.map((e) => this.library.doc(e.key)).filter((d): d is GuideDoc => Boolean(d))
     const backup = {
       app: 'PoE2Grimoire',
-      version: 1,
+      version: 2,
+      records: copyRecords(records),
       exportedAt: new Date().toISOString(),
       library,
       docs,
       pins: this.pinsStore.value,
       character: this.characterStore.value,
-      settings: this.settings
+      settings: portableSettings(this.settings)
     }
     try {
-      writeFileSync(res.filePath, JSON.stringify(backup, null, 2), 'utf8')
+      if (docs.length !== library.length) {
+        return { ok: false, error: 'Some guide files are missing. Refresh the affected builds and try again.' }
+      }
+      const serialized = JSON.stringify(backup)
+      if (Buffer.byteLength(serialized) > 128 * 1024 * 1024) {
+        return { ok: false, error: 'This library exceeds the 128 MB backup limit.' }
+      }
+      await writeFile(res.filePath, serialized, 'utf8')
       this.toast({ id: 'backup', text: `Backed up ${library.length} PoE 2 builds.`, tone: 'good' })
       return { ok: true, key: res.filePath }
-    } catch (err) {
-      const msg = `Couldn't save backup: ${(err as Error).message}`
+    } catch {
+      const msg = 'Couldn’t save the backup. Check the destination and try again.'
       this.toast({ id: 'backup', text: msg, tone: 'bad' })
       return { ok: false, error: msg }
     }
   }
 
-  private async importLibrary(): Promise<AddResult> {
+  private pendingRestore?: {
+    preview: RestorePreview
+    docs: GuideDoc[]
+    entries: Map<string, Partial<LibraryEntry>>
+    pins: unknown
+    character: unknown
+    settings: Partial<Settings>
+    records: PortableRecords
+  }
+
+  private async importLibrary(): Promise<PreviewResult> {
+    this.pendingRestore = undefined
     const res = await dialog.showOpenDialog(this.codex.win, {
-      title: 'Restore a PoE2Grimoire backup',
+      title: 'Preview a PoE2Grimoire backup',
       properties: ['openFile'],
       filters: [{ name: 'PoE2Grimoire backup', extensions: ['json'] }]
     })
     if (res.canceled || !res.filePaths[0]) return { ok: false, error: '' }
     try {
-      const data = JSON.parse(readFileSync(res.filePaths[0], 'utf8')) as {
-        app?: unknown
-        library?: unknown
-        docs?: unknown
+      const path = res.filePaths[0]
+      if ((await stat(path)).size > 128 * 1024 * 1024) {
+        throw new Error('This backup is too large to preview safely (128 MB limit).')
       }
+      const data = JSON.parse(await readFile(path, 'utf8'))
       if (!data || data.app !== 'PoE2Grimoire' || !Array.isArray(data.library) || !Array.isArray(data.docs)) {
-        throw new Error("That file isn't a PoE2Grimoire backup.")
+        throw new Error("That file isn’t a PoE2Grimoire backup.")
       }
-      if(!this.gamedata.get('tree')&&data.docs.some(d=>typeof d?.nativeCode==='string'))await this.refreshGameData()
-      const saved = data.library as Array<Partial<LibraryEntry>>
+      if (data.version != null && ![1, 2].includes(data.version)) {
+        throw new Error('This backup uses a different format. Check for an app update.')
+      }
+      if (!this.gamedata.get('tree') && data.docs.some((d: GuideDoc) => typeof d?.nativeCode === 'string')) {
+        await this.refreshGameData()
+      }
+      const entries = new Map<string, Partial<LibraryEntry>>()
+      for (const e of data.library) if (typeof e?.key === 'string') entries.set(e.key, e)
+      const docs: GuideDoc[] = []
+      const guides = this.library.list().map(({ key, variants }) => ({ key, variants }))
+      const seen = new Set(guides.map(g => g.key))
+      const fileKey = (key: string) => key.replace(/[^a-z0-9_-]+/gi, '_').toLowerCase()
+      const occupied = new Set(guides.map(g => fileKey(g.key)))
+      let duplicates = 0
+      for (const raw of data.docs as GuideDoc[]) {
+        try {
+          const doc = typeof raw?.nativeCode === 'string'
+            ? importNativePlan(raw.nativeCode, this.gamedata.get('tree')).doc
+            : sanitizeImportedDoc(raw)
+          if (!doc || doc.key.length > 220) continue
+          if (seen.has(doc.key)) { duplicates++; continue }
+          if (occupied.has(fileKey(doc.key))) continue
+          if (doc.profile && !Array.isArray(doc.profile.data?.profiles)) continue
+          const variants = visibleVariants(doc)
+          seen.add(doc.key)
+          occupied.add(fileKey(doc.key))
+          docs.push(doc)
+          guides.push({ key: doc.key, variants })
+        } catch { /* Count a malformed plan as skipped and inspect the remaining guides. */ }
+      }
+      const character = portableCharacter(data.character, guides)
+      const settings = portableSettings(data.settings)
+      const pins = restorePins(data.pins, guides, this.pinsStore.value, MAX_PINS)
+      const records = copyRecords(data.records)
+      const preview: RestorePreview = {
+        token: crypto.randomUUID(),
+        exportedAt: typeof data.exportedAt === 'string' && Number.isFinite(Date.parse(data.exportedAt))
+          ? new Date(data.exportedAt).toISOString() : undefined,
+        titles: docs.map(doc => doc.title), duplicates,
+        skipped: data.docs.length - docs.length - duplicates,
+        pins: Math.max(0, pins.length - this.pinsStore.value.length),
+        records: Object.keys(records).length,
+        character: character && {
+          name: character.name || character.className, level: character.level,
+          items: Object.keys(character.equipped).length
+        },
+        appearance: Object.keys(settings).length > 0
+      }
+      this.pendingRestore = { preview, docs, entries, pins: data.pins, character: data.character, settings, records }
+      return { ok: true, preview }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof SyntaxError ? 'This backup contains invalid JSON.'
+          : err instanceof Error && !('code' in err) ? err.message : 'Couldn’t read that backup.'
+      }
+    }
+  }
+
+  private restoreLibrary(token: string, choices: RestoreChoices): RestoreResult {
+    const pending = this.pendingRestore
+    if (!pending || pending.preview.token !== token) {
+      return { ok: false, error: 'The preview has expired. Choose your backup again.' }
+    }
+    this.pendingRestore = undefined
+    try {
+      const { preview, docs, entries, settings, records } = pending
+      const report: string[] = []
+      const failures: string[] = []
       let added = 0
-      for (const rawDoc of (data.docs as unknown[]).slice(0, 500)) {
-        let doc = sanitizeImportedDoc(rawDoc)
-        if(rawDoc&&typeof rawDoc==='object'&&'nativeCode' in rawDoc && typeof rawDoc.nativeCode==='string'){
-          try {doc=importNativePlan(rawDoc.nativeCode,this.gamedata.get('tree')).doc}
-          catch{continue}
-        }
-        if (!doc) continue
+      // Adding prepends each guide. Keep the original order within the restored group.
+      for (const doc of choices.builds ? [...docs].reverse() : []) {
         if (this.library.has(doc.key)) continue
         this.library.add(doc)
-        const meta = saved.find((e) => e && e.key === doc.key)
+        const meta = entries.get(doc.key)
         if (meta) {
           this.library.patch(doc.key, {
             ...(typeof meta.customName === 'string' ? { customName: meta.customName } : {}),
@@ -2867,22 +2954,45 @@ export class PoE2GrimoireApp {
         }
         added++
       }
-      this.library.migrateGearChecks((key, variant) => this.sheet(key, variant))
-      this.toast({
-        id: 'restore',
-        text: added ? `Restored ${added} PoE 2 builds.` : 'Nothing new in that backup.',
-        tone: added ? 'good' : 'info'
-      })
+      if (choices.builds) report.push(`${added} new builds`)
+      if (preview.duplicates) report.push(`${preview.duplicates} existing kept`)
+      if (preview.skipped) failures.push(`${preview.skipped} unreadable builds skipped`)
+      if (choices.character) {
+        const saved = portableCharacter(pending.character, this.library.list())
+        if (saved) {
+          if (this.lastRemoved) delete this.lastRemoved.follow
+          this.characterStore.set(normalizeCharacter(saved))
+          this.configureInlays()
+          if (this.activeBubble) this.dismissBubble()
+          report.push('character and My Gear')
+        } else failures.push('character unavailable')
+      }
+      if (added || choices.character) this.library.migrateGearChecks((key, variant) => this.sheet(key, variant))
+      if (choices.pins) {
+        const current = this.pinsStore.value
+        const next = restorePins(pending.pins, this.library.list(), current, MAX_PINS)
+        const count = next.length - current.length
+        if (count > 0) this.pinsStore.set(next)
+        report.push(`${Math.max(count, 0)} new pins`)
+        if (count < preview.pins) failures.push('some pins need a matching build or free HUD space')
+      }
+      if (choices.appearance && preview.appearance) {
+        const next = patchSettings(this.settings, settings)
+        this.settingsStore.set({ ...next, layoutPreset: 'custom' })
+        this.codex.win.webContents.setZoomFactor(next.uiScale)
+        this.codex.redock(next, this.game.gameRect)
+        this.updateFade()
+        report.push('appearance')
+      }
+      this.updateHud()
       this.pushCompanionUpdate()
       this.pushState()
-      return { ok: true, key: String(added) }
-    } catch (err) {
-      const msg =
-        err instanceof SyntaxError
-          ? "That file isn't a PoE2Grimoire backup."
-          : (err as Error).message || "Couldn't read that backup."
-      this.toast({ id: 'restore', text: msg, tone: 'bad' })
-      return { ok: false, error: msg }
+      if (choices.records) report.push('local progress selected')
+      const message = [report.join(' · '), failures.join(' · ')].filter(Boolean).join('. ')
+      return { ok: true, message: message || 'No changes.', records: choices.records ? records : undefined }
+    } catch {
+      this.pushState()
+      return { ok: false, error: 'Restore stopped. Review your Library before trying again.' }
     }
   }
 

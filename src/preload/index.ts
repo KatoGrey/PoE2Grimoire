@@ -55,6 +55,8 @@ const INVOKE_ALLOW: Record<InvokeName, true> = {
   'library:refresh': true,
   'library:export': true,
   'library:import': true,
+  'library:restore': true,
+  'library:cancelRestore': true,
   toggleGemChecked: true,
   equipCopiedItem: true,
   syncEe2Config: true,

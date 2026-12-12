@@ -120,8 +120,10 @@ export interface Invokes {
   'library:toggleQuest': (key: string, questId: string, checked: boolean) => void
   'library:notes': (key: string, text: string) => void
   'library:refresh': (key: string) => AddResult
-  'library:export': () => AddResult
-  'library:import': () => AddResult
+  'library:export': (records?: import('./portable-data').PortableRecords) => AddResult
+  'library:import': () => import('./portable-data').PreviewResult
+  'library:restore': (token: string, choices: import('./portable-data').RestoreChoices) => import('./portable-data').RestoreResult
+  'library:cancelRestore': (token: string) => void
 
   /** Toggle checked state for a build gem from SkillsView or the live Skills Companion. */
   toggleGemChecked: (key: string, gemKey: string, checked: boolean) => void

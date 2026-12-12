@@ -1,3 +1,4 @@
+import { BackupPanel } from '@r/components/BackupPanel'
 import { useEffect, useState } from 'react'
 import { ShortcutSettings } from '@r/components/ShortcutSettings'
 import { HUD_ANCHORS, LAYOUT_PRESETS, describeScreen } from '@shared/layout'
@@ -871,22 +872,9 @@ export function Settings({ state, onClose }: SettingsProps) {
 
               <section className="settings-section">
                 <div className="settings-section-title">Backup &amp; System</div>
+                <BackupPanel />
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void poe2.invoke('library:export')}
-                  >
-                    Export Backup (.json)
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void poe2.invoke('library:import')}
-                  >
-                    Import Backup (.json)
-                  </button>
                   <button
                     type="button"
                     className="btn"
@@ -910,7 +898,7 @@ export function Settings({ state, onClose }: SettingsProps) {
 
                 <div style={{ fontSize: '0.78em', color: 'var(--ink-muted)', display: 'flex', justifyContent: 'space-between' }}>
                   <span>PoE2Grimoire v{appVersion}</span>
-                  <span>Zero game injection · 100% ToS-safe</span>
+                  <span>Independent community companion</span>
                 </div>
               </section>
             </>

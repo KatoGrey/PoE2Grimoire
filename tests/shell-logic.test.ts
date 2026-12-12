@@ -293,6 +293,54 @@ describe('Library CRUD, gem progress, gear checklist, and undoRemove', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
+  it('previews private backups, keeps existing builds, restores only selected data and consumes the token once', async () => {
+    const library = new Library(tempDir)
+    const existing = makeGuideDoc()
+    const added = makeGuideDoc({ key: 'guide:orb', title: 'Orb', url: 'https://maxroll.gg/poe2/build-guides/orb' })
+    library.add(existing)
+    const file = join(tempDir, 'private.json')
+    const { writeFileSync } = await import('node:fs')
+    const { dialog } = await import('electron')
+    writeFileSync(file, JSON.stringify({
+      app: 'PoE2Grimoire', version: 1,
+      docs: [existing, added, { nativeCode: 'bad' }, { key: 'broken' }],
+      library: [{ key: existing.key, notes: 'do not overwrite' }, { key: added.key, notes: 'restored' }],
+      character: { ...DEFAULT_CHARACTER, level: 55, followingKey: added.key, followingVariant: 1 },
+      pins: [{ id: 'note', kind: 'text', title: 'My pin', body: 'Progress' }],
+      settings: { ...DEFAULT_SETTINGS, accent: 'vaal' },
+      records: { 'journey:v1:unlinked': '["act1"]' }
+    }))
+    vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: [file] })
+    const store = <T,>(value: T) => ({ value, set(data: T) { this.value = data } })
+    const app = Object.assign(Object.create(PoE2GrimoireApp.prototype), {
+      library, codex: { win: {} }, gamedata: { get: () => ({}) },
+      characterStore: store(DEFAULT_CHARACTER), pinsStore: store([]), settingsStore: store(DEFAULT_SETTINGS),
+      pushCompanionUpdate: vi.fn(), pushState: vi.fn(), updateHud: vi.fn(), sheet: vi.fn(),
+      configureInlays: vi.fn(), dismissBubble: vi.fn(), toast: vi.fn()
+    })
+    const { preview } = await app.importLibrary()
+    expect(preview).toMatchObject({ titles: ['Orb'], skipped: 2, duplicates: 1, pins: 1, records: 1 })
+    expect(library.has(added.key)).toBe(false)
+    const choices = { builds: true, pins: true, appearance: false, character: false, records: true }
+    expect(app.restoreLibrary('wrong', choices).ok).toBe(false)
+    const result = app.restoreLibrary(preview.token, choices)
+    expect(result.ok).toBe(true)
+    expect(result.records['journey:v1:unlinked']).toBe('["act1"]')
+    expect(library.entry(added.key)?.notes).toBe('restored')
+    expect(library.entry(existing.key)?.notes).toBe('')
+    expect(app.pinsStore.value).toHaveLength(1)
+    expect(app.characterStore.value.level).toBe(DEFAULT_CHARACTER.level)
+    expect(app.settingsStore.value).toEqual(DEFAULT_SETTINGS)
+    expect(app.restoreLibrary(preview.token, choices).ok).toBe(false)
+    const again = await app.importLibrary()
+    expect(again.preview.duplicates).toBe(2)
+    expect(again.preview.pins).toBe(0)
+    const done = app.restoreLibrary(again.preview.token, { ...choices, builds: false, character: true })
+    expect(done.ok).toBe(true)
+    expect(app.characterStore.value).toMatchObject({ level: 55, followingKey: added.key, followingVariant: 1 })
+    library.flush()
+  })
+
   it('adds a guide, resolves visible variants, switches variant & skillStep, and persists checklists', () => {
     const lib = new Library(tempDir)
     const doc = makeGuideDoc()
