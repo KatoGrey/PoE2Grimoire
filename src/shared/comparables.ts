@@ -366,7 +366,7 @@ export function compareEquipment(
         asking: row.price?.asking,
         item: candidate,
         variant: declaredVariant(candidate.raw),
-        pasted: false
+        pasted: row.source === 'paste'
       }
     ]
   })

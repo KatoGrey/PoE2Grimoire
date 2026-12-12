@@ -852,6 +852,7 @@ export function resolveGearAndJewels(
     }
 
     if (baseType) item.baseType = baseType
+    if (baseInfo?.itemClass) item.itemClass = baseInfo.itemClass
     const ilvl = finiteNum(raw.ilvl)
     if (ilvl !== undefined) item.ilvl = ilvl
     const quality = finiteNum(raw.quality)

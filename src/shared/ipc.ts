@@ -68,6 +68,7 @@ export interface Invokes {
   'economy:explore': (request:import('./economy').EconomyRequest)=>import('./economy').EconomyResponse
   'trade:open': (url:string)=>void
   'checks:clear': ()=>void
+  'checks:paste': (text:string,league:string)=>{ok:true;id:string}|{ok:false;error:string}
   'checks:exchange':(id:string)=>void
   'checks:open': (id:string)=>void
   'checks:hold': (id:string,held:boolean)=>void

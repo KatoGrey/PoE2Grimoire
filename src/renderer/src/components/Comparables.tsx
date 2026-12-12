@@ -358,10 +358,18 @@ function ItemComparison({
         </button>
       </div>
       <div className="cmp-tip">
-        <b>Shift + Alt + click</b> the item in game to fill Market filters.
-        {stream
-          ? ' Use local pasted prices for a stream.'
-          : ' Copy priced gear in game or enter asking prices below.'}
+        {check.source === 'paste' ? (
+          gear
+            ? 'Paste listed gear to compare rolls, or enter asking prices below.'
+            : 'Enter asking prices below to compare player listings.'
+        ) : (
+          <>
+            <b>Shift + Alt + click</b> the item in game to fill Market filters.
+            {stream
+              ? ' Use local pasted prices for a stream.'
+              : ' Copy priced gear in game or enter asking prices below.'}
+          </>
+        )}
       </div>
       <div className="cmp-switch">
         <button type="button" aria-pressed={!filters} onClick={() => setFilters(false)}>

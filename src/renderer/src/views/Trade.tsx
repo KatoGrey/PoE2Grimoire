@@ -5,12 +5,15 @@ import { rateTable } from '@shared/appraisal'
 import { useListingTime } from '@r/components/ListingAppraisal'
 import { marketLifetime } from '@shared/economy'
 import { Comparables } from '@r/components/Comparables'
+import { ItemPaste } from '@r/components/ItemPaste'
+import { GearComparison } from '@r/hud/GearComparison'
+import { verdictForSlot } from '@shared/gear-comparison'
 import { PricePanel } from '@r/components/PricePanel'
 import { useRates } from '@r/lib/quotes'
 import { priceLeague, showStreamPrices, StreamPriceHelp } from './Home'
 import { formatRelativeTime, poe2, resolveOverlayBuildMeta } from '@r/lib/bridge'
 import type { AppState } from '@shared/types'
-import type { BubblePayload, Poe2BuildSheet } from '@shared/poe2-types'
+import type { BubblePayload, GearSlotKey, Poe2BuildSheet } from '@shared/poe2-types'
 import {
   checkDetails,
   filterChecks,
@@ -30,7 +33,7 @@ const sections = ['Recent', 'Upgrades', 'Saved', 'Compare'] as const
 const filters: [CheckFilter, string][] = [
   ['all', 'All checks'],
   ['quoted', 'With price'],
-  ['listed', 'Copied asks'],
+  ['listed', 'With an ask'],
   ['equipment', 'Equipment'],
   ['upgrade', 'Upgrades'],
   ['craft', 'Craft'],
@@ -123,10 +126,16 @@ function JournalEntry({
 }) {
   const [expanded, setExpanded] = useState(first)
   const [started, setStarted] = useState(first)
+  const [slot, setSlot] = useState<GearSlotKey>()
   const league = check.price?.league || actions.league
   const { data } = useRates(league, prices && expanded)
   const currencySnapshot = prices && expanded ? data : undefined
-  const d = checkDetails(check)
+  const d = checkDetails(
+    check.kind === 'equipment' && slot ? { ...check, verdict: verdictForSlot(check.verdict, slot) } : check
+  )
+  const pasted = check.source === 'paste'
+  const copySource = check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'
+  const source = pasted ? 'Pasted' : actions.stream ? 'Local check' : copySource
   const price = check.price
   const dated = price?.fetched && (Date.now() - price.fetched >= marketLifetime || price.fetched > Date.now())
   const quote = dated ? null : quoteRange(price)
@@ -156,8 +165,7 @@ function JournalEntry({
         <span className="tr-label">
           <b>{d.name}</b>
           <small title={new Date(check.at).toLocaleString()}>
-            {actions.stream ? 'Local check' : check.source === 'ee2-ctrl-d' ? 'EE2' : 'Ctrl+C'} ·{' '}
-            {formatRelativeTime(check.at)} · {league}
+            {source} · {formatRelativeTime(check.at)} · {league}
           </small>
         </span>
         <span className="tr-flag" data-result={d.badge}>
@@ -175,7 +183,10 @@ function JournalEntry({
             Checked in {league}. The current league is {actions.league}.
           </div>
         )}
-        {price && <PricePanel price={price} />}
+        {price && <PricePanel price={price} pasted={pasted} />}
+        {started && check.kind === 'equipment' && (
+          <GearComparison verdict={check.verdict} slot={slot} onSlotChange={setSlot} />
+        )}
         {started && (
           <Comparables
             expanded
@@ -188,7 +199,7 @@ function JournalEntry({
             open={actions.open}
           />
         )}
-        {!actions.stream && price && !price.category && !price.asking && check.kind === 'equipment' && (
+        {!pasted && !actions.stream && price && !price.category && !price.asking && check.kind === 'equipment' && (
           <small>Use Ctrl+D over this item for an Exiled Exchange 2 price check.</small>
         )}
         {d.mods.length > 0 && (
@@ -219,20 +230,23 @@ function Journal({
   state,
   actions,
   clear,
+  onChecked,
   focus
 }: {
   state: AppState
   actions: Actions
   clear: () => void
+  onChecked: (id: string) => void
   focus?: string
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<CheckFilter>('all')
   const [confirm, setConfirm] = useState(false)
+  const [pasting, setPasting] = useState(false)
   const checks = state.recentChecks ?? []
   const rows = filterChecks(checks, query, filter)
   const requested = rows.findIndex((c) => c.id === focus)
-  if (requested > 0) rows.unshift(...rows.splice(requested, 1))
+  if (requested > 0 && rows[requested].source !== 'paste') rows.unshift(...rows.splice(requested, 1))
   return (
     <section className="tr-panel tr-recent">
       <div className="tr-heading">
@@ -242,16 +256,32 @@ function Journal({
             {rows.length} / {checks.length}
           </span>
         )}
-        {!!checks.length && (
-          <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(!confirm)}>
-            {confirm ? 'Cancel' : 'Clear'}
+        <div className="ip-actions-head">
+          <button
+            className="btn btn-sm"
+            aria-expanded={pasting}
+            aria-controls={pasting ? 'trade-paste' : undefined}
+            onClick={() => {
+              setConfirm(false)
+              setPasting(!pasting)
+            }}
+          >
+            {pasting ? 'Close paste' : 'Paste item'}
           </button>
-        )}
+          {!!checks.length && !pasting && (
+            <button className="btn btn-ghost btn-sm" onClick={() => setConfirm(!confirm)}>
+              {confirm ? 'Cancel' : 'Clear'}
+            </button>
+          )}
+        </div>
       </div>
-      {actions.stream && (
+      {pasting && (
+        <ItemPaste league={actions.league} prices={state.settings.inlay.prices} onChecked={onChecked} />
+      )}
+      {actions.stream && !pasting && (
         <div className={checks.length ? 'tr-form' : 'tr-empty'}>
           <StreamPriceHelp state={state} />
-          <small>History only includes items copied from a local game.</small>
+          <small>Paste an item here or copy one in a local game to add a check.</small>
           <button className="btn btn-sm" onClick={() => void poe2.invoke('ui:tab', 'market')}>
             Search market
           </button>
@@ -322,10 +352,10 @@ function Journal({
             ))}
           </div>
         </>
-      ) : actions.stream ? null : (
+      ) : actions.stream || pasting ? null : (
         <div className="tr-empty">
           <kbd>Ctrl + C</kbd>
-          <strong>Inspect an item in Path of Exile 2</strong>
+          <strong>Paste an item here or copy one in game</strong>
           {state.settings.ee2.watchClipboard
             ? 'Point at an item and copy it in game. Your last 40 checks stay here for this session.'
             : 'Turn on clipboard checks in Settings to log copied items.'}
@@ -751,13 +781,15 @@ export function Trade({ state }: { state: AppState }) {
   const [status, setStatus] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
   const [focusCheck, setFocusCheck] = useState<{ id: string; at: number }>()
+  const openCheck = (id: string) => {
+    setSection('Recent')
+    setFocusCheck({ id, at: Date.now() })
+    scroll.current?.scrollTo(0, 0)
+  }
   useEffect(
     () =>
       poe2.on('command', (cmd) => {
-        if (cmd.type !== 'inspectTrade') return
-        setSection('Recent')
-        setFocusCheck({ id: cmd.id, at: Date.now() })
-        scroll.current?.scrollTo(0, 0)
+        if (cmd.type === 'inspectTrade') openCheck(cmd.id)
       }),
     []
   )
@@ -842,6 +874,7 @@ export function Trade({ state }: { state: AppState }) {
           <Journal
             key={focusCheck?.at}
             focus={focusCheck?.id}
+            onChecked={openCheck}
             state={state}
             actions={actions}
             clear={() => void poe2.invoke('checks:clear').catch(() => notify('Could not clear history.'))}

@@ -34,7 +34,7 @@ function RollRow({
   row: ReviewedAsk
   unit: string
   toggle: () => void
-  remove: () => void
+  remove?: () => void
 }) {
   const quoted = row.amount > 0 && Number.isFinite(row.amount)
   return (
@@ -69,7 +69,7 @@ function RollRow({
               {row.reason ? 'Restore' : 'Skip'}
             </button>
           )}
-          {row.pasted && (
+          {remove && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={remove}>
               Remove
             </button>
@@ -276,7 +276,11 @@ export function ListingAppraisal({
                     toggle={() =>
                       setOmit(omit.includes(row.id) ? omit.filter((id) => id !== row.id) : [...omit, row.id])
                     }
-                    remove={() => setPasted(pasted.filter((s) => s.id !== row.id))}
+                    remove={
+                      pasted.some((s) => s.id === row.id)
+                        ? () => setPasted(pasted.filter((s) => s.id !== row.id))
+                        : undefined
+                    }
                   />
                 ))}
                 {matches.length > 0 && (

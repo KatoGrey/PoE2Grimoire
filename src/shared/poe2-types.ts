@@ -329,6 +329,7 @@ export interface Poe2GearItem {
   slot: GearSlotKey
   slotLabel: string
   itemId?: string
+  itemClass?: string
   name: string
   baseType?: string
   rarity: Poe2Rarity
@@ -837,6 +838,7 @@ export interface Ee2Status {
 }
 
 export type ClipboardSource = 'ee2-ctrl-d' | 'ctrl-c'
+export type ItemCheckSource = ClipboardSource | 'paste'
 
 export type CompanionMode = 'skills' | 'passives'
 
@@ -894,7 +896,7 @@ export type BubblePayload = { copied?: ParsedClipboardEntry; price?: PriceInfo; 
   | {
       id: string
       at: number
-      source: ClipboardSource | 'hover'
+      source: ItemCheckSource | 'hover'
       side: 'left' | 'right'
       kind: 'inlay'
       hint: InlayHint
@@ -902,7 +904,7 @@ export type BubblePayload = { copied?: ParsedClipboardEntry; price?: PriceInfo; 
   | {
       id: string
       at: number
-      source: ClipboardSource
+      source: ItemCheckSource
       side: 'left' | 'right'
       kind: 'equipment'
       verdict: ItemVerdict
@@ -910,7 +912,7 @@ export type BubblePayload = { copied?: ParsedClipboardEntry; price?: PriceInfo; 
   | {
       id: string
       at: number
-      source: ClipboardSource
+      source: ItemCheckSource
       side: 'left' | 'right'
       kind: 'gem'
       entry: ParsedSkillGem | ParsedSupportGem | ParsedUncutGem
@@ -919,7 +921,7 @@ export type BubblePayload = { copied?: ParsedClipboardEntry; price?: PriceInfo; 
   | {
       id: string
       at: number
-      source: ClipboardSource
+      source: ItemCheckSource
       side: 'left' | 'right'
       kind: 'waystone'
       verdict: WaystoneVerdict

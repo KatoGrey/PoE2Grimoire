@@ -8,6 +8,7 @@ const INVOKE_ALLOW: Record<InvokeName, true> = {
   'economy:explore': true,
   'trade:open': true,
   'checks:clear': true,
+  'checks:paste': true,
   'checks:exchange':true,
   'checks:open':true,
   'checks:hold':true,

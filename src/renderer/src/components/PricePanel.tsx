@@ -10,10 +10,12 @@ const range = (a: number, b: number | undefined, u?: string) =>
 export function PricePanel({
   price: p,
   compact = false,
+  pasted = false,
   open
 }: {
   price: PriceInfo
   compact?: boolean
+  pasted?: boolean
   open?: () => void
 }) {
   const count = positive(p.stack) && Number.isSafeInteger(p.stack) ? p.stack : 1
@@ -95,7 +97,7 @@ export function PricePanel({
       ) : (
         <>
           <small>{priceReason || 'No reliable estimate for this item.'}</small>
-          {!rate && (
+          {!rate && !pasted && (
             <div className="qp-tip">
               <b>Shift + Alt + click</b> item for Market filters
             </div>
@@ -105,7 +107,7 @@ export function PricePanel({
       {note && (
         <div className="qp-ask">
           <div className="qp-row">
-            <b>Copied asking price</b>
+            <b>{pasted ? 'Pasted asking price' : 'Copied asking price'}</b>
             <strong>
               {number(note.amount / note.quantity)} {note.unit} each
             </strong>

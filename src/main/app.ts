@@ -49,6 +49,7 @@ import type {
   CompanionState,
   Ee2Status,
   GearSlotKey,
+  ItemCheckSource,
   ParsedEquipment,
   ParsedSkillGem,
   ParsedSupportGem,
@@ -92,6 +93,7 @@ import { Importer } from './maxroll/importer'
 import { dataPath, ensureDir, isShots, isTest } from './paths'
 import { adviseForGem } from './poe2/gem-advisor'
 import { evaluateItemVerdict } from './poe2/item-verdict'
+import { parseManualCheck } from './poe2/manual-check'
 import { checkWaystoneDanger } from './poe2/waystone-check'
 import { cycleHoverInlay, normalizeSettings, patchSettings } from './settings'
 import { JsonStore } from './store'
@@ -872,8 +874,12 @@ export class PoE2GrimoireApp {
     }
   }
 
+  private itemLeague(): string {
+    return this.settings.inlay.league || this.ee2Status.config?.leagueId || this.characterStore.value.league || 'Standard'
+  }
+
   private inspectPrice(id:string,item:ParsedClipboardEntry):void {
-    const league=this.settings.inlay.league||this.ee2Status.config?.leagueId||this.characterStore.value.league||'Standard'
+    const league=this.itemLeague()
     const market=this.inlays?.market??this.offlineMarket
     const update=(patch:Partial<PriceInfo>)=>{
       const merge=(p:BubblePayload):BubblePayload=>({...p,price:{status:'loading',league,...p.price,...patch}})
@@ -893,89 +899,82 @@ export class PoE2GrimoireApp {
 
   private onClipboardEntry(ev: ClipboardEntryEvent): void {
     if (this.overlaysPaused) return
-    this.ee2Status = {
-      ...this.ee2Status,
-      lastClipboardAt: ev.at,
-      lastSource: ev.source
-    }
+    this.ee2Status = { ...this.ee2Status, lastClipboardAt: ev.at, lastSource: ev.source }
+    if (this.activeBubble?.source === 'hover') this.dismissBubble()
+    const id = 'b-' + ev.at + '-' + ev.sequenceNumber
+    const payload = this.itemCheck(ev.entry, { id, at: ev.at, source: ev.source })
+    if (!payload) return
+    const layout = this.settings.inlay.adaptive ? { game: this.gameArea(), avoid: this.reservedWindows() } : undefined
+    const side = this.bubble.showAt(ev.cursor, ev.source, layout)
+    this.lastBubbleGem = payload.kind === 'gem' ? { entry: payload.entry, source: ev.source } : null
+    this.presentBubble({ ...payload, side })
+    if (this.settings.inlay.prices) this.inspectPrice(id, ev.entry)
+  }
 
-    const id = `b-${ev.at}-${ev.sequenceNumber}`
-    const layout=this.settings.inlay.adaptive ? {game:this.gameArea(),avoid:this.reservedWindows()} : undefined
-    const show=()=>this.bubble.showAt(ev.cursor,ev.source,layout)
+  // Copy and paste use identical build context and advice. Only a watched copy
+  // can change the active bubble, its placement, or the EE2 clipboard status.
+  private itemCheck(
+    item: ParsedClipboardEntry,
+    meta: { id: string; at: number; source: ItemCheckSource }
+  ): BubblePayload | undefined {
+    const base = { ...meta, copied: item, side: 'right' as const }
     const ctx = this.currentBuildContext()
-    if(this.activeBubble?.source==='hover') this.dismissBubble()
-    const item=ev.entry
-    const price=this.settings.inlay.prices
-    const present=(payload:BubblePayload)=>{
-      this.presentBubble({...payload,copied:item})
-      if(price)this.inspectPrice(id,item)
-    }
-    const adviser=item.kind==='equipment'?this.settings.ee2.showItemVerdicts:
-      item.kind==='waystone'?this.settings.ee2.showWaystoneDanger:this.settings.ee2.showGemAdvisor
-    if (item.kind === 'equipment' && adviser) {
-      const char = this.characterStore.value
-      const verdict = evaluateItemVerdict(item, ctx?.sheet, { character: char, equipped: char.equipped })
-      this.lastBubbleGem = null
-      present({
-        id, at: ev.at, source: ev.source, side: show(), kind: 'equipment',
-        icon: this.gamedata.lookup().itemBase(item.baseType)?.icon, verdict
-      })
-      return
-    }
-    if (!ctx || item.kind==='currency'||!adviser) {
-      if(!price)return
-      const icon=this.gamedata.lookup().itemBase('baseType' in item?item.baseType:item.name).icon
-      this.lastBubbleGem=null
-      present({id,at:ev.at,source:ev.source,side:show(),kind:'inlay',
-        hint:{name:item.name,icon,caption:'itemClass' in item?item.itemClass:item.kind.replace('_',' '),
-          detail:'baseType' in item && item.baseType!==item.name?item.baseType:undefined}})
-      return
-    }
-    const { entry, sheet } = ctx
     const char = this.characterStore.value
-
-    if (
-      ev.entry.kind === 'skill_gem' ||
-      ev.entry.kind === 'support_gem' ||
-      ev.entry.kind === 'uncut_gem'
-    ) {
-      if (!this.settings.ee2.showGemAdvisor) return
-      const advice = adviseForGem(ev.entry, sheet, {
+    const options = this.settings.ee2
+    const lookup = this.gamedata.lookup()
+    if (item.kind === 'equipment' && options.showItemVerdicts) {
+      const verdict = evaluateItemVerdict(item, ctx?.sheet, { character: char, equipped: char.equipped })
+      return { ...base, kind: 'equipment', icon: lookup.itemBase(item.baseType)?.icon, verdict }
+    }
+    if (ctx && item.kind === 'waystone' && options.showWaystoneDanger) {
+      const verdict = checkWaystoneDanger(item, ctx.sheet, this.ee2Status.config?.mapStats)
+      return { ...base, kind: 'waystone', verdict }
+    }
+    if (ctx && options.showGemAdvisor &&
+        (item.kind === 'skill_gem' || item.kind === 'support_gem' || item.kind === 'uncut_gem')) {
+      const { entry, sheet } = ctx
+      const advice = adviseForGem(item, sheet, {
         characterLevel: char.level,
-        stepIndex: validManualStep(entry,sheet.variantIndex,sheet.skillSteps.length),
+        stepIndex: validManualStep(entry, sheet.variantIndex, sheet.skillSteps.length),
         variantIndex: sheet.variantIndex,
         checkedGems: entry.checkedGems,
-        lookup: this.gamedata.lookup()
+        lookup
       })
-      this.lastBubbleGem = { entry: ev.entry, source: ev.source }
-      const side = show()
-      present({
-        id,
-        at: ev.at,
-        source: ev.source,
-        side,
-        kind: 'gem',
-        icon: this.gamedata.lookup().gemByName(ev.entry.name)?.icon,
-        entry: ev.entry,
-        advice
-      })
-      return
+      return { ...base, kind: 'gem', icon: lookup.gemByName(item.name)?.icon, entry: item, advice }
     }
+    if (!this.settings.inlay.prices && meta.source !== 'paste') return
+    return {
+      ...base,
+      kind: 'inlay',
+      hint: {
+        name: item.name,
+        icon: lookup.itemBase('baseType' in item ? item.baseType : item.name).icon,
+        caption: 'itemClass' in item ? item.itemClass : item.kind.replace('_', ' '),
+        detail: 'baseType' in item && item.baseType !== item.name ? item.baseType : undefined
+      }
+    }
+  }
 
-    if (ev.entry.kind === 'waystone') {
-      if (!this.settings.ee2.showWaystoneDanger) return
-      const verdict = checkWaystoneDanger(ev.entry, sheet, this.ee2Status.config?.mapStats)
-      this.lastBubbleGem = null
-      const side = show()
-      present({
-        id,
-        at: ev.at,
-        source: ev.source,
-        side,
-        kind: 'waystone',
-        verdict
-      })
+  private pasteItem(text: string, league: string): ReturnType<Invokes['checks:paste']> {
+    if (league !== this.itemLeague()) return { ok: false, error: 'League changed. Check the league and try again.' }
+    const parsed = parseManualCheck(text, league)
+    if (!parsed.ok) return parsed
+    const { item, asking, stack } = parsed
+    const id = 'manual-' + crypto.randomUUID()
+    const check = this.itemCheck(item, { id, at: Date.now(), source: 'paste' })
+    if (!check) return { ok: false, error: 'Unable to check this item.' }
+    // Refresh the same paste with a new id. A late response to the prior check
+    // cannot replace the current price or reintroduce a cleared journal entry.
+    const rest = this.recentChecks.filter(
+      (row) => row.source !== 'paste' || row.price?.league !== league || row.copied?.raw !== item.raw
+    )
+    if (!this.settings.inlay.prices) {
+      check.price = { league, stack, asking, status: 'missing', reason: 'Built-in prices are off.' }
     }
+    this.recentChecks = checkHistory(rest, check)
+    if (this.settings.inlay.prices) this.inspectPrice(id, item)
+    else this.pushState()
+    return { ok: true, id }
   }
 
   private presentBubble(payload: BubblePayload): void {
@@ -2166,6 +2165,7 @@ export class PoE2GrimoireApp {
       if(this.codex.fullscreen) this.hideCodex(false)
     })
     this.handle('checks:clear',()=>{ this.recentChecks=[]; this.pushState() })
+    this.handle('checks:paste', (text, league) => this.pasteItem(text, league))
     this.handle('checks:exchange',id=>{
       const check=this.activeBubble
       if(this.overlaysPaused||!check||check.id!==id||check.copied?.kind!=='currency'||check.source==='hover')return
