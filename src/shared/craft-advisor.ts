@@ -9,11 +9,11 @@ import type {
   PriorityStat
 } from './poe2-types'
 import type {
-  EssenceCatalogEntry,
   OmenCatalogEntry,
   ReferenceCatalog,
   RuneCatalogEntry
 } from './reference-types'
+import { matchEssence } from './craft-base'
 import type { Character } from './types'
 import { matchesPriorityStat } from '../main/poe2/item-verdict'
 
@@ -71,6 +71,8 @@ export interface RuneGapRecommendation {
   effectLine: string
   perSocket: number
   socketsNeeded: number
+  /** Amount still missing after the catalog's maximum permitted copies. */
+  remaining?: number
 }
 
 /* ------------------------------------------------------------------ */
@@ -82,26 +84,26 @@ const normKey = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 function buildRateMap(rates?: Record<string, number>): Map<string, number> {
   const map = new Map<string, number>()
   if (!rates) return map
+  const seen = new Set<string>()
   for (const [k, v] of Object.entries(rates)) {
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-      map.set(normKey(k), v)
-    }
+    const key = normKey(k)
+    if (!key) continue
+    if (seen.has(key)) map.delete(key)
+    else if (Number.isFinite(v) && v > 0) map.set(key, v)
+    seen.add(key)
   }
   return map
 }
 
 function lookupCost(rateMap: Map<string, number>, ...names: Array<string | undefined>): number | undefined {
   let total = 0
-  let foundAny = false
   for (const name of names) {
-    if (!name) continue
+    if (name === undefined) continue // A plain Regal has no optional omen.
     const val = rateMap.get(normKey(name))
-    if (val !== undefined) {
-      total += val
-      foundAny = true
-    }
+    if (val === undefined) return
+    total += val
   }
-  return foundAny ? Math.round(total * 100) / 100 : undefined
+  return Number.isFinite(total) && total > 0 ? total : undefined
 }
 
 function collectAllMods(item: ParsedEquipment): string[] {
@@ -167,87 +169,6 @@ function qualityCurrencyForClass(itemClass: string): string | undefined {
     )
   ) {
     return "Blacksmith's Whetstone"
-  }
-  return undefined
-}
-
-function normalizeClassToken(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/\bstaves\b/g, 'staff')
-    .replace(/\bfoci\b/g, 'focus')
-    .replace(/s\b/g, '')
-    .replace(/[^a-z0-9]+/g, '')
-}
-
-function itemClassMatchesList(itemClass: string, classes: string[]): boolean {
-  if (classes.length === 0) return true
-  const norm = normalizeClassToken(itemClass)
-  if (!norm) return false
-  return classes.some((cls) => {
-    const c = normalizeClassToken(cls)
-    return c === norm || c.includes(norm) || norm.includes(c)
-  })
-}
-
-function statKeywords(label: string): string[] {
-  const lower = label.toLowerCase()
-  const keywords: string[] = []
-  if (/movement\s+speed|movement_velocity/.test(lower)) keywords.push('movement speed')
-  if (/maximum\s+life|maximum_life/.test(lower)) keywords.push('maximum life', 'life')
-  if (/maximum\s+mana|maximum_mana/.test(lower)) keywords.push('maximum mana', 'mana')
-  if (/energy\s+shield|energy_shield/.test(lower)) keywords.push('energy shield')
-  if (/armour/.test(lower)) keywords.push('armour')
-  if (/evasion/.test(lower)) keywords.push('evasion')
-  if (/fire.*resistance/.test(lower)) keywords.push('fire resistance')
-  if (/cold.*resistance/.test(lower)) keywords.push('cold resistance')
-  if (/lightning.*resistance/.test(lower)) keywords.push('lightning resistance')
-  if (/chaos.*resistance/.test(lower)) keywords.push('chaos resistance')
-  if (/spell\s+damage/.test(lower)) keywords.push('spell damage')
-  if (/physical\s+damage/.test(lower)) keywords.push('physical damage')
-  if (/fire\s+damage/.test(lower)) keywords.push('fire damage')
-  if (/cold\s+damage/.test(lower)) keywords.push('cold damage')
-  if (/lightning\s+damage/.test(lower)) keywords.push('lightning damage')
-  if (/cast\s+speed/.test(lower)) keywords.push('cast speed')
-  if (/attack\s+speed/.test(lower)) keywords.push('attack speed')
-  if (/level\s+of.*skills?/.test(lower)) keywords.push('level of', 'spell')
-  if (/strength/.test(lower)) keywords.push('strength')
-  if (/dexterity/.test(lower)) keywords.push('dexterity')
-  if (/intelligence/.test(lower)) keywords.push('intelligence')
-  if (/all\s+attributes/.test(lower)) keywords.push('attribute')
-  if (/critical/.test(lower)) keywords.push('critical')
-  return keywords
-}
-
-function findMatchingEssence(
-  item: ParsedEquipment,
-  missingPriorities: PriorityStat[],
-  essences: EssenceCatalogEntry[],
-  preferGreater: boolean
-): { essence: EssenceCatalogEntry; statSummary: string; targetLabel: string } | undefined {
-  for (const prio of missingPriorities) {
-    const keys = statKeywords(`${prio.label} ${prio.id}`)
-    if (keys.length === 0) continue
-
-    const candidates: Array<{ essence: EssenceCatalogEntry; statSummary: string; score: number }> = []
-    for (const ess of essences) {
-      for (const eff of ess.modEffects) {
-        if (!itemClassMatchesList(item.itemClass, eff.itemClasses)) continue
-        const summaryLower = eff.statSummary.toLowerCase()
-        if (keys.some((k) => summaryLower.includes(k))) {
-          const tierScore = preferGreater ? ess.tier * 2 : ess.tier === 1 ? 3 : ess.tier === 0 ? 2 : 1
-          candidates.push({ essence: ess, statSummary: eff.statSummary, score: tierScore })
-        }
-      }
-    }
-    if (candidates.length > 0) {
-      candidates.sort((a, b) => b.score - a.score || a.essence.name.localeCompare(b.essence.name))
-      return {
-        essence: candidates[0].essence,
-        statSummary: candidates[0].statSummary,
-        targetLabel: prio.label
-      }
-    }
   }
   return undefined
 }
@@ -455,44 +376,32 @@ export function analyzeCraftItem(
     })
   } else if (isNormal) {
     // 3. Normal base crafting path
-    const matchedEss = findMatchingEssence(item, missingPriorities, catalog.essences, false)
-    if (matchedEss) {
-      steps.push({
-        id: 'normal-essence',
-        title: `Guarantee ${matchedEss.targetLabel} with Essence`,
-        currency: matchedEss.essence.name,
-        essence: matchedEss.essence.name,
-        estimatedCost: lookupCost(rateMap, matchedEss.essence.name),
-        risk: 'safe',
-        reason: `Upgrades this Normal ${item.baseType} to Magic/Rare with ${matchedEss.statSummary}.`
-      })
-    }
     steps.push({
       id: 'normal-transmute',
-      title: 'Start Safe with Orb of Transmutation',
+      title: 'Make a Magic base',
       currency: 'Orb of Transmutation',
       estimatedCost: lookupCost(rateMap, 'Orb of Transmutation'),
       risk: 'safe',
-      reason: 'Low-cost Magic roll to fish for a high-tier priority stat before investing a Greater Essence or Regal.'
+      reason: 'Roll one Magic modifier. Copy the result to check which Essence or Regal options fit.'
     })
 
     const preferPrefixAlch =
       missingPrefix !== undefined &&
       (missingSuffix === undefined ||
         missingPriorities.indexOf(missingPrefix) <= missingPriorities.indexOf(missingSuffix))
-    const alchOmen = preferPrefixAlch
+    const alchOmen = !missingPrefix && !missingSuffix ? undefined : preferPrefixAlch
       ? findOmenName(catalog.omens, /Sinistral Alchemy/i, 'Omen of Sinistral Alchemy')
       : findOmenName(catalog.omens, /Dextral Alchemy/i, 'Omen of Dextral Alchemy')
     steps.push({
       id: 'normal-alchemy',
-      title: `Roll Rare with Orb of Alchemy + ${alchOmen}`,
+      title: alchOmen ? `Roll Rare with ${alchOmen}` : 'Roll a Rare item',
       currency: 'Orb of Alchemy',
-      omen: alchOmen,
+      ...(alchOmen ? { omen: alchOmen } : {}),
       estimatedCost: lookupCost(rateMap, 'Orb of Alchemy', alchOmen),
       risk: 'medium',
-      reason: preferPrefixAlch
-        ? `Guarantees maximum Prefixes when rolling Rare (targeting ${missingPrefix?.label ?? 'key Prefixes'}).`
-        : `Guarantees maximum Suffixes when rolling Rare (targeting ${missingSuffix?.label ?? 'key Suffixes'}).`
+      reason: !alchOmen ? 'Rolls random modifiers on a Normal base.' : preferPrefixAlch
+        ? `Fills the prefix side. Individual modifiers are random.`
+        : `Fills the suffix side. Individual modifiers are random.`
     })
   } else if (isMagic) {
     // 4. Magic item crafting path
@@ -507,20 +416,20 @@ export function analyzeCraftItem(
         reason: 'Item has only 1 modifier — safely add a second Magic affix before upgrading to Rare.'
       })
     }
-    const matchedEss = findMatchingEssence(item, missingPriorities, catalog.essences, true)
+    const matchedEss = matchEssence(item, missingPriorities, catalog.essences)
     if (matchedEss) {
       steps.push({
         id: 'magic-essence',
-        title: `Upgrade to Rare with ${matchedEss.essence.name}`,
+        title: `Target ${matchedEss.targetLabel}`,
         currency: matchedEss.essence.name,
         essence: matchedEss.essence.name,
         estimatedCost: lookupCost(rateMap, matchedEss.essence.name),
         risk: 'safe',
-        reason: `Upgrades Magic → Rare while guaranteeing ${matchedEss.statSummary} for your build.`
+        reason: `Adds ${matchedEss.statSummary} to a Magic base on upgrade to Rare. Check existing modifier conflicts before spending.`
       })
     }
     const regalOmen =
-      missingPrefix && (!missingSuffix || missingPriorities.indexOf(missingPrefix) <= missingPriorities.indexOf(missingSuffix))
+      affixPrecision !== 'exact' ? undefined : missingPrefix && (!missingSuffix || missingPriorities.indexOf(missingPrefix) <= missingPriorities.indexOf(missingSuffix))
         ? findOmenName(catalog.omens, /Sinistral Coronation/i, 'Omen of Sinistral Coronation')
         : missingSuffix
           ? findOmenName(catalog.omens, /Dextral Coronation/i, 'Omen of Dextral Coronation')
@@ -533,8 +442,16 @@ export function analyzeCraftItem(
       estimatedCost: lookupCost(rateMap, 'Regal Orb', regalOmen),
       risk: 'medium',
       reason: regalOmen
-        ? `Converts Magic → Rare and forces the added 3rd mod onto the ${missingPrefix ? 'Prefix' : 'Suffix'} side.`
-        : 'Converts your Magic base into a 3-mod Rare to unlock Exalted Orb slamming.'
+        ? `Adds a random ${/Sinistral/i.test(regalOmen) ? 'prefix' : 'suffix'} on upgrade to Rare.`
+        : 'Upgrades a Magic item to Rare with one new random modifier.'
+    })
+  } else if (affixPrecision !== 'exact') {
+    steps.push({
+      id: 'rare-verify',
+      title: 'Verify the open slots',
+      currency: 'None',
+      risk: 'safe',
+      reason: 'A single modifier can occupy multiple lines. Copy with Ctrl+Alt+C to check the prefix and suffix groups before spending currency.'
     })
   } else {
     // 5. Rare item crafting path
@@ -591,28 +508,24 @@ export function analyzeCraftItem(
         currency: 'Exalted Orb',
         estimatedCost: lookupCost(rateMap, 'Exalted Orb'),
         risk: 'safe',
-        reason: 'Low-cost way to fill open affixes on mid-tier gear before spending expensive Omens.'
+        reason: 'Adds one random modifier. This uses an open slot and can block a later craft.'
       })
     }
 
-    // Weak / low-tier mod cleanup with Omen of Whittling or Sinistral/Dextral Erasure
-    const removableMods = [...prefixes, ...suffixes].filter((m) => !m.fractured)
-    const weakUnmatched = removableMods.filter(
-      (m) => !m.matchesPriority && (m.tier === undefined || m.tier >= 5 || removableMods.length >= 4)
-    )
-    const lowTierMod = removableMods.find((m) => m.tier !== undefined && m.tier >= 6 && !m.matchesPriority)
-    const candidateDead = lowTierMod ?? (missingPriorities.length > 0 ? weakUnmatched[0] : undefined)
+    // A tier number is relative to its own modifier family. It cannot identify
+    // the lowest modifier level across different families.
+    const candidateDead = [...prefixes,...suffixes].find(m=>!m.fractured&&!m.matchesPriority)
 
     if (candidateDead) {
       const whittling = findOmenName(catalog.omens, /Whittling/i, 'Omen of Whittling')
       steps.push({
         id: 'rare-whittling',
-        title: `Replace Low-Tier Mod with ${whittling}`,
+        title: 'Reroll the lowest-level modifier',
         currency: 'Chaos Orb',
         omen: whittling,
         estimatedCost: lookupCost(rateMap, 'Chaos Orb', whittling),
-        risk: 'medium',
-        reason: `Removes the lowest item-level modifier (candidate: "${candidateDead.text}"${candidateDead.tier ? ` T${candidateDead.tier}` : ''}) and rolls a fresh affix with Chaos Orb.`
+        risk: 'high',
+        reason: 'Whittling selects by modifier level. The copied tiers alone cannot predict which modifier is lost. Check all modifier levels first.'
       })
 
       const erasureOmen =
@@ -621,12 +534,12 @@ export function analyzeCraftItem(
           : findOmenName(catalog.omens, /Dextral Erasure/i, 'Omen of Dextral Erasure')
       steps.push({
         id: 'rare-erasure',
-        title: `Isolate ${candidateDead.side === 'prefix' ? 'Prefix' : 'Suffix'} with ${erasureOmen}`,
+        title: `Reroll a random ${candidateDead.side}`,
         currency: 'Chaos Orb',
         omen: erasureOmen,
         estimatedCost: lookupCost(rateMap, 'Chaos Orb', erasureOmen),
         risk: 'high',
-        reason: `Protects your good ${candidateDead.side === 'prefix' ? 'Suffixes' : 'Prefixes'} by restricting Chaos Orb removal to ${candidateDead.side === 'prefix' ? 'Prefixes' : 'Suffixes'} only.`
+        reason: `Removes a random ${candidateDead.side} before adding a new modifier. A valuable roll on this side could be lost.`
       })
     }
 
@@ -671,8 +584,8 @@ export function analyzeCraftItem(
         estimatedCost: lookupCost(rateMap, 'Vaal Orb', omenCorr),
         risk: 'high',
         reason: irreplaceable
-          ? `Matches ${matchedReqCount}/${reqCount} required build stats — irreplaceable upgrade; do NOT Vaal without a backup! Risk of bricking outweighs an extra socket or Corrupted Enchantment.`
-          : `All 6 affixes filled — strong corruption candidate for +1 Socket or a Corrupted Enchantment. Pair with ${omenCorr} to remove the no-change outcome (higher brick risk).`
+          ? `Matches ${matchedReqCount}/${reqCount} required build stats. Keep a backup before risking a permanent change.`
+          : 'Corruption can permanently change the item. Keep a backup and check the possible outcomes before committing.'
       })
     }
   }
@@ -723,11 +636,14 @@ function findBestRuneForStat(
 
   for (const rune of runes) {
     for (const effect of rune.effects) {
+      // An independent amount must cover the full line. Additional lines can
+      // reduce the same stat, e.g. Spirit lost per two character levels.
+      if (effect.stats.length !== 1) continue
       const slotIdx = preferredSlots.findIndex((s) => effect.slot.toLowerCase() === s.toLowerCase())
       const slotScore = slotIdx >= 0 ? 100 - slotIdx * 20 : 10
       for (const line of effect.stats) {
-        const m = statRe.exec(line)
-        if (!m) continue
+        const m = statRe.exec(line.trim())
+        if (!m || m.index !== 0 || m[0].length !== line.trim().length) continue
         const val = Number.parseFloat(m[1])
         if (!Number.isFinite(val) || val <= 0) continue
 
@@ -910,5 +826,9 @@ export function solveSocketGaps(
     }
   }
 
-  return recs
+  return recs.map(gap=>{
+    const limit=gap.rune.limit?.count
+    const socketsNeeded=limit && limit>0 ? Math.min(gap.socketsNeeded,limit) : gap.socketsNeeded
+    return {...gap,socketsNeeded,remaining:Math.max(0,gap.deficit-socketsNeeded*gap.perSocket)}
+  })
 }

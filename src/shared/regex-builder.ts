@@ -208,6 +208,13 @@ export function composeCustomRegex(
   return composeInternal(includeTerms, excludeTerms, maxLen, false)
 }
 
+/** Presets and chips contain prebuilt patterns. Only text typed in the
+ * additional inputs needs to be escaped for this pass. */
+export function composeSelectedRegex(included:string[],excluded:string[],extraInclude:string[],extraExclude:string[],maxLen=POE2_REGEX_MAX_LEN):ComposedRegex {
+  return composeInternal([...included,...extraInclude.map(escapeLiteralTerm)],
+    [...excluded,...extraExclude.map(escapeLiteralTerm)],maxLen,true)
+}
+
 /* ------------------------------------------------------------------ */
 /* Build-Tailored Presets                                              */
 /* ------------------------------------------------------------------ */
@@ -363,7 +370,7 @@ export function buildVendorRegexPresets(
     },
     {
       id: 'waystones',
-      title: 'Safe Waystones (Exclude Danger Mods)',
+      title: 'Waystone exclusions',
       subtitle: sheet
         ? `Excludes build-breaking mods for ${sheet.ascendancy || sheet.className}${ee2MapRules?.some((r) => r.decision === 'danger') ? ' + EE2 danger rules' : ''}`
         : 'Excludes Reflect, No Regen, Less Recovery, -Max Res & Penetration',

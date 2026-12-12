@@ -125,11 +125,11 @@ export function Tools({ state }: { state: AppState }) {
           {catalog && (
             <span className={`pill ${catalog.source === 'gamedata' ? 'pill-good' : 'pill-warn'}`}>
               {catalog.source === 'gamedata'
-                ? `${catalog.anoints.length} Anoints · ${catalog.runes.length} Runes`
+                ? `${catalog.anoints.length} Anoints · ${catalog.runes.length} Socketables`
                 : 'Core Reference'}
             </span>
           )}
-          {catalog?.source === 'fallback' && (
+          {catalog && (!catalog.anoints.length || !catalog.runes.length || catalog.source === 'fallback') && (
             <button
               type="button"
               className="btn btn-sm"

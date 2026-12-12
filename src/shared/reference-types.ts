@@ -26,19 +26,22 @@ export interface RuneEffectEntry {
 export interface RuneCatalogEntry {
   id: string
   name: string
-  kind: 'Rune' | 'SoulCore' | 'Talisman'
+  kind: 'Rune' | 'SoulCore' | 'Idol' | 'AbyssalEye' | 'CongealedMist' | 'Talisman' | 'Other'
+  limit?: { group: string; count: number }
   icon?: string
   dropLevel?: number
   effects: RuneEffectEntry[]
 }
 
 export interface EssenceModEffect {
+  statIds?: string[]
   category: string
   itemClasses: string[]
   statSummary: string
 }
 
 export interface EssenceCatalogEntry {
+  application?: 'magic' | 'rare'
   id: string
   name: string
   tier: number

@@ -121,7 +121,7 @@ function makeEquip(overrides: Partial<ParsedEquipment> = {}): ParsedEquipment {
 }
 
 describe('analyzeCraftItem — crafting plans across PoE 2 item rarities and states', () => {
-  it('plans Normal base upgrades with Transmute, matching Essence, and Alchemy + Sinistral/Dextral Alchemy', () => {
+  it('keeps magic-only essences off a Normal base and offers Transmute and Alchemy as alternatives', () => {
     const boots = makeEquip({ rarity: 'normal', name: 'Satin Slippers', explicits: [] })
     const plan = analyzeCraftItem(boots, makeSheet(), fallbackCatalog, {
       'Orb of Alchemy': 0.5,
@@ -132,9 +132,9 @@ describe('analyzeCraftItem — crafting plans across PoE 2 item rarities and sta
     expect(plan.matchedSlot).toBe('Boots')
     expect(plan.missingPriorities.length).toBeGreaterThanOrEqual(3)
     expect(plan.steps.some((s) => /Transmutation/i.test(s.currency))).toBe(true)
-    expect(plan.steps.some((s) => /Essence of Haste/i.test(s.essence ?? s.currency))).toBe(true)
+    expect(plan.steps.some((s) => s.essence)).toBe(false)
     expect(plan.steps.some((s) => /Alchemy/i.test(s.currency) && /Sinistral Alchemy/i.test(s.omen ?? ''))).toBe(true)
-    expect(plan.steps.find((s) => /Essence of Haste/i.test(s.essence ?? ''))?.estimatedCost).toBe(2)
+    expect(plan.steps.find((s) => s.essence)).toBeUndefined()
   })
 
   it('plans Magic item upgrades with Augmentation (<2 mods), matching Essence, and Regal Orb', () => {
@@ -158,7 +158,7 @@ describe('analyzeCraftItem — crafting plans across PoE 2 item rarities and sta
     expect(plan.openSuffixes).toBe(1)
     expect(plan.matchedPriorities.some((p) => /Movement Speed/i.test(p.label))).toBe(true)
     expect(plan.steps.some((s) => /Augmentation/i.test(s.currency))).toBe(true)
-    expect(plan.steps.some((s) => /Essence/i.test(s.essence ?? s.currency))).toBe(true)
+    expect(plan.steps.find((s) => s.essence)?.essence).toBe('Essence of Insulation')
     expect(plan.steps.some((s) => /Regal Orb/i.test(s.currency))).toBe(true)
   })
 
@@ -216,6 +216,7 @@ describe('analyzeCraftItem — crafting plans across PoE 2 item rarities and sta
     const stdPlan = analyzeCraftItem(standardCopy, makeSheet(), fallbackCatalog)
     expect(stdPlan.affixPrecision).toBe('estimated')
     expect(stdPlan.tip).toContain('Ctrl+Alt+C')
+    expect(stdPlan.steps.some(s=>s.omen)).toBe(false)
 
     const withDeadLowTier = makeEquip({
       rarity: 'rare',
@@ -253,6 +254,8 @@ describe('analyzeCraftItem — crafting plans across PoE 2 item rarities and sta
     const whittle = whittlePlan.steps.find((s) => /Omen of Whittling/i.test(s.omen ?? ''))
     expect(whittle).toBeDefined()
     expect(whittle!.estimatedCost).toBe(124)
+    expect(whittle!.reason).not.toContain('+4 to maximum Life')
+    expect(whittle!.risk).toBe('high')
 
     // Finished 6-mod item also gets a Vaal Orb / Omen of Corruption risk assessment warning
     const vaal = whittlePlan.steps.find((s) => /Vaal Orb/i.test(s.currency))

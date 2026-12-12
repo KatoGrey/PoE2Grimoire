@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useRef } from 'react'
 import type { AppState } from '@shared/types'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import {
   POE2_REGEX_MAX_LEN,
   REGEX_CHIP_GROUPS,
   buildVendorRegexPresets,
-  composeCustomRegex,
+  composeSelectedRegex,
   type RegexPreset
 } from '@shared/regex-builder'
 import { Sigil } from '@r/components/Sigil'
@@ -19,6 +19,7 @@ export interface RegexBuilderProps {
 }
 
 export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBuilderProps) {
+  const composer = useRef<HTMLElement>(null)
   const presets = useMemo(
     () => buildVendorRegexPresets(sheet, state.ee2.config?.mapStats),
     [sheet, state.ee2.config?.mapStats]
@@ -37,6 +38,7 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
   const loadPresetIntoBuilder = (preset: RegexPreset): void => {
     setSelectedInclude([...preset.includeTerms])
     setSelectedExclude([...preset.excludeTerms])
+    requestAnimationFrame(() => composer.current?.scrollIntoView({ block: 'start' }))
     setCustomIncludeText('')
     setCustomExcludeText('')
   }
@@ -50,11 +52,12 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-    return composeCustomRegex([...selectedInclude, ...extraInc], [...selectedExclude, ...extraExc], POE2_REGEX_MAX_LEN)
+    return composeSelectedRegex(selectedInclude, selectedExclude, extraInc, extraExc, POE2_REGEX_MAX_LEN)
   }, [selectedInclude, selectedExclude, customIncludeText, customExcludeText])
 
   const pct = Math.min(100, Math.round((composed.length / composed.maxLen) * 100))
-  const meterClass = composed.truncated || composed.length >= 250 ? 'over' : composed.length >= 200 ? 'near' : ''
+  const meterClass =
+    composed.truncated || composed.length >= 250 ? 'over' : composed.length >= 200 ? 'near' : ''
   const customPinId = 'regex-custom'
 
   return (
@@ -75,19 +78,16 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
               <div className="tl-panel-body">
                 <span className="tl-muted">{preset.subtitle}</span>
                 <div className="tl-regex-box">{preset.pattern}</div>
+                {preset.truncated && (
+                  <small className="tl-warn-banner">
+                    Some terms did not fit. Review the pattern before copying.
+                  </small>
+                )}
                 <div className="tl-row">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => copy(preset.pattern)}
-                  >
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => copy(preset.pattern)}>
                     Copy Regex
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => loadPresetIntoBuilder(preset)}
-                  >
+                  <button type="button" className="btn btn-sm" onClick={() => loadPresetIntoBuilder(preset)}>
                     Customize
                   </button>
                   <button
@@ -106,7 +106,7 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
       </div>
 
       {/* Interactive Custom Regex Composer */}
-      <section className="tl-panel">
+      <section className="tl-panel" ref={composer}>
         <div className="tl-panel-head">
           <span className="tl-panel-title">Custom Vendor &amp; Stash Regex Builder</span>
           <button
@@ -124,6 +124,26 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
         </div>
 
         <div className="tl-panel-body">
+          {(['include', 'exclude'] as const).map((mode) => {
+            const terms = (mode === 'include' ? selectedInclude : selectedExclude).filter(
+              (term) => !REGEX_CHIP_GROUPS.some((g) => g.chips.some((c) => c.term === term && c.mode === mode))
+            )
+            return terms.length ? (
+              <div className="tl-row" key={mode}>
+                <small className="tl-muted">Preset · {mode}</small>
+                {terms.map((term) => (
+                  <button
+                    key={term}
+                    className="btn btn-sm"
+                    aria-label={'Remove ' + term}
+                    onClick={() => toggleChip(term, mode)}
+                  >
+                    {term} ×
+                  </button>
+                ))}
+              </div>
+            ) : null
+          })}
           {REGEX_CHIP_GROUPS.map((group) => (
             <div key={group.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <span className="tl-muted" style={{ fontWeight: 600, color: 'var(--bronze-sheen)' }}>
@@ -187,7 +207,8 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
             </div>
             {composed.truncated && (
               <div className="tl-warn-banner">
-                Exceeded PoE 2’s 250-character search limit — trailing terms were trimmed so the regex pastes cleanly in game.
+                Exceeded PoE 2’s 250-character search limit — trailing terms were trimmed so the regex pastes
+                cleanly in game.
               </div>
             )}
           </div>

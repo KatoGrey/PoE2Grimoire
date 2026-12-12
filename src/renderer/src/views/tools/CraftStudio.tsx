@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react'
 import type { AppState } from '@shared/types'
-import type { GearSlotKey, ParsedEquipment, Poe2BuildSheet, Poe2GearItem } from '@shared/poe2-types'
+import type { ParsedEquipment, Poe2BuildSheet } from '@shared/poe2-types'
+import { craftTemplate } from '@shared/craft-base'
 import type { ReferenceCatalog } from '@shared/reference-types'
 import { analyzeCraftItem, solveSocketGaps } from '@shared/craft-advisor'
+import { formatCraftPrice } from '@shared/craft-prices'
 import { Art } from '@r/components/Art'
+import { useCraftPrices } from '@r/lib/craft-prices'
 import { useRates } from '@r/lib/quotes'
 import { rarityColor } from '@r/lib/bridge'
 import { parsePoe2Clipboard } from '../../../../main/poe2/clipboard-parser'
@@ -23,46 +26,7 @@ interface ItemOption {
   item: ParsedEquipment
 }
 
-function buildTemplateItem(gear: Poe2GearItem): ParsedEquipment {
-  const classBySlot: Partial<Record<GearSlotKey, string>> = {
-    Weapon: 'Wands',
-    Weapon2: 'Wands',
-    Offhand: 'Foci',
-    Offhand2: 'Foci',
-    Helm: 'Helmets',
-    BodyArmour: 'Body Armours',
-    Gloves: 'Gloves',
-    Boots: 'Boots',
-    Amulet: 'Amulets',
-    Ring: 'Rings',
-    Ring2: 'Rings',
-    Belt: 'Belts'
-  }
-  return {
-    kind: 'equipment',
-    raw: '',
-    itemClass: classBySlot[gear.slot] ?? gear.slotLabel,
-    rarity: gear.rarity === 'unique' ? 'unique' : 'normal',
-    name: gear.baseType || gear.name,
-    baseType: gear.baseType || gear.name,
-    slotCandidates: [gear.slot],
-    quality: gear.quality ?? 0,
-    sockets: gear.sockets ?? 0,
-    runes: [],
-    enchants: [],
-    requirements: {},
-    implicits: [...gear.implicits],
-    explicits: gear.rarity === 'unique' ? [...gear.explicits] : [],
-    fractured: [],
-    desecrated: [],
-    corrupted: Boolean(gear.corrupted)
-  }
-}
 
-function fmtPrice(value: number, unit: string): string {
-  const rounded = value >= 100 ? Math.round(value) : Number(value.toPrecision(3))
-  return `${rounded} ${unit || 'ex'}`
-}
 
 export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStudioProps) {
   const pricesEnabled = state.settings.inlay.prices
@@ -70,18 +34,7 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
   const omenRates = useRates(league, pricesEnabled, 'Ritual')
   const essRates = useRates(league, pricesEnabled, 'Essences')
 
-  const { mergedRates, unit } = useMemo(() => {
-    const out: Record<string, number> = {}
-    let u = curRates.data?.unit || omenRates.data?.unit || essRates.data?.unit || 'ex'
-    for (const snap of [curRates.data, omenRates.data, essRates.data]) {
-      if (!snap) continue
-      if (snap.unit) u = snap.unit
-      for (const row of snap.rows) {
-        if (row.price > 0) out[row.name] = row.price
-      }
-    }
-    return { mergedRates: out, unit: u }
-  }, [curRates.data, omenRates.data, essRates.data])
+  const { mergedRates, unit, status, source } = useCraftPrices(league, pricesEnabled, curRates, omenRates, essRates)
 
   const options = useMemo<ItemOption[]>(() => {
     const list: ItemOption[] = []
@@ -102,7 +55,7 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
       list.push({
         id,
         source: 'recent',
-        label: `Copied · ${eq.name || eq.baseType} (${eq.rarity})`,
+        label: `${check.source==='paste'?'Pasted':'Copied'} · ${eq.name || eq.baseType} (${eq.rarity})`,
         item: eq
       })
     }
@@ -121,12 +74,12 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
     // 3. Build slot base templates
     if (sheet) {
       for (const gear of sheet.gear) {
-        if (gear.slot === 'Flask1' || gear.slot === 'Flask2' || gear.slot.startsWith('Charm')) continue
+        if ((!gear.baseType && !gear.name)||gear.slot === 'Flask1' || gear.slot === 'Flask2' || gear.slot.startsWith('Charm')) continue
         list.push({
           id: `build:${gear.slot}`,
           source: 'build',
-          label: `Build ${gear.slotLabel} · ${gear.baseType || gear.name}`,
-          item: buildTemplateItem(gear)
+          label: `${gear.rarity === 'unique' ? 'Unique' : 'Normal base'} · ${gear.slotLabel} · ${gear.baseType || gear.name}`,
+          item: craftTemplate(gear)
         })
       }
     }
@@ -211,7 +164,7 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
                 className="field-select"
                 aria-label="Choose item to craft"
                 style={{ flex: 1, minWidth: 200 }}
-                value={selectedId || options[0]?.id || ''}
+                value={options.some(o=>o.id===selectedId) ? selectedId : options[0]?.id || ''}
                 onChange={(e) => {
                   setPastedItem(null)
                   setSelectedId(e.target.value)
@@ -250,7 +203,7 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
           {!plan ? (
             <div className="tl-muted">
               Copy any weapon, armour, or jewellery in Path of Exile 2 with <span className="kbd">Ctrl+Alt+C</span>{' '}
-              (or paste item text above) to inspect open Prefix/Suffix slots and optimal Omen/Essence next steps.
+              (or paste item text above) to inspect open Prefix/Suffix slots and possible crafting options.
             </div>
           ) : (
             <>
@@ -280,7 +233,7 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
                     </span>
                   )}
                   <span className={`pill ${plan.affixPrecision === 'exact' ? 'pill-good' : 'pill-warn'}`}>
-                    {plan.affixPrecision === 'exact' ? 'Exact Tiers' : 'Estimated Slots'}
+                    {plan.item.rarity==='normal' ? 'Normal base' : plan.item.rarity==='unique' ? 'Unique' : plan.affixPrecision === 'exact' ? 'Advanced copy' : 'Estimated slots'}
                   </span>
                 </div>
               </div>
@@ -366,36 +319,39 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
         </div>
       </section>
 
-      {/* Ranked Next Crafting Steps + Rune/Soul Core Gap Solver */}
+      {/* Ranked Crafting options + Rune/Soul Core Gap Solver */}
       <div className="tl-grid-2">
         <section className="tl-panel">
           <div className="tl-panel-head">
             <span className="tl-panel-title">Next Crafting Steps</span>
-            <span className="tl-muted">{league}</span>
+            <span className="tl-muted" title={source}>{league} · {status}</span>
           </div>
           <div className="tl-panel-body">
             {!plan || plan.steps.length === 0 ? (
-              <div className="tl-muted">Select or paste an item above to generate ranked PoE 2 crafting steps.</div>
+              <div className="tl-muted">Select or paste an item above to see available options.</div>
             ) : (
               <div className="tl-step-list">
-                {plan.steps.map((step, i) => (
+                <small className="tl-muted">Choose one option. Copy the updated item again after each craft.</small>
+                {plan.steps.map((step) => (
                   <div key={step.id} className={`tl-step-card risk-${step.risk}`}>
                     <div className="tl-row-between">
                       <span className="tl-step-title">
-                        {i + 1}. {step.title}
+                        {step.title}
                       </span>
                       <div className="tl-row" style={{ gap: 5 }}>
-                        {step.estimatedCost !== undefined && (
-                          <span className="tl-cost-pill" title={`Live ${league} poe.ninja estimate`}>
-                            ~{fmtPrice(step.estimatedCost, unit)}
+                        {step.estimatedCost !== undefined ? (
+                          <span className="tl-cost-pill" title={source + ' · One of each listed ingredient per use'}>
+                            ~{formatCraftPrice(step.estimatedCost, unit)} / use
                           </span>
-                        )}
+                        ) : pricesEnabled && step.currency !== 'None' ? (
+                          <span className="tl-muted" title="A current price is needed for every ingredient">Unpriced</span>
+                        ) : null}
                         <span
                           className={`pill ${
                             step.risk === 'safe' ? 'pill-good' : step.risk === 'medium' ? 'pill-warn' : 'pill-bad'
                           }`}
                         >
-                          {step.risk.toUpperCase()}
+                          {step.risk === 'safe' ? 'LOW RISK' : step.risk.toUpperCase()}
                         </span>
                       </div>
                     </div>
@@ -425,14 +381,14 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
           <div className="tl-panel-body">
             {socketGaps.length === 0 ? (
               <div className="tl-step-card risk-safe">
-                <span className="tl-step-title">✓ Resistances, Attributes &amp; Spirit Covered</span>
+                <span className="tl-step-title">No matching socket upgrades</span>
                 <span className="tl-step-reason">
-                  Your current character totals meet 75% elemental caps, equipped attribute requirements, and Spirit
-                  budget. Use Runes for offensive or defensive scaling!
+                  Check your saved totals, equipment and available sockets. Some gaps have no matching fixed bonus in the catalog.
                 </span>
               </div>
             ) : (
               <div className="tl-step-list">
+                <small className="tl-muted">Each suggestion covers one stat. Check your free sockets and any shared limits before combining them.</small>
                 {socketGaps.map((gap) => (
                   <div key={gap.stat} className={`tl-gap-card sev-${gap.severity}`}>
                     <Art icon={gap.rune.icon} name={gap.rune.name} size={32} gear />
@@ -442,7 +398,7 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
                           {gap.stat} ({gap.current} / {gap.target})
                         </strong>
                         <span className={`pill ${gap.severity === 'critical' ? 'pill-bad' : 'pill-warn'}`}>
-                          -{gap.deficit} needed
+                          +{gap.deficit} needed
                         </span>
                       </div>
                       <div className="tl-row" style={{ gap: 6 }}>
@@ -455,6 +411,8 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
                         </span>
                       </div>
                       <span className="tl-muted">{gap.effectLine}</span>
+                      {gap.rune.limit && <span className="tl-muted">Limit {gap.rune.limit.count} · {gap.rune.limit.group}</span>}
+                      {!!gap.remaining && <span className="tl-warn-banner">Still need {gap.remaining} {gap.stat} from another source.</span>}
                     </div>
                   </div>
                 ))}

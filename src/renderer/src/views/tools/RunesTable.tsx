@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react'
 import type { AppState } from '@shared/types'
 import type { ReferenceCatalog, RuneCatalogEntry } from '@shared/reference-types'
+import { RUNE_SLOTS, runeFitsSlot, runeLimitLabel, type SlotTab } from '@shared/reference-filter'
+import { craftPrice, formatCraftPrice } from '@shared/craft-prices'
 import { Art } from '@r/components/Art'
+import { useCraftPrices } from '@r/lib/craft-prices'
 import { useRates } from '@r/lib/quotes'
 
 export interface RunesTableProps {
@@ -11,24 +14,17 @@ export interface RunesTableProps {
   copy: (text: string) => void
 }
 
-type SlotTab = 'All' | 'Armour' | 'Martial Weapon' | 'Wand or Staff' | 'Other'
 type KindFilter = 'All' | RuneCatalogEntry['kind']
 type SortBy = 'name' | 'price' | 'level'
 
-const PRIMARY_SLOTS = new Set(['armour', 'martial weapon', 'wand or staff'])
-
-function matchesSlotTab(slot: string, tab: SlotTab): boolean {
-  if (tab === 'All') return true
-  const s = slot.toLowerCase()
-  if (tab === 'Armour') return s === 'armour' || /\b(body armour|helmet|gloves|boots|shield|buckler)\b/.test(s)
-  if (tab === 'Martial Weapon') return s.includes('martial') || /\b(bow|crossbow|mace|spear|quarterstaff|sword|dagger)\b/.test(s)
-  if (tab === 'Wand or Staff') return s.includes('wand') || s.includes('staff') || s.includes('caster') || s.includes('focus') || s.includes('sceptre')
-  return !PRIMARY_SLOTS.has(s)
-}
-
-function fmtPrice(value: number, unit: string): string {
-  const rounded = value >= 100 ? Math.round(value) : Number(value.toPrecision(3))
-  return `${rounded} ${unit || 'ex'}`
+const kindLabel: Record<RuneCatalogEntry['kind'], string> = {
+  Rune: 'Rune',
+  SoulCore: 'Soul Core',
+  Idol: 'Idol',
+  AbyssalEye: 'Abyssal Eye',
+  CongealedMist: 'Congealed Mist',
+  Talisman: 'Talisman',
+  Other: 'Other'
 }
 
 export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
@@ -43,18 +39,7 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
   const coreRates = useRates(league, pricesEnabled, 'SoulCores')
   const idolRates = useRates(league, pricesEnabled, 'Idols')
 
-  const { priceByName, unit } = useMemo(() => {
-    const map = new Map<string, number>()
-    let u = runeRates.data?.unit || coreRates.data?.unit || idolRates.data?.unit || 'ex'
-    for (const snap of [runeRates.data, coreRates.data, idolRates.data]) {
-      if (!snap) continue
-      if (snap.unit) u = snap.unit
-      for (const row of snap.rows) {
-        if (row.price > 0) map.set(row.name.toLowerCase(), row.price)
-      }
-    }
-    return { priceByName: map, unit: u }
-  }, [runeRates.data, coreRates.data, idolRates.data])
+  const { mergedRates, unit, status, source } = useCraftPrices(league, pricesEnabled, runeRates, coreRates, idolRates)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -62,14 +47,15 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
 
     for (const rune of catalog.runes) {
       if (kindFilter !== 'All' && rune.kind !== kindFilter) continue
-      const matchingEffects = rune.effects.filter((eff) => matchesSlotTab(eff.slot, slotTab))
+      const matchingEffects = rune.effects.filter((eff) => runeFitsSlot(eff.slot, slotTab))
       if (matchingEffects.length === 0) continue
 
       if (q) {
         const hay = [
           rune.name,
-          rune.kind,
-          ...matchingEffects.flatMap((e) => [e.slot, ...e.stats, ...(e.bondedStats ?? [])])
+          kindLabel[rune.kind],
+          rune.limit && runeLimitLabel(rune.limit),
+          ...matchingEffects.flatMap((e) => [e.slot, ...e.stats, ...(e.bondedStats?.length ? ['Bonded', ...e.bondedStats] : [])])
         ]
           .join(' ')
           .toLowerCase()
@@ -79,7 +65,7 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
       rows.push({
         rune,
         effects: matchingEffects,
-        price: priceByName.get(rune.name.toLowerCase())
+        price: craftPrice(mergedRates, rune.name)
       })
     }
 
@@ -97,21 +83,24 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
     })
 
     return rows
-  }, [catalog.runes, slotTab, kindFilter, query, sortBy, priceByName])
+  }, [catalog.runes, slotTab, kindFilter, query, sortBy, mergedRates])
 
   return (
     <div className="tl-container">
       <section className="tl-panel">
         <div className="tl-panel-head">
-          <span className="tl-panel-title">Runes, Soul Cores &amp; Idols Reference</span>
+          <span className="tl-panel-title">Socketable effects</span>
           <span className="tl-muted">
             {filtered.length} of {catalog.runes.length} socketables
           </span>
         </div>
 
         <div className="tl-panel-body">
+          {catalog.source === 'fallback' && (
+            <span className="tl-muted">Offline sample · Base effects only. Sync Full Data for the complete list and bonded effects.</span>
+          )}
           <div className="tl-row" style={{ gap: 6 }}>
-            {(['All', 'Armour', 'Martial Weapon', 'Wand or Staff', 'Other'] as const).map((slot) => (
+            {RUNE_SLOTS.map((slot) => (
               <button
                 key={slot}
                 type="button"
@@ -132,7 +121,7 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
               type="search"
               className="field-input"
               style={{ flex: 1, minWidth: 180 }}
-              aria-label="Search runes and soul cores"
+              aria-label="Search socketable items and effects"
               placeholder="Search name, stat (fire resistance, spirit, attack speed, bonded)…"
               value={query}
               onChange={(e) => {
@@ -147,9 +136,9 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
               onChange={(e) => setKindFilter(e.target.value as KindFilter)}
             >
               <option value="All">All Types</option>
-              <option value="Rune">Runes</option>
-              <option value="SoulCore">Soul Cores</option>
-              <option value="Talisman">Idols / Talismans</option>
+              {[...new Set(catalog.runes.map((r) => r.kind))].map((kind) => (
+                <option key={kind} value={kind}>{kindLabel[kind]}</option>
+              ))}
             </select>
             <select
               className="field-select"
@@ -158,16 +147,19 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
               onChange={(e) => setSortBy(e.target.value as SortBy)}
             >
               <option value="level">Sort: Drop Level</option>
-              <option value="price">Sort: Live Price</option>
+              <option value="price">Sort: Price</option>
               <option value="name">Sort: Name</option>
             </select>
           </div>
+          <div className="tl-muted" title={source}>{league} · {status}</div>
         </div>
       </section>
 
       {filtered.length === 0 ? (
         <div className="tl-panel">
-          <div className="tl-panel-body tl-muted">No Runes or Soul Cores match those filters.</div>
+          <div className="tl-panel-body tl-muted">
+            {catalog.runes.length ? 'No socketables match those filters.' : 'Use Sync Full Data to load socketable effects.'}
+          </div>
         </div>
       ) : (
         <div className="tl-runes-list">
@@ -177,16 +169,17 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
               <div style={{ minWidth: 0 }}>
                 <div className="tl-row" style={{ gap: 6 }}>
                   <strong style={{ color: 'var(--bronze-sheen)', fontSize: '0.95rem' }}>{rune.name}</strong>
-                  <span className={`pill ${rune.kind === 'SoulCore' ? 'pill-spirit' : rune.kind === 'Talisman' ? 'pill-anoint' : ''}`}>
-                    {rune.kind === 'SoulCore' ? 'Soul Core' : rune.kind === 'Talisman' ? 'Idol' : 'Rune'}
+                  <span className={`pill ${rune.kind === 'SoulCore' ? 'pill-spirit' : rune.kind === 'Idol' ? 'pill-anoint' : ''}`}>
+                    {kindLabel[rune.kind]}
                   </span>
-                  {rune.dropLevel !== undefined && <span className="tl-muted">Lvl {rune.dropLevel}</span>}
+                  {rune.dropLevel !== undefined && <span className="tl-muted">Drop level {rune.dropLevel}</span>}
+                  {rune.limit && <span className="pill pill-warn">{runeLimitLabel(rune.limit)}</span>}
                 </div>
                 <div className="tl-rune-effects">
                   {effects.map((eff) => (
                     <div key={eff.slot}>
                       <div className="tl-rune-slot-line">
-                        <span className="tl-rune-slot-tag">{eff.slot}</span>
+                        <span className="tl-rune-slot-tag">{eff.slot === 'All' ? 'All equipment' : eff.slot}</span>
                         <span>{eff.stats.join(' · ')}</span>
                       </div>
                       {eff.bondedStats && eff.bondedStats.length > 0 && (
@@ -198,8 +191,8 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
               </div>
               <div className="tl-row tl-rune-price" style={{ gap: 6, justifyContent: 'flex-end' }}>
                 {price !== undefined && (
-                  <span className="tl-cost-pill" title={`Live ${league} poe.ninja price`}>
-                    {fmtPrice(price, unit)}
+                  <span className="tl-cost-pill" title={source}>
+                    ~{formatCraftPrice(price, unit)}
                   </span>
                 )}
                 <button

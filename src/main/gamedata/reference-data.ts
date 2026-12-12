@@ -95,437 +95,101 @@ function classifyOmen(id: string, name: string, summary: string): OmenCategory {
   return 'other'
 }
 
-function mapSoulCoreKind(rawType: unknown, id: string): 'Rune' | 'SoulCore' | 'Talisman' {
-  if (typeof rawType === 'string') {
-    const t = rawType.toLowerCase()
-    if (t === 'rune') return 'Rune'
-    if (t === 'soulcore' || t === 'soul_core') return 'SoulCore'
-    return 'Talisman'
+function mapSoulCoreKind(rawType: unknown, id: string): RuneCatalogEntry['kind'] {
+  const raw = nonEmpty(rawType)?.replace(/[_ ]/g, '').toLowerCase()
+  if (raw) {
+    switch (raw) {
+      case 'rune': return 'Rune'
+      case 'soulcore': return 'SoulCore'
+      case 'idol': return 'Idol'
+      case 'abyssaleye': return 'AbyssalEye'
+      case 'congealedmist': return 'CongealedMist'
+      case 'talisman': return 'Talisman'
+      default: return 'Other'
+    }
   }
-  const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
+  const leaf = id.slice(id.lastIndexOf('/') + 1)
   if (/^Rune/i.test(leaf)) return 'Rune'
   if (/^SoulCore/i.test(leaf)) return 'SoulCore'
-  return 'Talisman'
+  return 'Other'
 }
 
-/* ------------------------------------------------------------------ */
-/* Curated Core PoE 2 Fallback Reference Sets (No Cached Game Data)    */
-/* ------------------------------------------------------------------ */
-
-const FALLBACK_EMOTIONS: EmotionCatalogEntry[] = [
-  { id: 'Metadata/Items/Currency/DistilledEmotion1', name: 'Diluted Liquid Ire', tier: 1 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion2', name: 'Diluted Liquid Guilt', tier: 2 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion3', name: 'Diluted Liquid Greed', tier: 3 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion4', name: 'Liquid Paranoia', tier: 4 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion5', name: 'Liquid Envy', tier: 5 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion6', name: 'Liquid Disgust', tier: 6 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion7', name: 'Liquid Despair', tier: 7 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion8', name: 'Concentrated Liquid Fear', tier: 8 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion9', name: 'Concentrated Liquid Suffering', tier: 9 },
-  { id: 'Metadata/Items/Currency/DistilledEmotion10', name: 'Concentrated Liquid Isolation', tier: 10 }
-]
-
-const EMO = (tier: number): EmotionCatalogEntry =>
-  FALLBACK_EMOTIONS[Math.max(0, Math.min(FALLBACK_EMOTIONS.length - 1, tier - 1))]
-
-const FALLBACK_ANOINTS: AnointCatalogEntry[] = [
-  {
-    passiveKey: 'fallback_pure_power',
-    passiveName: 'Pure Power',
-    stats: ['2% increased Lightning Damage per 10 Intelligence'],
-    anointOnly: false,
-    emotions: [EMO(1), EMO(4), EMO(5)]
-  },
-  {
-    passiveKey: 'fallback_wild_storm',
-    passiveName: 'Wild Storm',
-    stats: ['15% more Maximum Lightning Damage'],
-    anointOnly: false,
-    emotions: [EMO(3), EMO(5), EMO(7)]
-  },
-  {
-    passiveKey: 'fallback_patient_barrier',
-    passiveName: 'Patient Barrier',
-    stats: ['60% increased Maximum Energy Shield', '20% slower start of Energy Shield Recharge'],
-    anointOnly: false,
-    emotions: [EMO(4), EMO(5), EMO(6)]
-  },
-  {
-    passiveKey: 'fallback_polymathy',
-    passiveName: 'Polymathy',
-    stats: ['10% increased Attributes'],
-    anointOnly: false,
-    emotions: [EMO(5), EMO(7), EMO(8)]
-  },
-  {
-    passiveKey: 'fallback_blur',
-    passiveName: 'Blur',
-    stats: ['20% increased Evasion Rating', '4% increased Movement Speed'],
-    anointOnly: false,
-    emotions: [EMO(2), EMO(4), EMO(5)]
-  },
-  {
-    passiveKey: 'fallback_spaghettification',
-    passiveName: 'Spaghettification',
-    stats: [
-      '3% increased Movement Speed',
-      '29% increased Chaos Damage',
-      '-13% to Chaos Resistance',
-      '23% increased Light Radius'
-    ],
-    anointOnly: false,
-    emotions: [EMO(6), EMO(8), EMO(9)]
-  },
-  {
-    passiveKey: 'fallback_lightning_rod',
-    passiveName: 'Lightning Rod',
-    stats: ['30% increased Lightning Damage with Attack Skills', 'Lightning Damage with Non-Critical Hits is Lucky'],
-    anointOnly: false,
-    emotions: [EMO(4), EMO(6), EMO(8)]
-  },
-  {
-    passiveKey: 'fallback_jack_of_all_trades',
-    passiveName: 'Jack of all Trades',
-    stats: ['2% increased Damage per 5 of your lowest Attribute'],
-    anointOnly: false,
-    emotions: [EMO(3), EMO(4), EMO(6)]
-  },
-  {
-    passiveKey: 'fallback_arcane_intensity',
-    passiveName: 'Arcane Intensity',
-    stats: ['3% increased Spell Damage per 100 Maximum Mana'],
-    anointOnly: false,
-    emotions: [EMO(4), EMO(7), EMO(9)]
-  },
-  {
-    passiveKey: 'fallback_heavy_frost',
-    passiveName: 'Heavy Frost',
-    stats: ['Hits ignore Elemental Resistances of Frozen Enemies', '20% increased Cold Damage'],
-    anointOnly: false,
-    emotions: [EMO(2), EMO(6), EMO(7)]
-  },
-  {
-    passiveKey: 'fallback_deserts_scorn',
-    passiveName: "Desert's Scorn",
-    stats: [
-      'Enemies in Ignited Ground take 25% increased Cold Damage',
-      'Enemies in Chilled Ground take 25% increased Fire Damage'
-    ],
-    anointOnly: true,
-    emotions: [EMO(5), EMO(8), EMO(10)]
-  },
-  {
-    passiveKey: 'fallback_unstoppable_barrier',
-    passiveName: 'Unstoppable Barrier',
-    stats: ['20% increased Armour', '+1% to Maximum All Elemental Resistances'],
-    anointOnly: false,
-    emotions: [EMO(3), EMO(6), EMO(9)]
+// Small offline subset verified against the 405 catalog. Only base effects
+// are included. Anoint recipes require a matching item and passive catalog.
+function coreSocketable(
+  key: string,
+  name: string,
+  level: number,
+  effects: Record<string, string>
+): RuneCatalogEntry {
+  return {
+    id: 'Metadata/Items/SoulCores/' + key,
+    name,
+    dropLevel: level,
+    kind: key.startsWith('Rune') ? 'Rune' : 'SoulCore',
+    effects: Object.entries(effects).map(([slot, stat]) => ({ slot, stats: [stat] }))
   }
-]
+}
+
+function elementRune(
+  element: string,
+  name: string,
+  damage: string,
+  greater = false
+): RuneCatalogEntry {
+  return coreSocketable(
+    'Rune' + element + (greater ? 'Greater' : ''),
+    (greater ? 'Greater ' : '') + name + ' Rune',
+    greater ? 52 : 31,
+    {
+      'Martial Weapon': 'Adds ' + damage + ' ' + element + ' Damage',
+      'Wand or Staff': 'Gain ' + (greater ? 16 : 14) + '% of Damage as Extra ' + element + ' Damage',
+      Armour: '+' + (greater ? 18 : 14) + '% to ' + element + ' Resistance'
+    }
+  )
+}
 
 const FALLBACK_RUNES: RuneCatalogEntry[] = [
-  {
-    id: 'Metadata/Items/SoulCores/RuneFire',
-    name: 'Desert Rune',
-    kind: 'Rune',
-    dropLevel: 12,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Adds 7 to 11 Fire Damage'] },
-      { slot: 'Wand or Staff', stats: ['Gain 14% of Damage as Extra Fire Damage'] },
-      { slot: 'Armour', stats: ['+14% to Fire Resistance'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneFireGreater',
-    name: 'Greater Desert Rune',
-    kind: 'Rune',
-    dropLevel: 50,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Adds 13 to 20 Fire Damage'] },
-      { slot: 'Wand or Staff', stats: ['Gain 18% of Damage as Extra Fire Damage'] },
-      { slot: 'Armour', stats: ['+18% to Fire Resistance'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneCold',
-    name: 'Glacial Rune',
-    kind: 'Rune',
-    dropLevel: 12,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Adds 6 to 10 Cold Damage'] },
-      { slot: 'Wand or Staff', stats: ['Gain 14% of Damage as Extra Cold Damage'] },
-      { slot: 'Armour', stats: ['+14% to Cold Resistance'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneColdGreater',
-    name: 'Greater Glacial Rune',
-    kind: 'Rune',
-    dropLevel: 50,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Adds 12 to 18 Cold Damage'] },
-      { slot: 'Wand or Staff', stats: ['Gain 18% of Damage as Extra Cold Damage'] },
-      { slot: 'Armour', stats: ['+18% to Cold Resistance'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneLightning',
-    name: 'Storm Rune',
-    kind: 'Rune',
-    dropLevel: 12,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Adds 1 to 20 Lightning Damage'] },
-      { slot: 'Wand or Staff', stats: ['Gain 14% of Damage as Extra Lightning Damage'] },
-      { slot: 'Armour', stats: ['+14% to Lightning Resistance'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneLightningGreater',
-    name: 'Greater Storm Rune',
-    kind: 'Rune',
-    dropLevel: 50,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Adds 1 to 36 Lightning Damage'] },
-      { slot: 'Wand or Staff', stats: ['Gain 18% of Damage as Extra Lightning Damage'] },
-      { slot: 'Armour', stats: ['+18% to Lightning Resistance'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RunePhysical',
-    name: 'Iron Rune',
-    kind: 'Rune',
-    dropLevel: 12,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['20% increased Physical Damage'] },
-      { slot: 'Armour', stats: ['20% increased Armour, Evasion and Energy Shield'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RunePhysicalGreater',
-    name: 'Greater Iron Rune',
-    kind: 'Rune',
-    dropLevel: 50,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['25% increased Physical Damage'] },
-      { slot: 'Armour', stats: ['25% increased Armour, Evasion and Energy Shield'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneLife',
-    name: 'Body Rune',
-    kind: 'Rune',
-    dropLevel: 16,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Leeches 2.5% of Physical Damage as Life'] },
-      { slot: 'Armour', stats: ['+30 to maximum Life'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneMana',
-    name: 'Mind Rune',
-    kind: 'Rune',
-    dropLevel: 16,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Leeches 2% of Physical Damage as Mana'] },
-      { slot: 'Armour', stats: ['+25 to maximum Mana'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneLifeRegen',
-    name: 'Rebirth Rune',
-    kind: 'Rune',
-    dropLevel: 20,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Gain 20 Life per Enemy Killed'] },
-      { slot: 'Armour', stats: ['Regenerate 0.3% of Life per second'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneManaRegen',
-    name: 'Inspiration Rune',
-    kind: 'Rune',
-    dropLevel: 20,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Gain 16 Mana per Enemy Killed'] },
-      { slot: 'Armour', stats: ['15% increased Mana Regeneration Rate'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneStun',
-    name: 'Stone Rune',
-    kind: 'Rune',
-    dropLevel: 24,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Causes 25% increased Stun Buildup'] },
-      { slot: 'Armour', stats: ['+60 to Stun Threshold'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/RuneAccuracy',
-    name: 'Vision Rune',
-    kind: 'Rune',
-    dropLevel: 24,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['+80 to Accuracy Rating'] },
-      { slot: 'Armour', stats: ['10% increased Life and Mana Recovery from Flasks'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/SoulCoreChaos',
-    name: 'Soul Core of Tacati',
-    kind: 'SoulCore',
-    dropLevel: 55,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['15% chance to Poison on Hit with this weapon'] },
-      { slot: 'Armour', stats: ['+7% to Chaos Resistance'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/SoulCoreAllRes',
-    name: 'Soul Core of Citaqualotl',
-    kind: 'SoulCore',
-    dropLevel: 60,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['30% increased Elemental Damage with Attacks'] },
-      { slot: 'Armour', stats: ['+5% to all Elemental Resistances'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/SoulCoreAttributes',
-    name: 'Soul Core of Azcapa',
-    kind: 'SoulCore',
-    dropLevel: 65,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['+15 to Spirit'] },
-      { slot: 'Armour', stats: ['10% increased Rarity of Items found'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/SoulCoreStr',
-    name: 'Soul Core of Atmohua',
-    kind: 'SoulCore',
-    dropLevel: 55,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Convert 20% of Requirements to Strength'] },
-      { slot: 'Armour', stats: ['+10 to Strength'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/SoulCoreDex',
-    name: 'Soul Core of Cholotl',
-    kind: 'SoulCore',
-    dropLevel: 55,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Convert 20% of Requirements to Dexterity'] },
-      { slot: 'Armour', stats: ['+10 to Dexterity'] }
-    ]
-  },
-  {
-    id: 'Metadata/Items/SoulCores/SoulCoreInt',
-    name: 'Soul Core of Zantipi',
-    kind: 'SoulCore',
-    dropLevel: 55,
-    effects: [
-      { slot: 'Martial Weapon', stats: ['Convert 20% of Requirements to Intelligence'] },
-      { slot: 'Armour', stats: ['+10 to Intelligence'] }
-    ]
-  }
+  elementRune('Fire', 'Desert', '7 to 11'),
+  elementRune('Cold', 'Glacial', '6 to 10'),
+  elementRune('Lightning', 'Storm', '1 to 20'),
+  elementRune('Fire', 'Desert', '13 to 16', true),
+  elementRune('Cold', 'Glacial', '9 to 15', true),
+  elementRune('Lightning', 'Storm', '1 to 30', true),
+  coreSocketable('RuneEnhance', 'Iron Rune', 31, {
+    'Martial Weapon': '16% increased Physical Damage',
+    'Wand or Staff': '40% increased Spell Damage',
+    Armour: '16% increased Armour, Evasion and Energy Shield'
+  }),
+  coreSocketable('RuneStrength', 'Robust Rune', 31, { All: '+9 to Strength' }),
+  coreSocketable('RuneDexterity', 'Adept Rune', 31, { All: '+9 to Dexterity' }),
+  coreSocketable('RuneIntelligence', 'Resolve Rune', 31, { All: '+9 to Intelligence' }),
+  coreSocketable('SoulCoreChaos', 'Soul Core of Tacati', 35, {
+    'Martial Weapon': '25% increased Magnitude of Poison you inflict',
+    Armour: '+13% to Chaos Resistance'
+  }),
+  coreSocketable('SoulCoreLight', 'Soul Core of Azcapa', 35, {
+    'Martial Weapon': '+15 to Spirit',
+    Gloves: '10% increased Quantity of Gold Dropped by Slain Enemies'
+  })
 ]
 
+// Offline mode keeps only class and stat facts. Ranges are version-dependent.
+const resistClasses = ['Helmet','Body Armour','Gloves','Boots','TowerShield','Ring','Amulet','Belt','Buckler','Focus','Targe','CrestShield']
+function basicEssence(id:string,name:string,itemClasses:string[],stat:string,statSummary:string):EssenceCatalogEntry{
+  return {id:'Metadata/Items/Currency/CurrencyEssence'+id,name:'Essence of '+name,tier:0,application:'magic',
+    modEffects:[{category:'Equipment',itemClasses,statSummary,statIds:[stat]}]}
+}
 const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceLife',
-    name: 'Essence of the Body',
-    tier: 1,
-    modEffects: [
-      { category: 'Armour or Belt', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt'], statSummary: '+(50–69) to maximum Life' },
-      { category: 'Jewellery', itemClasses: ['Ring', 'Amulet'], statSummary: '+(40–55) to maximum Life' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceMana',
-    name: 'Essence of the Mind',
-    tier: 1,
-    modEffects: [
-      { category: 'Armour or Jewellery', itemClasses: ['Helmet', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(45–65) to maximum Mana' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceDefences',
-    name: 'Essence of Enhancement',
-    tier: 1,
-    modEffects: [
-      { category: 'Armour', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Focus', 'TowerShield'], statSummary: '(35–55)% increased Armour, Evasion or Energy Shield' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceSpeed',
-    name: 'Essence of Haste',
-    tier: 1,
-    modEffects: [
-      { category: 'Boots', itemClasses: ['Boots'], statSummary: '(15–25)% increased Movement Speed' },
-      { category: 'Weapons & Gloves', itemClasses: ['Gloves', 'Bow', 'Crossbow', 'Wand', 'Staff'], statSummary: '(10–16)% increased Attack or Cast Speed' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceFire',
-    name: 'Essence of Flames',
-    tier: 1,
-    modEffects: [
-      { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(24–35)% to Fire Resistance' },
-      { category: 'Weapons', itemClasses: ['Wand', 'Staff', 'Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace'], statSummary: 'Added Fire Damage / increased Fire Damage' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceCold',
-    name: 'Essence of Ice',
-    tier: 1,
-    modEffects: [
-      { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(24–35)% to Cold Resistance' },
-      { category: 'Weapons', itemClasses: ['Wand', 'Staff', 'Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace'], statSummary: 'Added Cold Damage / increased Cold Damage' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceLightning',
-    name: 'Essence of Electricity',
-    tier: 1,
-    modEffects: [
-      { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(24–35)% to Lightning Resistance' },
-      { category: 'Weapons', itemClasses: ['Wand', 'Staff', 'Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace'], statSummary: 'Added Lightning Damage / increased Lightning Damage' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceChaos',
-    name: 'Essence of Ruin',
-    tier: 1,
-    modEffects: [
-      { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(13–19)% to Chaos Resistance' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceAttributes',
-    name: 'Essence of the Infinite',
-    tier: 1,
-    modEffects: [
-      { category: 'Equipment', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(16–24) to Strength, Dexterity or Intelligence' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssenceCaster',
-    name: 'Essence of Sorcery',
-    tier: 1,
-    modEffects: [
-      { category: 'Caster Weapons', itemClasses: ['Wand', 'Staff', 'Focus', 'Amulet'], statSummary: '(40–65)% increased Spell Damage / +Level of Spell Skills' }
-    ]
-  },
-  {
-    id: 'Metadata/Items/Currency/CurrencyEssencePhysical',
-    name: 'Essence of Abrasion',
-    tier: 1,
-    modEffects: [
-      { category: 'Martial Weapons', itemClasses: ['Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace', 'Warstaff', 'Spear'], statSummary: '(50–75)% increased Physical Damage' }
-    ]
-  }
+  basicEssence('Life','the Body',resistClasses.filter(c=>c!=='Focus'),'base_maximum_life','Maximum Life'),
+  basicEssence('Mana','the Mind',['Boots','Gloves','Helmet','Belt','Ring','Amulet'],'base_maximum_mana','Maximum Mana'),
+  basicEssence('FireResist','Insulation',resistClasses,'base_fire_damage_resistance_%','Fire Resistance'),
+  basicEssence('ColdResist','Thawing',resistClasses,'base_cold_damage_resistance_%','Cold Resistance'),
+  basicEssence('LightningResist','Grounding',resistClasses,'base_lightning_damage_resistance_%','Lightning Resistance'),
+  basicEssence('Chaos','Ruin',resistClasses,'base_chaos_damage_resistance_%','Chaos Resistance'),
+  basicEssence('Speed','Haste',['One Hand Sword','One Hand Axe','One Hand Mace','Two Hand Sword','Two Hand Axe','Two Hand Mace','Spear','Warstaff','Dagger','Flail','Talisman','Bow','Crossbow','TrapTool'],'local_attack_speed_+%','Attack Speed'),
+  basicEssence('SpeedCaster','Alacrity',['Focus','Wand','Staff'],'base_cast_speed_+%','Cast Speed'),
+  basicEssence('Rarity','Opulence',['Helmet','Ring','Amulet','Boots','Gloves'],'base_item_found_rarity_+%','Rarity of Items Found')
 ]
 
 const FALLBACK_OMENS: OmenCatalogEntry[] = [
@@ -726,13 +390,11 @@ export function buildReferenceCatalog(
 
   /* 1. Liquid Emotions & Anoints (data.blight_recipes + tree.passive_skills) */
   const emotionById = new Map<string, EmotionCatalogEntry>()
-  const ensureEmotion = (id: string, entry?: Obj): EmotionCatalogEntry => {
-    const existing = emotionById.get(id)
-    if (existing) return existing
-    const item = entry ?? (isObj(items[id]) ? (items[id] as Obj) : undefined)
-    const name =
-      (item ? nonEmpty(item.name) : undefined) ?? lookup.itemBase(id).name ?? lookup.humanizeMetadataId(id)
-    const rawTier = item ? finiteNum(item.oil_tier) : undefined
+  for (const [id, item] of Object.entries(items)) {
+    if (!isObj(item)) continue
+    const name = nonEmpty(item.name)
+    const rawTier = finiteNum(item.oil_tier)
+    if (!name || (!/DistilledEmotion\d+$/i.test(id) && rawTier === undefined)) continue
     const idNum = /(?:Endgame)?DistilledEmotion(\d+)/i.exec(id)
     const fallbackTier = idNum
       ? /Endgame/i.test(id)
@@ -741,47 +403,38 @@ export function buildReferenceCatalog(
       : 99
     const tier = rawTier ?? fallbackTier
     const icon = resolveItemIcon(id, item)
-    const built: EmotionCatalogEntry = {
-      id,
-      name,
-      tier,
-      ...(icon ? { icon } : {})
-    }
-    emotionById.set(id, built)
-    return built
-  }
-
-  // Scan all DistilledEmotion items in data.items (even ones not appearing in recipes)
-  for (const [id, rawItem] of Object.entries(items)) {
-    if (!isObj(rawItem)) continue
-    if (/DistilledEmotion\d+$/i.test(id) || finiteNum(rawItem.oil_tier) !== undefined) {
-      ensureEmotion(id, rawItem)
-    }
+    emotionById.set(id, { id, name, tier, ...(icon ? { icon } : {}) })
   }
 
   const passiveSkills = isObj(tree.passive_skills) ? tree.passive_skills : {}
-  const anoints: AnointCatalogEntry[] = []
+  const byOrder = new Map<string, AnointCatalogEntry | null>()
+  const byPassive = new Map<string, string | null>()
 
   if (Array.isArray(data.blight_recipes)) {
     for (const rawRecipe of data.blight_recipes) {
       if (!isObj(rawRecipe)) continue
       const passiveKey = nonEmpty(rawRecipe.passive)
       const oilsRaw = Array.isArray(rawRecipe.oils) ? rawRecipe.oils : []
-      if (!passiveKey || oilsRaw.length === 0) continue
-
-      const emotions = oilsRaw
-        .map((o) => nonEmpty(o))
-        .filter((o): o is string => Boolean(o))
-        .map((o) => ensureEmotion(o))
-      if (emotions.length === 0) continue
-
-      const skill = isObj(passiveSkills[passiveKey]) ? (passiveSkills[passiveKey] as Obj) : undefined
-      const passiveName = (skill ? nonEmpty(skill.name) : undefined) ?? lookup.humanizeMetadataId(passiveKey)
-      const stats = skill ? formatStatRecord(skill.stats) : []
-      const icon = skill ? resolvePassiveIcon(skill.icon) : undefined
-      const anointOnly = skill?.is_anointment_only === true || /^DeliriumAnoint_/i.test(passiveKey)
-
-      anoints.push({
+      if (!passiveKey || oilsRaw.length !== 3) continue
+      const emotions = oilsRaw.map((o) => emotionById.get(o)).filter((e): e is EmotionCatalogEntry => !!e)
+      if (emotions.length !== 3) continue
+      const skill = passiveSkills[passiveKey]
+      if (!isObj(skill)) continue
+      const passiveName = nonEmpty(skill.name)
+      if (!passiveName) continue
+      // The same three ingredients in a different order can mean another
+      // notable. Drop contradictory records rather than guessing which is valid.
+      const order = JSON.stringify(oilsRaw)
+      const previous = byPassive.get(passiveKey)
+      byPassive.set(passiveKey, previous === undefined || previous === order ? order : null)
+      if (byOrder.has(order)) {
+        if (byOrder.get(order)?.passiveKey !== passiveKey) byOrder.set(order, null)
+        continue
+      }
+      const stats = formatStatRecord(skill.stats)
+      const icon = resolvePassiveIcon(skill.icon)
+      const anointOnly = skill.is_anointment_only === true || /^DeliriumAnoint_/i.test(passiveKey)
+      byOrder.set(order, {
         passiveKey,
         passiveName,
         ...(icon ? { icon } : {}),
@@ -792,12 +445,16 @@ export function buildReferenceCatalog(
     }
   }
 
+  const anoints = [...byOrder.values()].filter(
+    (entry): entry is AnointCatalogEntry => !!entry && byPassive.get(entry.passiveKey) !== null
+  )
   const emotions = [...emotionById.values()].sort(
     (a, b) => a.tier - b.tier || a.name.localeCompare(b.name)
   )
 
   /* 2. Runes & Soul Cores (Metadata/Items/SoulCores/*) */
   const runes: RuneCatalogEntry[] = []
+  const limits = isObj(data.soul_core_limits) ? data.soul_core_limits : {}
   for (const [id, rawItem] of Object.entries(items)) {
     if (!isObj(rawItem)) continue
     if (!id.startsWith('Metadata/Items/SoulCores/')) continue
@@ -807,6 +464,10 @@ export function buildReferenceCatalog(
 
     const name = nonEmpty(rawItem.name) ?? lookup.itemBase(id).name
     const kind = mapSoulCoreKind(soulCore.type, id)
+    const group = nonEmpty(soulCore.limit)
+    const rawLimit = group ? limits[group] : undefined
+    const count = isObj(rawLimit) ? finiteNum(rawLimit.limit) : undefined
+    const limit = group && count && Number.isSafeInteger(count) && count > 0 ? { group, count } : undefined
     const icon = resolveItemIcon(id, rawItem)
     const dropLevel = finiteNum(rawItem.drop_level)
 
@@ -828,6 +489,7 @@ export function buildReferenceCatalog(
       id,
       name,
       kind,
+      ...(limit ? { limit } : {}),
       ...(icon ? { icon } : {}),
       ...(dropLevel !== undefined ? { dropLevel } : {}),
       effects
@@ -844,6 +506,9 @@ export function buildReferenceCatalog(
       const itemEntry = isObj(items[id]) ? (items[id] as Obj) : undefined
       const name = (itemEntry ? nonEmpty(itemEntry.name) : undefined) ?? lookup.itemBase(id).name
       const tier = finiteNum(rawEss.tier) ?? 0
+      const description = itemEntry && isObj(itemEntry.properties) ? stripMarkup(nonEmpty(itemEntry.properties.description) ?? '') : ''
+      const application = /upgrades? a magic item to a rare item/i.test(description) ? 'magic'
+        : /removes a random modifier/i.test(description) ? 'rare' : undefined
       const icon = resolveItemIcon(id, itemEntry)
       const modsRaw = Array.isArray(rawEss.mods) ? rawEss.mods : []
       const modEffects: EssenceModEffect[] = []
@@ -860,13 +525,18 @@ export function buildReferenceCatalog(
             ? catObj.item_classes.filter((c): c is string => typeof c === 'string')
             : []
         const statSummary = formatEssenceMod(modId)
-        modEffects.push({ category, itemClasses, statSummary })
+        const mod = isObj(data.mods) ? data.mods[modId] : undefined
+        const statIds = isObj(mod) && Array.isArray(mod.stats)
+          ? mod.stats.flatMap(s => isObj(s) && typeof s.id === 'string' ? [s.id] : [])
+          : []
+        modEffects.push({ category, itemClasses, statSummary, statIds })
       }
 
       essences.push({
         id,
         name,
         tier,
+        application,
         ...(icon ? { icon } : {}),
         modEffects
       })
@@ -900,9 +570,9 @@ export function buildReferenceCatalog(
 
   return {
     source: hasLiveData ? 'gamedata' : 'fallback',
-    emotions: emotions.length > 0 ? emotions : FALLBACK_EMOTIONS,
-    anoints: anoints.length > 0 ? anoints : FALLBACK_ANOINTS,
-    runes: runes.length > 0 ? runes : FALLBACK_RUNES,
+    emotions,
+    anoints,
+    runes: hasLiveData ? runes : FALLBACK_RUNES,
     essences: essences.length > 0 ? essences : FALLBACK_ESSENCES,
     omens: omens.length > 0 ? omens : FALLBACK_OMENS
   }

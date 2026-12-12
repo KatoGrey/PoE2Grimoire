@@ -303,7 +303,7 @@ describe('buildReferenceCatalog — real data.min.json & tree405.json indexing',
     expect(desert!.stats).toEqual(['Enemies in Ignited Ground take 25% increased Cold Damage'])
   })
 
-  it('indexes Runes, Soul Cores, and Talismans with per-slot stats and bondedStats while skipping quest items', () => {
+  it('indexes Runes, Soul Cores, and Idols with per-slot stats and bondedStats while skipping quest items', () => {
     const { data, tree } = makeSampleGameData()
     const lookup = createGameDataLookup({ data, tree })
     const catalog = buildReferenceCatalog(data, tree, lookup)
@@ -331,7 +331,54 @@ describe('buildReferenceCatalog — real data.min.json & tree405.json indexing',
     expect(soulCore?.effects[0].stats[0]).toContain('40')
 
     const idol = catalog.runes.find((r) => r.id === 'Metadata/Items/SoulCores/TalismanSpecial1')
-    expect(idol?.kind).toBe('Talisman')
+    expect(idol?.kind).toBe('Idol')
+  })
+
+  it('resolves item types and shared socket limits without treating unknown types as idols', () => {
+    const socketable = (type: string, limit?: string) => ({
+      name: type, item_class: 'SoulCore', soul_core: {
+        type, limit, stats: { Helmet: { stats: ['Effect'] } }
+      }
+    })
+    const data = {
+      soul_core_limits: { AncientAugment: { limit: 1 }, GenericLimit1: { limit: 1 } },
+      items: {
+        'Metadata/Items/SoulCores/First': socketable('AbyssalEye', 'GenericLimit1'),
+        'Metadata/Items/SoulCores/Second': socketable('CongealedMist', 'AncientAugment'),
+        'Metadata/Items/SoulCores/Third': socketable('Unrecognised', 'missing')
+      }
+    }
+    const catalog = buildReferenceCatalog(data, {}, createGameDataLookup({ data }))
+    const byName = new Map(catalog.runes.map((r) => [r.name, r]))
+    expect(byName.get('AbyssalEye')).toMatchObject({ kind: 'AbyssalEye', limit: { group: 'GenericLimit1', count: 1 } })
+    expect(byName.get('CongealedMist')).toMatchObject({ kind: 'CongealedMist', limit: { group: 'AncientAugment', count: 1 } })
+    expect(byName.get('Unrecognised')?.kind).toBe('Other')
+    expect(byName.get('Unrecognised')?.limit).toBeUndefined()
+  })
+
+  it('rejects missing ingredients, incomplete triples, conflicting orders and unmatched passive keys', () => {
+    const { data, tree } = makeSampleGameData()
+    const r = data.blight_recipes[0]
+    const recipes = [
+      { ...r, oils: r.oils.slice(1) },
+      { ...r, oils: [...r.oils, r.oils[0]] },
+      { ...r, oils: ['missing', ...r.oils.slice(1)] },
+      { ...r, passive: 'missing' }
+    ]
+    const index = (blight_recipes: typeof recipes) =>
+      buildReferenceCatalog({ ...data, blight_recipes }, tree, createGameDataLookup({ data, tree }))
+    expect(index(recipes).anoints).toEqual([])
+    expect(index([r, { ...r, passive: data.blight_recipes[1].passive }]).anoints).toEqual([])
+    expect(index([r, r]).anoints).toHaveLength(1)
+    expect(buildReferenceCatalog(data, {}, createGameDataLookup({ data })).anoints).toEqual([])
+  })
+
+  it('does not mix bundled socketables or recipes into a partial cached catalog', () => {
+    const { data, tree } = makeSampleGameData()
+    const catalog = buildReferenceCatalog({ essences: data.essences }, tree, createGameDataLookup({ data, tree }))
+    expect(catalog.source).toBe('gamedata')
+    expect(catalog.anoints).toEqual([])
+    expect(catalog.runes).toEqual([])
   })
 
   it('indexes Essences with category itemClasses and formatted mod stat summaries', () => {
@@ -371,21 +418,18 @@ describe('buildReferenceCatalog — real data.min.json & tree405.json indexing',
 })
 
 describe('buildReferenceCatalog — graceful fallback without cached game data', () => {
-  it('provides curated core PoE 2 Emotions, Anoints, Runes, Essences, and Omens when data.min.json is empty', () => {
+  it('withholds recipes offline and limits socket advice to known core effects', () => {
     const emptyLookup = createGameDataLookup({})
     const catalog = buildReferenceCatalog(undefined, undefined, emptyLookup)
 
     expect(catalog.source).toBe('fallback')
-    expect(catalog.emotions.length).toBeGreaterThanOrEqual(10)
-    expect(catalog.emotions[0].name).toBe('Diluted Liquid Ire')
-    expect(catalog.emotions[9].name).toBe('Concentrated Liquid Isolation')
-
-    expect(catalog.anoints.length).toBeGreaterThanOrEqual(8)
-    for (const anoint of catalog.anoints) {
-      expect(anoint.emotions).toHaveLength(3)
-      expect(anoint.stats.length).toBeGreaterThan(0)
-    }
-
+    expect(catalog.anoints).toEqual([])
+    expect(catalog.emotions).toEqual([])
+    const effects = (name: string) => catalog.runes.find((r) => r.name === name)?.effects
+    expect(effects('Greater Desert Rune')).toContainEqual({ slot: 'Martial Weapon', stats: ['Adds 13 to 16 Fire Damage'] })
+    expect(effects('Soul Core of Tacati')).toContainEqual({ slot: 'Armour', stats: ['+13% to Chaos Resistance'] })
+    expect(effects('Soul Core of Azcapa')?.some((e) => e.slot === 'Armour')).toBe(false)
+    expect(effects('Resolve Rune')).toContainEqual({ slot: 'All', stats: ['+9 to Intelligence'] })
     expect(catalog.runes.length).toBeGreaterThanOrEqual(12)
     const runeNames = catalog.runes.map((r) => r.name)
     expect(runeNames).toContain('Desert Rune')
