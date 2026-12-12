@@ -379,4 +379,28 @@ describe('Waystone Danger Engine (checkWaystoneDanger)', () => {
       source: 'build'
     })
   })
+
+  it('flags Monsters gain #% of Physical/Elemental/Chaos Damage as Extra Damage while preserving CI Chaos immunity', () => {
+    const ciSheet = makeSheet({ keystones: ['Chaos Inoculation'] })
+    const nonCiSheet = makeSheet({ keystones: [] })
+
+    const ws = makeWaystone([
+      'Monsters gain 35% of Physical Damage as Extra Cold Damage',
+      'Monsters gain 30% of Elemental Damage as Extra Fire Damage',
+      'Monsters gain 35% of Physical Damage as Extra Chaos Damage'
+    ])
+
+    const ciVerdict = checkWaystoneDanger(ws, ciSheet)
+    expect(ciVerdict.risk).toBe('caution')
+    expect(ciVerdict.flaggedMods.map((f) => f.mod)).toEqual([
+      'Monsters gain 35% of Physical Damage as Extra Cold Damage',
+      'Monsters gain 30% of Elemental Damage as Extra Fire Damage'
+    ])
+    expect(ciVerdict.safeCount).toBe(1)
+
+    const nonCiVerdict = checkWaystoneDanger(ws, nonCiSheet)
+    expect(nonCiVerdict.risk).toBe('caution')
+    expect(nonCiVerdict.flaggedMods).toHaveLength(3)
+    expect(nonCiVerdict.safeCount).toBe(0)
+  })
 })

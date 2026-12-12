@@ -339,29 +339,56 @@ function matchesPriorityStat(
   const res = getEffectiveResistances(item, allMods)
   const attr = getEffectiveAttributes(item, allMods)
 
-  // 1. Resistances (using composite-aware extracted resistances)
-  if (/\ball\s+elemental\s+resistances?\b|all_elemental_resistance/i.test(combined)) {
-    const vals = [res.fire ?? 0, res.cold ?? 0, res.lightning ?? 0]
-    const minEle = Math.min(...vals)
-    const explicitAll = sumRegexValues(allMods, /([+-]?\d+)%\s+to\s+all\s+(?:Elemental\s+)?Resistances/i)
-    if (explicitAll.matched) return meetsMin(true, explicitAll.total, priority.min)
-    return meetsMin(minEle > 0, minEle, priority.min)
+  // 1. Resistances (using composite-aware extracted resistances; keep Maximum Resistances distinct)
+  if (/\bmaximum\b/i.test(combined) && /\bresistances?\b/i.test(combined)) {
+    if (/\ball\b|\belemental\b/i.test(combined)) {
+      const r = sumRegexValues(
+        allMods,
+        /([+-]?\d+)%\s+to\s+(?:all\s+maximum\s+(?:Elemental\s+)?|maximum\s+(?:all\s+)?Elemental\s+)Resistances?\b/i
+      )
+      return meetsMin(r.matched, r.total, priority.min)
+    }
+    if (/\bchaos\b/i.test(combined)) {
+      const r = sumRegexValues(allMods, /([+-]?\d+)%\s+to\s+maximum\s+Chaos\s+Resistance\b/i)
+      return meetsMin(r.matched, r.total, priority.min)
+    }
+    for (const elem of ['fire', 'cold', 'lightning'] as const) {
+      if (new RegExp(`\\b${elem}\\b`, 'i').test(combined)) {
+        const r = sumRegexValues(
+          allMods,
+          new RegExp(
+            `([+-]?\\d+)%\\s+to\\s+(?:maximum\\s+${elem}\\s+Resistance|all\\s+maximum\\s+(?:Elemental\\s+)?Resistances?)\\b`,
+            'i'
+          )
+        )
+        return meetsMin(r.matched, r.total, priority.min)
+      }
+    }
   }
-  if (/\belemental\s+resistances?\b|total_elemental_resistance/i.test(combined)) {
-    const totalEle = (res.fire ?? 0) + (res.cold ?? 0) + (res.lightning ?? 0)
-    return meetsMin(totalEle > 0, totalEle, priority.min)
-  }
-  if (/\bfire\b.*\bresistance\b/i.test(combined)) {
-    return meetsMin((res.fire ?? 0) > 0, res.fire, priority.min)
-  }
-  if (/\bcold\b.*\bresistance\b/i.test(combined)) {
-    return meetsMin((res.cold ?? 0) > 0, res.cold, priority.min)
-  }
-  if (/\blightning\b.*\bresistance\b/i.test(combined)) {
-    return meetsMin((res.lightning ?? 0) > 0, res.lightning, priority.min)
-  }
-  if (/\bchaos\b.*\bresistance\b/i.test(combined)) {
-    return meetsMin((res.chaos ?? 0) > 0, res.chaos, priority.min)
+  if (!/\bmaximum\b/i.test(combined)) {
+    if (/\ball\s+elemental\s+resistances?\b|all_elemental_resistance/i.test(combined)) {
+      const vals = [res.fire ?? 0, res.cold ?? 0, res.lightning ?? 0]
+      const minEle = Math.min(...vals)
+      const explicitAll = sumRegexValues(allMods, /([+-]?\d+)%\s+to\s+all\s+(?:Elemental\s+)?Resistances/i)
+      if (explicitAll.matched) return meetsMin(true, explicitAll.total, priority.min)
+      return meetsMin(minEle > 0, minEle, priority.min)
+    }
+    if (/\belemental\s+resistances?\b|total_elemental_resistance/i.test(combined)) {
+      const totalEle = (res.fire ?? 0) + (res.cold ?? 0) + (res.lightning ?? 0)
+      return meetsMin(totalEle > 0, totalEle, priority.min)
+    }
+    if (/\bfire\b.*\bresistance\b/i.test(combined)) {
+      return meetsMin((res.fire ?? 0) > 0, res.fire, priority.min)
+    }
+    if (/\bcold\b.*\bresistance\b/i.test(combined)) {
+      return meetsMin((res.cold ?? 0) > 0, res.cold, priority.min)
+    }
+    if (/\blightning\b.*\bresistance\b/i.test(combined)) {
+      return meetsMin((res.lightning ?? 0) > 0, res.lightning, priority.min)
+    }
+    if (/\bchaos\b.*\bresistance\b/i.test(combined)) {
+      return meetsMin((res.chaos ?? 0) > 0, res.chaos, priority.min)
+    }
   }
 
   // 2. Attributes
@@ -954,6 +981,22 @@ function evaluateWarningsAndEquip(
 /* Verdict Classification & Public API                                 */
 /* ------------------------------------------------------------------ */
 
+const NON_WEAPON_OFFHAND_RE = /\b(shield|shields|buckler|bucklers|targe|targes|focus|foci|quiver|quivers)\b/i
+const NON_WEAPON_OFFHAND_MOD_RE = /\b(chance\s+to\s+block|block\s+chance|with\s+bow\s+skills)\b/i
+
+function isNonWeaponOffhandTarget(buildSlot: Poe2GearItem | undefined): boolean {
+  if (!buildSlot) return false
+  const identity = `${buildSlot.baseType ?? ''} ${buildSlot.name ?? ''} ${buildSlot.icon ?? ''}`
+  if (NON_WEAPON_OFFHAND_RE.test(identity)) return true
+  const mods = [
+    ...buildSlot.implicits,
+    ...buildSlot.explicits,
+    ...buildSlot.priority.required.map((p) => p.label),
+    ...buildSlot.priority.optional.map((p) => p.label)
+  ].join(' ')
+  return NON_WEAPON_OFFHAND_MOD_RE.test(mods)
+}
+
 function pickBestSlot(
   item: ParsedEquipment,
   sheet: Poe2BuildSheet,
@@ -996,7 +1039,19 @@ function pickBestSlot(
     order: number
   }
 
-  const evals: CandidateEval[] = item.slotCandidates.map((slot, order) => {
+  // For 1H weapons, skip Offhand/Offhand2 slots whose build target is a Shield/Focus/Buckler/Quiver.
+  const isWeaponCandidate =
+    item.slotCandidates.includes('Weapon') || item.slotCandidates.includes('Weapon2')
+  const eligibleCandidates = isWeaponCandidate
+    ? item.slotCandidates.filter((slot) => {
+        if (slot !== 'Offhand' && slot !== 'Offhand2') return true
+        const buildSlot = sheet.gear.find((g) => g.slot === slot)
+        return !isNonWeaponOffhandTarget(buildSlot)
+      })
+    : item.slotCandidates
+  const candidateSlots = eligibleCandidates.length > 0 ? eligibleCandidates : item.slotCandidates
+
+  const evals: CandidateEval[] = candidateSlots.map((slot, order) => {
     const buildSlot = sheet.gear.find((g) => g.slot === slot)
     const equipped = getEquipped(slot)
     const breakdown = scoreItemForSlot(item, buildSlot)
@@ -1088,7 +1143,13 @@ function assignVerdict(params: {
       normalizeName(equipped.name) === normalizeName(item.name)
     if (!alreadyWearingSame) return 'upgrade'
     const scoreDiff = breakdown.score - (equippedBreakdown?.score ?? 0)
-    if (scoreDiff >= 5 || (deltas?.dpsDeltaPct ?? 0) >= 10 || (deltas?.esDelta ?? 0) >= 30) {
+    if (
+      scoreDiff >= 5 ||
+      (deltas?.dpsDeltaPct ?? 0) >= 10 ||
+      (deltas?.esDelta ?? 0) >= 30 ||
+      (deltas?.armourDelta ?? 0) >= 80 ||
+      (deltas?.evasionDelta ?? 0) >= 80
+    ) {
       return 'upgrade'
     }
     return 'sidegrade'
@@ -1102,7 +1163,11 @@ function assignVerdict(params: {
   const meaningfullyBetter =
     !hasEquipped ||
     scoreDiff >= 5 ||
-    (breakdown.score >= equippedBreakdown.score && (deltas?.dpsDeltaPct ?? 0) >= 10) ||
+    (breakdown.score >= equippedBreakdown.score &&
+      ((deltas?.dpsDeltaPct ?? 0) >= 10 ||
+        (deltas?.esDelta ?? 0) >= 30 ||
+        (deltas?.armourDelta ?? 0) >= 80 ||
+        (deltas?.evasionDelta ?? 0) >= 80)) ||
     (allRequiredMatched && equippedBreakdown.missingRequired.length > 0 && scoreDiff >= 0)
 
   if (strongMatch && meaningfullyBetter) {

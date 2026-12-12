@@ -54,9 +54,9 @@ const SLOT_CANDIDATES_BY_CLASS: Record<string, GearSlotKey[]> = {
   'two handed axes': ['Weapon', 'Weapon2'],
   'two hand axe': ['Weapon', 'Weapon2'],
 
-  // 1H weapons
-  wands: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
-  wand: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
+  // 1H weapons (Wands cannot be dual-wielded in PoE 2)
+  wands: ['Weapon', 'Weapon2'],
+  wand: ['Weapon', 'Weapon2'],
   sceptres: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
   sceptre: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
   'one hand maces': ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],

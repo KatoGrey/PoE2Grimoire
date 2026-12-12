@@ -606,4 +606,191 @@ describe('Item Verdict Engine (evaluateItemVerdict)', () => {
     expect(fireVerdict.matchedRequired).toEqual([])
     expect(fireVerdict.verdict).toBe('sell')
   })
+
+  it('does not match Maximum Resistance priorities against ordinary Fire/Cold/Lightning/Chaos Resistance rolls', () => {
+    const sheet = makeSheet([
+      makeBuildGear('BodyArmour', {
+        name: 'Max Res Chest',
+        priority: {
+          required: [
+            makePriority('base_maximum_fire_damage_resistance_%', '+#% to Maximum Fire Resistance', true, 1, 2),
+            makePriority('max_chaos_res', 'Maximum Chaos Resistance', true, 2)
+          ],
+          optional: []
+        }
+      })
+    ])
+
+    const ordinaryResChest = makeEquipment({
+      itemClass: 'Body Armours',
+      name: 'Ordinary Plate',
+      baseType: 'Full Plate',
+      slotCandidates: ['BodyArmour'],
+      explicits: ['+45% to Fire Resistance', '+31% to Chaos Resistance'],
+      resistances: { fire: 45, chaos: 31 }
+    })
+    const ordinaryVerdict = evaluateItemVerdict(ordinaryResChest, sheet)
+    expect(ordinaryVerdict.matchedRequired).toEqual([])
+    expect(ordinaryVerdict.missingRequired).toHaveLength(2)
+    expect(ordinaryVerdict.verdict).toBe('sell')
+
+    const realMaxResChest = makeEquipment({
+      itemClass: 'Body Armours',
+      name: 'Phoenix Bastion',
+      baseType: 'Full Plate',
+      slotCandidates: ['BodyArmour'],
+      explicits: ['+2% to Maximum Fire Resistance', '+2% to Maximum Chaos Resistance']
+    })
+    const maxVerdict = evaluateItemVerdict(realMaxResChest, sheet)
+    expect(maxVerdict.matchedRequired).toHaveLength(2)
+    expect(maxVerdict.verdict).toBe('upgrade')
+  })
+
+  it('rates equal-score rare armour/ES/evasion defence upgrades as upgrade instead of sidegrade', () => {
+    const sheet = makeSheet([
+      makeBuildGear('BodyArmour', {
+        name: 'ES Chest',
+        priority: {
+          required: [
+            makePriority('base_maximum_energy_shield', '+# to Maximum Energy Shield', true, 1),
+            makePriority('base_fire_damage_resistance_%', '+#% to Fire Resistance', true, 2)
+          ],
+          optional: []
+        }
+      })
+    ])
+
+    const equippedEs = makeEquipment({
+      itemClass: 'Body Armours',
+      name: 'Old Vest',
+      baseType: 'Vile Robe',
+      slotCandidates: ['BodyArmour'],
+      defences: { energyShield: 300 },
+      resistances: { fire: 35 },
+      explicits: ['+60 to maximum Energy Shield', '+35% to Fire Resistance']
+    })
+    const betterEs = makeEquipment({
+      ...equippedEs,
+      name: 'Better Vest',
+      defences: { energyShield: 360 }
+    })
+    const tinyEsBump = makeEquipment({
+      ...equippedEs,
+      name: 'Tiny Bump Vest',
+      defences: { energyShield: 310 }
+    })
+
+    expect(evaluateItemVerdict(betterEs, sheet, { equipped: { BodyArmour: equippedEs } }).verdict).toBe('upgrade')
+    expect(evaluateItemVerdict(tinyEsBump, sheet, { equipped: { BodyArmour: equippedEs } }).verdict).toBe('sidegrade')
+
+    // Armour (+80) and Evasion (+80) defence upgrades on equal score
+    const armourSheet = makeSheet([
+      makeBuildGear('BodyArmour', {
+        priority: {
+          required: [makePriority('base_maximum_life', '+# to Maximum Life', true, 1)],
+          optional: []
+        }
+      })
+    ])
+    const eqArmour = makeEquipment({
+      itemClass: 'Body Armours',
+      name: 'Old Plate',
+      baseType: 'Iron Cuirass',
+      slotCandidates: ['BodyArmour'],
+      defences: { armour: 500, evasion: 200 },
+      explicits: ['+90 to maximum Life']
+    })
+    const betterArmour = makeEquipment({
+      ...eqArmour,
+      name: 'Heavy Plate',
+      defences: { armour: 600, evasion: 200 }
+    })
+    const betterEvasion = makeEquipment({
+      ...eqArmour,
+      name: 'Nimble Garb',
+      defences: { armour: 500, evasion: 300 }
+    })
+    expect(evaluateItemVerdict(betterArmour, armourSheet, { equipped: { BodyArmour: eqArmour } }).verdict).toBe('upgrade')
+    expect(evaluateItemVerdict(betterEvasion, armourSheet, { equipped: { BodyArmour: eqArmour } }).verdict).toBe('upgrade')
+  })
+
+  it('skips Offhand/Offhand2 for 1H weapons when the build target offhand is a Focus/Shield/Buckler/Quiver', () => {
+    const casterSheet = makeSheet([
+      makeBuildGear('Weapon', {
+        name: 'Arc Wand',
+        baseType: 'Siphoning Wand',
+        priority: {
+          required: [makePriority('spell_damage_+%', '#% increased Spell Damage', true, 1)],
+          optional: []
+        }
+      }),
+      makeBuildGear('Offhand', {
+        name: 'Storm Focus',
+        baseType: 'Plumed Focus',
+        priority: {
+          required: [makePriority('spell_damage_+%', '#% increased Spell Damage', true, 1)],
+          optional: []
+        }
+      })
+    ])
+
+    const strongWeapon = makeEquipment({
+      itemClass: 'Wands',
+      name: 'Equipped Wand',
+      baseType: 'Siphoning Wand',
+      slotCandidates: ['Weapon', 'Weapon2'],
+      explicits: ['110% increased Spell Damage']
+    })
+    const candidateSceptre = makeEquipment({
+      itemClass: 'Sceptres',
+      name: 'Rattling Branch',
+      baseType: 'Rattling Sceptre',
+      slotCandidates: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
+      explicits: ['85% increased Spell Damage']
+    })
+
+    // Even with Offhand empty (higher naive upgradeDelta), 1H weapon must NOT target the Plumed Focus slot
+    const verdict = evaluateItemVerdict(candidateSceptre, casterSheet, {
+      equipped: { Weapon: strongWeapon }
+    })
+    expect(verdict.slot).toBe('Weapon')
+
+    // When the build genuinely uses a 1H weapon / Sceptre in Offhand, Offhand IS eligible
+    const dualWieldSheet = makeSheet([
+      makeBuildGear('Weapon', {
+        name: 'Main Mace',
+        baseType: 'Brigand Mace',
+        priority: {
+          required: [makePriority('physical_damage_+%', '#% increased Physical Damage', true, 1)],
+          optional: []
+        }
+      }),
+      makeBuildGear('Offhand', {
+        name: 'Offhand Mace',
+        baseType: 'War Pick',
+        priority: {
+          required: [makePriority('physical_damage_+%', '#% increased Physical Damage', true, 1)],
+          optional: []
+        }
+      })
+    ])
+    const eqMainMace = makeEquipment({
+      itemClass: 'One Hand Maces',
+      name: 'Strong Main Mace',
+      baseType: 'Brigand Mace',
+      slotCandidates: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
+      explicits: ['150% increased Physical Damage']
+    })
+    const candidateMace = makeEquipment({
+      itemClass: 'One Hand Maces',
+      name: 'Second Mace',
+      baseType: 'War Pick',
+      slotCandidates: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
+      explicits: ['120% increased Physical Damage']
+    })
+    const dualVerdict = evaluateItemVerdict(candidateMace, dualWieldSheet, {
+      equipped: { Weapon: eqMainMace }
+    })
+    expect(dualVerdict.slot).toBe('Offhand')
+  })
 })

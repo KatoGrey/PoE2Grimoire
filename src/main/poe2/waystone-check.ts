@@ -418,7 +418,7 @@ function checkGeneralLethalityRules(mod: string, traits: BuildTraits): FlaggedMo
 
   // 2. Monsters deal/gain #% extra Damage as Fire/Cold/Lightning/Chaos/Physical
   const extraDmgMatch =
-    /monsters?\s+(?:deal|gain)\s+\d+%\s+(?:of\s+damage\s+as\s+)?extra\s+(?:(fire|cold|lightning|chaos|physical)\s+)?damage(?:\s+as\s+(fire|cold|lightning|chaos|physical))?/i.exec(
+    /monsters?\s+(?:deal|gain)\s+\d+%\s+(?:of\s+(?:(?:physical|elemental|chaos)\s+)?damage\s+as\s+)?extra\s+(?:(fire|cold|lightning|chaos|physical)\s+)?damage(?:\s+as\s+(fire|cold|lightning|chaos|physical))?/i.exec(
       mod
     )
   if (extraDmgMatch) {
