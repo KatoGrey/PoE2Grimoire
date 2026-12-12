@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CompanionMode, CompanionState, SkillGroup } from '@shared/poe2-types'
 import {
-  attrColor,
   attrLabel,
   countSupportOccurrencesInStep,
   isGemChecked,
@@ -12,7 +11,10 @@ import {
   useAppState
 } from '@r/lib/bridge'
 
+import { Art, GemDetail, useInspect } from '@r/components/Art'
+
 export function Companion() {
+  const { inspect, clear, tooltip } = useInspect()
   const appState = useAppState()
   const [companion, setCompanion] = useState<CompanionState | null>(null)
   const frameRef = useRef<HTMLDivElement | null>(null)
@@ -164,6 +166,7 @@ export function Companion() {
 
   return (
     <div ref={frameRef} className="companion-frame">
+      {tooltip}
       <span className="overlay-corner-bl" aria-hidden="true" />
       <span className="overlay-corner-br" aria-hidden="true" />
 
@@ -329,6 +332,8 @@ export function Companion() {
                       <button
                         type="button"
                         className={`comp-active-row ${activeChecked ? 'checked' : ''}`}
+                        onMouseEnter={e => inspect(e.currentTarget, <GemDetail gem={group.active} />)}
+                        onMouseLeave={clear}
                         onClick={() =>
                           handleToggleGem(group, groupIndex, group.active.id, !activeChecked, false)
                         }
@@ -340,11 +345,7 @@ export function Companion() {
                         aria-pressed={activeChecked}
                       >
                         <span className="comp-active-left">
-                          <span
-                            className="comp-attr-dot"
-                            style={{ background: attrColor(group.active.attribute) }}
-                            aria-hidden="true"
-                          />
+                          <Art icon={group.active.icon} name={group.active.name} size={34}/>
                           <span className="comp-active-name">{group.active.name}</span>
                           {group.active.kind === 'spirit' && (
                             <span className="comp-mini-tag spirit">Spirit</span>
@@ -389,6 +390,8 @@ export function Companion() {
                             return (
                               <button
                                 key={`${sup.id}-${supIdx}`}
+                                onMouseEnter={e => inspect(e.currentTarget, <GemDetail gem={sup} label={'Link to ' + group.active.name}/>)}
+                                onMouseLeave={clear}
                                 type="button"
                                 className={[
                                   'comp-sup-chip',
@@ -412,6 +415,7 @@ export function Companion() {
                                   .join(' · ')}
                                 aria-pressed={supChecked}
                               >
+                                <Art icon={sup.icon} name={sup.name} size={22}/>
                                 <span className="comp-sup-idx num">{supIdx + 1}</span>
                                 <span className="comp-sup-name">{sup.name}</span>
                                 {tierRoman && <span className="comp-tier-tag">{tierRoman}</span>}

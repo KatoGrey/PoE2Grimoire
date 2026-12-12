@@ -4,6 +4,7 @@ import '../styles/tokens.css'
 import '../styles/base.css'
 import '../styles/poe-chrome.css'
 import '../styles/hud.css'
+import '../styles/inlays.css'
 import { Companion } from './Companion'
 
 const rootEl = document.getElementById('root')

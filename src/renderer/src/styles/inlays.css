@@ -1,0 +1,66 @@
+/* Shared inventory cells and engraved skill sockets */
+.gr-art {
+  display:inline-grid; position:relative; place-items:center; isolation:isolate;
+  vertical-align:middle; overflow:hidden; flex:none; border-radius:21%;
+  color:var(--bronze-sheen); font:600 11px var(--font-display);
+  box-shadow:0 0 0 1px #967146,0 0 0 2px #0b0909,0 2px 7px #000a;
+  background:radial-gradient(#423624,#17141b 72%);
+}
+.gr-art img { position:absolute;max-width:none;max-height:none;display:block;pointer-events:none }
+.gr-art:after { content:""; position:absolute; inset:0; border-radius:inherit;box-shadow:inset 0 1px 1px #fff5,inset 0 -2px 3px #0008 }
+.gr-art.gr-gear-art { border-radius:0;background:none;box-shadow:none;filter:drop-shadow(0 3px 3px #000);max-width:100%;aspect-ratio:1 }
+.gr-art.gr-gear-art:after { display:none }
+.gr-gear-art img { filter:contrast(1.08) brightness(1.1) }
+.art-pop { position:fixed;z-index:9999;pointer-events:none;width:min(314px,calc(100vw - 14px));max-height:70vh;overflow:hidden;box-shadow:0 12px 30px #000b;border:1px solid #a28152;background:#100e10 }
+.art-detail {padding:12px;background:linear-gradient(125deg,#38291677,transparent 70%),#0b0b10; box-shadow:inset 0 0 0 2px #070708,inset 0 0 0 3px #72502c77}
+.art-heading {display:flex;align-items:center;gap:12px}
+.art-heading strong { display:block;color:#efce8d;font:600 15px var(--font-display) }
+.art-heading small,.art-tags {display:block;color:#bca784;letter-spacing:.055em;text-transform:uppercase;font-size:11px;margin-top:4px}
+.art-detail p {margin:10px 0 0;padding-top:8px;border-top:1px solid #84674277;color:#e4decb;line-height:1.3;font-size:15px}
+.art-tags {color:#89cfc2;margin-top:8px}
+.skill-chain-card,.comp-skill-group {
+  position:relative; background:linear-gradient(115deg,#5e44202e,transparent 54%),linear-gradient(#19181d,#0d0d12);
+  border:1px solid #624b33; box-shadow:inset 0 0 0 2px #09090ba8, inset 0 1px #98784f;
+}
+.skill-chain-card:hover,.comp-skill-group:hover {border-color:#bb975c}
+.comp-skill-group {padding:9px 10px; gap:8px}
+.comp-active-name,.gem-badge.size-lg .gem-badge-name {color:#f5deb2; font-size:1.08em;letter-spacing:.015em}
+.comp-active-left {gap:10px}
+.comp-supports-grid {margin-left:15px;padding:0 0 0 12px;border-left:1px solid #8d6742;gap:5px}
+.comp-sup-chip {padding:4px 6px;gap:5px}
+.comp-sup-chip .gr-art,.gem-badge:not(.size-lg) .gr-art,.hud-sup-tag .gr-art {border-radius:50%}
+.comp-sup-chip.needed {background:linear-gradient(100deg,#33282099,#19171d);border-color:#846846aa;border-left-color:var(--bronze-gilt);box-shadow:none}
+.comp-sup-chip.attr-dex {border-left-color:var(--attr-dex)}
+.comp-sup-chip.attr-int {border-left-color:var(--attr-int)}
+.comp-sup-chip.attr-str {border-left-color:var(--attr-str)}
+.comp-sup-chip:hover {background:#4a3925;border-color:var(--bronze-sheen)}
+.comp-sup-chip .comp-sup-idx {color:var(--bronze-sheen);font-size:.72em}
+.comp-sup-chip .comp-tier-tag {display:none}
+.gem-badge .gem-socket-ring {width:30px;height:30px;min-width:30px}
+.gem-badge.size-lg .gem-socket-ring {width:44px;height:44px;min-width:44px;border:2px solid var(--bronze-gilt);border-radius:9px}
+.gem-badge.size-lg {padding:3px 8px 3px 3px;gap:11px}
+.gem-badge.size-lg .gem-badge-name {white-space:normal}
+.skill-chain-row {align-items:flex-start}
+@media(max-width:620px) {
+  .skill-chain-card .skill-chain-row {display:grid;grid-template-columns:minmax(0,1fr)}
+  .skill-chain-card .skill-chain-link {display:none}
+  .skill-chain-card .skill-chain-supports {margin-left:23px;padding-left:12px;border-left:1px solid #755534}
+  .skill-chain-card .skill-chain-supports > div {flex:1 0 145px}
+  .skill-chain-card .gem-badge {width:100%;text-align:left}
+  .skill-chain-card .gem-check-pill {margin-left:auto}
+}
+.gear-slot {min-width:0;align-items:stretch;padding:6px;gap:5px}
+.gear-slot:not(.empty) {background:radial-gradient(ellipse at 50% 43%,#54402388,#151419 68%,#09090e);box-shadow:inset 0 0 0 2px #09080b,inset 0 0 18px #08070a}
+.gear-slot:hover,.gear-slot.selected {border-color:#efcb8f;box-shadow:inset 0 0 14px #b6834229,0 0 7px #b6834255}
+.gear-slot > .gr-gear-art {align-self:center;height:auto!important}
+.gear-slot-name {font-size:.83em;line-height:1.08;white-space:normal;text-align:center;overflow-wrap:anywhere}
+.gear-slot-label {min-width:0;white-space:normal;overflow-wrap:anywhere}
+.poe-paperdoll-grid {grid-template-columns:1.1fr .88fr 1.12fr .88fr 1.1fr;gap:5px;padding:6px}
+@media(max-width:530px){
+ .paperdoll-view .poe-paperdoll-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .poe-paperdoll-grid > .gear-slot {grid-area:auto;align-self:stretch}
+ .poe-paperdoll-grid > .slot-belt {grid-column:1/-1;display:grid;align-items:center;grid-template-columns:1fr auto 1fr auto;min-height:50px}
+ .paperdoll-view .flask-charm-tray {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .flask-charm-tray > :nth-child(-n+2) {grid-column:span 3;display:grid;align-items:center;grid-template-columns:1fr auto 1fr auto;min-height:50px}
+ .tray-divider {display:none}
+}

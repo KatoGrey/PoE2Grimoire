@@ -48,6 +48,7 @@ interface ClassAscendancyEntry {
 }
 
 export interface ResolvedGemInfo {
+  description?: string
   reusableSupport?: boolean
   id: string
   name: string
@@ -457,8 +458,17 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
 
   /* 1. Icons & Gem Tags tables */
   const iconsMap = new Map<string, string>()
+  const tiles = new Map<string, string>()
   if (isObj(data.icons)) {
     for (const [k, v] of Object.entries(data.icons)) {
+      if (Array.isArray(v) && /^[\w/-]+$/.test(k)) {
+        // The game dictionary lists tiles in row order, sixteen per row.
+        const url = 'https://assets-ng.maxroll.gg/poe2planner/game/items/' + k.replaceAll('/', '.') + '.webp?tiles=' + v.length
+        v.forEach((leaf, i) => {
+          if (typeof leaf === 'string') tiles.set((k + '/' + leaf).toLowerCase(), url + '#tile=' + i)
+        })
+        continue
+      }
       const s = nonEmpty(v) ?? (isObj(v) ? nonEmpty(v.path) ?? nonEmpty(v.icon) ?? nonEmpty(v.url) : undefined)
       if (s) iconsMap.set(k, s)
     }
@@ -468,7 +478,12 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     const key = nonEmpty(raw)
     if (!key) return undefined
     const mapped = iconsMap.get(key) ?? key
-    return formatIconUrl(mapped)
+    return tiles.get(mapped.toLowerCase()) ?? formatIconUrl(mapped)
+  }
+
+  const inventoryIcon = (entry: Obj): string | undefined => {
+    const file = isObj(entry.visual_identity) ? nonEmpty(entry.visual_identity.dds_file) : undefined
+    return file ? tiles.get(file.toLowerCase()) : undefined
   }
 
   const gemTagsMap = new Map<string, string>()
@@ -646,7 +661,12 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     }
 
     const attribute = parseAttribute(entry.attribute ?? entry.primary_attribute ?? entry.color, skillGem ?? entry)
-    const icon = resolveIcon(entry.icon ?? entry.icon_dds ?? entry.image)
+    const effect = Array.isArray(skillGem?.effects) ? skillGem.effects.find(isObj) : undefined
+    const grant = effect && isObj(data.granted_effects) ? data.granted_effects[String(effect.granted_effect)] : undefined
+    const active = isObj(grant) && isObj(data.active_skills) ? data.active_skills[String(grant.active_skill)] : undefined
+    const art = nonEmpty(skillGem?.support_image) ?? (isObj(active) ? nonEmpty(active.icon) : undefined)
+    const icon = (art && tiles.get(art.toLowerCase())) || inventoryIcon(entry) || resolveIcon(entry.icon ?? entry.icon_dds ?? entry.image)
+    const description = nonEmpty(effect?.support_text) ?? (isObj(active) ? nonEmpty(active.description) : undefined)
     const craftingLevel = finiteNum(skillGem?.crafting_level)
     const uncutTier = finiteNum(entry.uncutTier ?? entry.tier) ??
       (craftingLevel && craftingLevel > 0 ? craftingLevel : acq?.tier)
@@ -667,6 +687,7 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     if (kind === 'support' && effectTags.length && !lowerTags.has('lineage') && !lowerTags.has('persistent')) {
       merged.reusableSupport = true
     }
+    if (description) merged.description = description.replace(/\[(?:[^|\]]*\|)?([^\]]+)\]/g, '$1')
     const finalSpirit = spiritCost ?? prev?.spiritCost
     if (finalSpirit !== undefined) merged.spiritCost = finalSpirit
     const finalTier = uncutTier ?? prev?.uncutTier
@@ -740,7 +761,7 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     const id = nonEmpty(entry.id) ?? rawKey
     const name = nonEmpty(entry.name) ?? nonEmpty(entry.display_name) ?? (humanizeMetadataId(id) || 'Unknown Item')
     const itemClass = nonEmpty(entry.item_class ?? entry.itemClass ?? entry.class ?? entry.type) ?? inferItemClassFromId(id)
-    const icon = resolveIcon(entry.icon ?? entry.icon_dds ?? entry.image)
+    const icon = inventoryIcon(entry) ?? resolveIcon(entry.icon ?? entry.icon_dds ?? entry.image)
     const implicits = stringList(entry.implicits)
     const resolved: ResolvedItemBase = { id, name }
     if (itemClass) resolved.itemClass = itemClass

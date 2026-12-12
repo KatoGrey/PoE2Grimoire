@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Art } from '@r/components/Art'
 import {
   GEAR_SLOT_LABELS,
   type BubblePayload,
@@ -12,7 +13,6 @@ import {
   type WaystoneVerdict
 } from '@shared/poe2-types'
 import {
-  attrColor,
   attrLabel,
   countSupportOccurrencesInStep,
   formatSignedDelta,
@@ -659,11 +659,7 @@ function GemBubbleBody({
                 <div className="bubble-sup-row-col">
                   <div className="bubble-sup-row-main">
                     <span className="bubble-sup-socket num">{sup.socketIndex}</span>
-                    <span
-                      className="comp-attr-dot"
-                      style={{ background: attrColor(sup.attribute) }}
-                      aria-hidden="true"
-                    />
+                    <Art icon={sup.icon} name={sup.name} size={24}/>
                     <span className="bubble-sup-name">{sup.name}</span>
                     {tierRoman && <span className="comp-tier-tag">{tierRoman}</span>}
                   </div>

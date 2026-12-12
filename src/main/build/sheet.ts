@@ -303,7 +303,7 @@ function resolveGemEntry(
   if (resolved.icon) gem.icon = resolved.icon
   if (resolved.tags.length > 0) gem.tags = resolved.tags
 
-  const description = entryObj ? nonEmpty(entryObj.description) : undefined
+  const description = (entryObj ? nonEmpty(entryObj.description) : undefined) ?? resolved.description
   if (description) gem.description = description
 
   return gem
@@ -802,6 +802,7 @@ function resolvePriorityList(
 }
 
 function selectEquipmentVariant(variant: Poe2PlannerVariant | undefined): {
+  slotMetadata?: Obj
   items: Record<string, string | number>
   priority: NonNullable<Poe2PlannerEquipmentVariantRaw['priority']>
 } {
@@ -815,6 +816,7 @@ function selectEquipmentVariant(variant: Poe2PlannerVariant | undefined): {
         ? eq.variants[activeIdx]
         : eq.variants[0]
     return {
+      slotMetadata: isObj(chosen?.slotMetadata) ? chosen.slotMetadata : undefined,
       items: isObj(chosen?.items) ? (chosen.items as Record<string, string | number>) : {},
       priority: isObj(chosen?.priority)
         ? (chosen.priority as NonNullable<Poe2PlannerEquipmentVariantRaw['priority']>)
@@ -937,7 +939,8 @@ function resolveGearAndJewels(
     if (weaponSet !== undefined) item.weaponSet = weaponSet
     const flavor = nonEmpty(raw.flavor ?? raw.flavour) ?? uniqueInfo?.flavour
     if (flavor) item.flavor = flavor
-    const notes = nonEmpty(raw.notes ?? raw.note)
+    const meta = eq.slotMetadata?.[slot]
+    const notes = nonEmpty(raw.notes ?? raw.note) ?? (isObj(meta) ? noteText(meta.notes) : undefined)
     if (notes) item.notes = notes
 
     return item
@@ -1580,6 +1583,14 @@ function resolveLootfilterLinks(
 }
 
 function noteText(v: unknown): string | undefined {
+  if (isObj(v) && isObj(v.root) && Array.isArray(v.root.children)) {
+    const read = (node: unknown, depth = 0): string => {
+      if (!isObj(node) || depth > 10) return ''
+      if (typeof node.text === 'string') return node.text
+      return Array.isArray(node.children) ? node.children.map(c => read(c, depth + 1)).join('') : ''
+    }
+    return v.root.children.map(p => read(p)).join('\n').trim() || undefined
+  }
   if (typeof v === 'string' && v.trim() !== '') return v.trim()
   if (Array.isArray(v)) {
     const lines = v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim())

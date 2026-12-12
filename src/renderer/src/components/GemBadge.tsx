@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { Art, GemDetail, useInspect } from './Art'
 import type { GemRef } from '@shared/poe2-types'
-import { attrLabel, getMonogram, romanTier } from '@r/lib/bridge'
+import { attrLabel, romanTier } from '@r/lib/bridge'
 
 interface GemBadgeProps {
   gem: GemRef
@@ -23,7 +23,7 @@ export function GemBadge({
   onToggle,
   showSpirit = false
 }: GemBadgeProps) {
-  const [imgFailed, setImgFailed] = useState(false)
+  const {inspect, clear, tooltip} = useInspect()
   const tierRoman = gem.kind === 'support' ? romanTier(gem.tier) : ''
   const attr = gem.attribute ?? 'none'
   const clickable = Boolean(onToggle)
@@ -60,22 +60,22 @@ export function GemBadge({
         .filter(Boolean)
         .join(' ')}
       onClick={handleClick}
-      title={titleParts.join(' · ')}
+      aria-label={titleParts.join(' · ')}
+      onMouseEnter={e => inspect(e.currentTarget, <GemDetail gem={gem} />)}
+      onMouseLeave={clear}
+      onBlur={clear}
+      onFocus={e => { if(e.currentTarget.matches(':focus-visible')) inspect(e.currentTarget, <GemDetail gem={gem} />) }}
       aria-pressed={clickable ? checked : undefined}
     >
       <div className="gem-socket-ring">
-        {gem.icon && !imgFailed ? (
-          <img src={gem.icon} alt="" loading="lazy" onError={() => setImgFailed(true)} />
-        ) : (
-          <span className="gem-monogram">{getMonogram(gem.name)}</span>
-        )}
+        <Art icon={gem.icon} name={gem.name} size={size === 'lg' ? 40 : 26} />
       </div>
 
       <div className="gem-badge-info">
         <span className="gem-badge-name">{gem.name}</span>
         <span className="gem-badge-meta num">
           {socketIndex !== undefined && <span>#{socketIndex}</span>}
-          {tierRoman && <span className="gem-tier-tag">T{tierRoman}</span>}
+          {tierRoman && <span className="gem-tier-tag">Tier {tierRoman}</span>}
           {gem.level !== undefined && gem.kind !== 'support' && <span>Lv {gem.level}</span>}
           {gem.quality !== undefined && gem.quality > 0 && <span>+{gem.quality}%</span>}
           {showSpirit && gem.spiritCost !== undefined && gem.spiritCost > 0 && (
@@ -91,6 +91,7 @@ export function GemBadge({
           ✓
         </span>
       )}
+      {tooltip}
     </button>
   )
 }

@@ -9,6 +9,7 @@ import {
 } from '@shared/poe2-types'
 import type { Character, LibraryEntry } from '@shared/types'
 import { PoeTooltip } from '@r/components/PoeTooltip'
+import { Art, useInspect } from '@r/components/Art'
 import { ResAttrBar } from '@r/components/ResAttrBar'
 import { poe2, rarityColor } from '@r/lib/bridge'
 
@@ -39,6 +40,7 @@ function SocketPips({ total, filled }: { total: number; filled: number }) {
 }
 
 export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
+  const { inspect, clear, tooltip } = useInspect()
   const [weaponSet, setWeaponSet] = useState<1 | 2>(1)
   const [viewMode, setViewMode] = useState<'paperdoll' | 'list'>('paperdoll')
   const [showJewels, setShowJewels] = useState<boolean>(true)
@@ -100,7 +102,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
     const hasMyEquipped = Boolean(character.equipped[slot])
     const label = GEAR_SLOT_LABELS[slot]
 
-    if (!item) {
+    if (!item || (!item.name && !item.priority.required.length && !item.priority.optional.length)) {
       return (
         <div
           key={slot}
@@ -129,8 +131,11 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
         ]
           .filter(Boolean)
           .join(' ')}
-        onMouseEnter={() => setHoveredRef(ref)}
-        onMouseLeave={() => setHoveredRef(null)}
+        onMouseEnter={e => {
+          setHoveredRef(ref)
+          if (innerWidth < 820) inspect(e.currentTarget, <PoeTooltip compact item={item} equipped={character.equipped[slot]}/>)
+        }}
+        onMouseLeave={() => { clear(); setHoveredRef(null) }}
         onClick={() => setPinnedRef((prev) => (prev?.kind === 'gear' && prev.slot === slot ? null : ref))}
       >
         <div className="gear-slot-top">
@@ -145,6 +150,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
           />
         </div>
 
+        <Art icon={item.icon} name={item.name} size={46} gear/>
         <div className="gear-slot-name" style={{ color: rarityColor(item.rarity) }}>
           {item.name}
         </div>
@@ -187,6 +193,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
 
   return (
     <div className="paperdoll-view">
+      {tooltip}
       <ResAttrBar character={character} sheet={sheet} />
 
       <div className="paperdoll-toolbar">
@@ -288,7 +295,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => toggleSlot(slot, e.target.checked)}
                     />
-                    <span className="gear-slot-label">{item.slotLabel}</span>
+                    <span className="gear-slot-label">{item.name && <Art gear icon={item.icon} name={item.name} size={28}/>} {item.slotLabel}</span>
                     <div style={{ minWidth: 0 }}>
                       <div
                         style={{
@@ -360,6 +367,7 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
                         <div className="gear-slot-label">
                           Jewel {jewel.nodeId ? `#${jewel.nodeId}` : `#${idx + 1}`}
                         </div>
+                        <Art gear icon={jewel.icon} name={jewel.name}/>
                         <div className="gear-slot-name" style={{ color: rarityColor(jewel.rarity) }}>
                           {jewel.name}
                         </div>

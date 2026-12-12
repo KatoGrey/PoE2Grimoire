@@ -1,4 +1,5 @@
 import type { ParsedEquipment, Poe2GearItem, Poe2JewelItem, Poe2Rarity } from '@shared/poe2-types'
+import { Art } from './Art'
 
 interface PoeTooltipProps {
   item: Poe2GearItem | Poe2JewelItem
@@ -51,6 +52,7 @@ export function PoeTooltip({ item, equipped, compact }: PoeTooltipProps) {
       {/* Ornate PoE 2 Double-Bar Rarity Header */}
       <div className="poe-tooltip-header">
         <HeaderCap side="left" />
+        {item.name && <Art gear icon={item.icon} name={item.name} size={38}/>}
         <div className="poe-tooltip-title-box">
           <div className="poe-tooltip-name">{item.name}</div>
           {showBase && <div className="poe-tooltip-base">{item.baseType}</div>}
@@ -93,7 +95,7 @@ export function PoeTooltip({ item, equipped, compact }: PoeTooltipProps) {
             <div>
               {item.runes.map((rune, idx) => (
                 <div key={`${rune.id}-${idx}`} className="poe-tooltip-mod rune">
-                  ◆ {rune.name}
+                  <Art icon={rune.icon} name={rune.name} size={18}/> {rune.name}
                   {rune.effect ? ` — ${rune.effect}` : ''}
                 </div>
               ))}

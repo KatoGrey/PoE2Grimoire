@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Art } from '@r/components/Art'
 import type { HudUpdatePayload } from '@shared/ipc'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import type { LibraryEntry, Pin } from '@shared/types'
 import {
-  attrColor,
   isGemChecked,
   poe2,
   rarityColor,
@@ -213,11 +213,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
               {enabledGroups.slice(0, 7).map(({ group, groupIndex }) => (
                 <div key={group.id} className="hud-skill-row">
                   <div className="hud-skill-top">
-                    <span
-                      className="comp-attr-dot"
-                      style={{ background: attrColor(group.active.attribute) }}
-                      aria-hidden="true"
-                    />
+                    <Art icon={group.active.icon} name={group.active.name} size={26}/>
                     <span className="hud-skill-name">{group.active.name}</span>
                     {group.weaponSet === 1 && <span className="comp-wset set-1">I</span>}
                     {group.weaponSet === 2 && <span className="comp-wset set-2">II</span>}
@@ -238,7 +234,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
                             className={`hud-sup-tag ${checked ? 'checked' : 'missing'}`}
                           >
                             {checked ? '✓ ' : ''}
-                            {sup.name}
+                            <Art icon={sup.icon} name={sup.name} size={17}/> {sup.name}
                           </span>
                         )
                       })}
