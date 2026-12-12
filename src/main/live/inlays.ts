@@ -361,6 +361,9 @@ export class Inlays {
     }
 
     let hint = advice?.hints.get(key)
+    if (!cached && advice?.ctx.tree && hint?.caption.startsWith('Passive tree ·')) {
+      hint = undefined
+    }
     let matchedTarget: Poe2GearItem | undefined
 
     if (!hint && type) {

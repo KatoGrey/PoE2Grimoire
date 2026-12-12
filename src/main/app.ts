@@ -589,8 +589,13 @@ export class PoE2GrimoireApp {
       cloud:()=>this.game.cloud==='bound'||this.game.cloud==='detected',
       cloudBrowser:()=>Boolean(this.settings.geForceNowBrowser && this.watcher?.isBrowserStream()),
       stream:()=>this.watcher?.streamTarget() ?? { hwnd: 0n, browser: false },
-      inspectHeld: () => !!this.win32?.keyDown(0x10) && !!this.win32?.keyDown(0x77),
-      busy: () => [0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x5b, 0x5c].some((vk) => !!this.win32?.keyDown(vk)),
+      inspectHeld: () =>
+        !this.win32?.keyDown(0x01) &&
+        !this.win32?.keyDown(0x11) &&
+        !this.win32?.keyDown(0x1b) &&
+        !!this.win32?.keyDown(0x10) &&
+        !!this.win32?.keyDown(0x77),
+      busy: () => [0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x1b, 0x5b, 0x5c].some((vk) => !!this.win32?.keyDown(vk)),
       keys:()=>{
         const held=(vk:number|null)=>!!vk&&!!this.win32?.keyDown(vk)
         const {inlay,companion}=this.settings
@@ -605,9 +610,11 @@ export class PoE2GrimoireApp {
           inspect:!!inlay.altInspect && held(0xa4)
         }
       },
-      available: () => !this.overlaysPaused && !!this.watcher?.isGameForeground() && !this.panelWatcher?.chatOpen &&
-        (!this.activeBubble || this.activeBubble.source === 'hover') &&
-        !this.win32?.keyDown(0x01) && !this.win32?.keyDown(0x11) && !this.win32?.keyDown(0x1b),
+      available: () =>
+        !this.overlaysPaused &&
+        !!this.watcher?.isGameForeground() &&
+        !this.panelWatcher?.chatOpen &&
+        (!this.activeBubble || this.activeBubble.source === 'hover'),
       avoid: () => this.reservedWindows(true),
       current: () => this.activeBubble,
       build: () => {

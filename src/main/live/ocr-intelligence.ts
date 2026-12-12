@@ -443,7 +443,7 @@ export function parseOcrWaystone(
 
   for (const bl of bodyLines) {
     const cleaned = cleanOcrModLine(bl.text)
-    if (cleaned.length < 4) continue
+    if (cleaned.length < 3) continue
     if (WAYSTONE_BODY_EVIDENCE_RE.test(cleaned)) {
       hasBodyEvidence = true
       prevLine = undefined
@@ -458,14 +458,18 @@ export function parseOcrWaystone(
       prevLine = undefined
       continue
     }
-    if (cleaned.length < 6 || /^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
+    if (/^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
+
+    if (prevLine && mods.length > 0 && shouldJoinWrappedLine(mods[mods.length - 1], cleaned, prevLine, bl)) {
+      hasBodyEvidence = true
+      mods[mods.length - 1] = `${mods[mods.length - 1]} ${cleaned}`
+      prevLine = bl
+      continue
+    }
+    if (cleaned.length < 6) continue
 
     hasBodyEvidence = true
-    if (prevLine && mods.length > 0 && shouldJoinWrappedLine(mods[mods.length - 1], cleaned, prevLine, bl)) {
-      mods[mods.length - 1] = `${mods[mods.length - 1]} ${cleaned}`
-    } else {
-      mods.push(cleaned)
-    }
+    mods.push(cleaned)
     prevLine = bl
   }
 
@@ -754,7 +758,7 @@ export function evaluateOcrGearMods(
 
   for (const raw of tooltipBodyLines) {
     const cleaned = cleanOcrModLine(raw)
-    if (cleaned.length < 4) continue
+    if (cleaned.length < 3) continue
 
     // Parse Sceptre/base Spirit header (e.g. "Spirit: 100") before filtering metadata.
     const spiritMatch = SPIRIT_HEADER_RE.exec(cleaned)
@@ -765,13 +769,14 @@ export function evaluateOcrGearMods(
     }
 
     if (NON_MOD_METADATA_RE.test(cleaned)) continue
-    if (cleaned.length < 5 || /^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
+    if (/^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
 
     if (modLines.length > 0 && shouldJoinWrappedLine(modLines[modLines.length - 1], cleaned)) {
       modLines[modLines.length - 1] = `${modLines[modLines.length - 1]} ${cleaned}`
-    } else {
-      modLines.push(cleaned)
+      continue
     }
+    if (cleaned.length < 5) continue
+    modLines.push(cleaned)
   }
 
   if (modLines.length === 0 && !headerSpirit) return null

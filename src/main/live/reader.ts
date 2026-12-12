@@ -99,6 +99,16 @@ export class HoverReader {
     this.settleAt = 0
   }
 
+  /** Logically cancel an active hover / in-flight non-viewport read without killing TooltipReader.exe or wiping lastDwellAnchor. */
+  private cancelInteraction() {
+    this.resetSettle()
+    this.altTap = undefined
+    if (this.pending && !this.pending.viewport) this.pending.discarded = true
+    if (this.anchor || this.active) this.hide()
+    this.anchor = undefined
+    this.active = undefined
+  }
+
   private poll() {
     const held = this.inspectHeld()
     const tooltip = held && !this.held
@@ -149,16 +159,18 @@ export class HoverReader {
     // For lightweight non-viewport dwell/local reads, logically discard in-flight OCR so we never
     // kill and respawn TooltipReader.exe on routine mouse clicks, and preserve lastDwellAnchor.
     if (keys?.cancel) {
-      this.resetSettle()
       if (this.panel || this.hits.length || this.expires || this.pending?.viewport) {
         this.clear()
       } else {
-        this.altTap = undefined
-        if (this.pending) this.pending.discarded = true
-        if (this.anchor || this.active) this.hide()
-        this.anchor = undefined
-        this.active = undefined
+        this.cancelInteraction()
       }
+      return
+    }
+
+    // If a dwell read is in flight and user holds a modifier/click (e.g. Ctrl/Alt/drag),
+    // discard it logically without killing TooltipReader.exe or wiping lastDwellAnchor.
+    if (this.pending?.dwell && this.isAutoBusy(auto)) {
+      this.cancelInteraction()
       return
     }
 
@@ -312,10 +324,14 @@ export class HoverReader {
         !sameBox(this.game, this.port.game()) ||
         !currentStream ||
         this.stream !== currentStream.hwnd ||
-        this.streamBrowser !== currentStream.browser ||
-        this.port.keys().cancel)
+        this.streamBrowser !== currentStream.browser)
     ) {
       this.clear()
+      return
+    }
+    if (this.port?.keys().cancel) {
+      if (request.viewport || this.panel || this.hits.length || this.expires) this.clear()
+      else this.cancelInteraction()
       return
     }
     const lines = parseLines(raw)
