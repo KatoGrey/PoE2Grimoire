@@ -1,71 +1,58 @@
-import { useEffect, useRef, useState, useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { poe2 } from '@r/lib/bridge'
 import type { PassiveTreeViewModel } from '@shared/poe2-types'
 import type { LibraryEntry } from '@shared/types'
 import { passiveRoute } from '@shared/passive-route'
-import { drawMap, fit } from '../views/build/PassiveMap'
+import { navigationHints } from '@shared/passive-navigation'
+import { drawMap, navigationCamera } from '../views/build/PassiveMap'
+
+export function usePassiveTrail(entry: LibraryEntry | undefined, variant: number, level: number, updatedAt?: number) {
+  const [loaded, setLoaded] = useState<{ source: string; tree: PassiveTreeViewModel }>()
+  const key = entry?.key
+  const source = JSON.stringify([key, entry?.addedAt, entry?.capturedAt, variant, level, updatedAt])
+  const tree = loaded?.source === source ? loaded.tree : undefined
+  useEffect(() => {
+    if (!key) return
+    let active = true
+    void poe2.invoke('build:tree', key, variant).then(tree => {
+      if (tree && active) setLoaded({ source, tree })
+    }).catch(() => {})
+    return () => { active = false }
+  }, [source, key, variant])
+  const marker = entry?.passiveMarkers?.[variant]
+  const route = useMemo(
+    () => tree && passiveRoute(tree, level, entry?.passiveBonus, marker),
+    [tree, level, entry?.passiveBonus, marker]
+  )
+  const hints = useMemo(() => tree && route && navigationHints(tree, route), [tree, route])
+  return { tree, route, hints }
+}
 
 export function Trail({
-  entry,
-  variant,
-  level,
-  focus,
-  compact = false,
-  updatedAt
+  trail: { tree, route, hints }, focus, compact = false
 }: {
-  entry: LibraryEntry
-  variant: number
-  level: number
+  trail: ReturnType<typeof usePassiveTrail>
   focus?: number
   compact?: boolean
-  updatedAt?: number
 }) {
-  const [tree, setTree] = useState<PassiveTreeViewModel>()
-  const [expanded, setExpanded] = useState(true)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const marker = entry.passiveMarkers?.[variant]
-  useEffect(() => {
-    let active = true
-    setTree(undefined)
-    void poe2
-      .invoke('build:tree', entry.key, variant)
-      .then((t) => {
-        if (t && active) setTree(t)
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
-  }, [entry.key, entry.capturedAt, level, variant, updatedAt])
-  const route = useMemo(
-    () => tree && passiveRoute(tree, level, entry.passiveBonus, marker),
-    [tree, level, entry.passiveBonus, marker]
-  )
   useEffect(() => {
     const el = canvas.current
-    if (!tree || !el || !route || !expanded) return
-    const { current, next, byId } = route
-    const point = focus !== undefined ? byId.get(focus) : (next ?? current)
+    if (!tree || !el || !route || !hints) return
+    const point = focus !== undefined ? route.byId.get(focus) : route.next ?? route.current
     if (!point) return
-    const bounds = fit(
-      current && Math.hypot(current.x - point.x, current.y - point.y) < 1200 ? [point, current] : [point],
-      el.clientWidth,
-      el.clientHeight,
-      150
-    )
-    bounds.z = Math.min(0.34, bounds.z)
-    const nodes = tree.nodes.filter(
-      (n) =>
-        Math.abs(n.x - bounds.x) < el.clientWidth / bounds.z &&
-        Math.abs(n.y - bounds.y) < el.clientHeight / bounds.z
-    )
-    let raf = 0,
-      active = true
+    let raf = 0, active = true
     const paint = () => {
       if (!active || raf) return
       raf = requestAnimationFrame(() => {
         raf = 0
-        drawMap(el, null, bounds, tree, route, nodes, focus, new Set(), paint)
+        const bounds = navigationCamera(point, hints.from, el.clientWidth, el.clientHeight, compact ? 0.38 : 0.55)
+        const nodes = tree.nodes.filter(n =>
+          !n.ascendancyName && n.kind !== 'ascendancyStart' && n.kind !== 'ascendancy' &&
+          Math.abs(n.x - bounds.x) < el.clientWidth / bounds.z &&
+          Math.abs(n.y - bounds.y) < el.clientHeight / bounds.z
+        )
+        drawMap(el, null, bounds, tree, route, nodes, focus, new Set(), paint, { hints })
       })
     }
     paint()
@@ -76,34 +63,11 @@ export function Trail({
       size.disconnect()
       cancelAnimationFrame(raf)
     }
-  }, [route, focus, tree, expanded])
+  }, [route, hints, focus, tree, compact])
   if (!route?.points.length) return null
   return (
     <section className={compact ? 'trail trail-compact' : 'trail'}>
-      {expanded && <canvas aria-label="Nearby passives on your guide" ref={canvas} />}
-      {!compact && (
-        <div>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            className="btn btn-sm"
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? 'Hide map' : 'Show map'}
-          </button>
-          {route.next && (
-            <button
-              className="btn btn-primary btn-sm"
-              type="button"
-              onClick={() =>
-                void poe2.invoke('library:marker', entry.key, variant, route.next!.id, false, route.next!.visit)
-              }
-            >
-              ✓ Mark #{route.next.order} taken
-            </button>
-          )}
-        </div>
-      )}
+      <canvas aria-label="Nearby passives. Arrows show guide links. Dashed circles mark nearby alternatives." ref={canvas} />
     </section>
   )
 }

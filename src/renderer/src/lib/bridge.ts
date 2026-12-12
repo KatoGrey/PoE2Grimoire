@@ -252,6 +252,9 @@ export function useAppState(): AppState | null {
     }
   }, [])
 
+  useEffect(() => {
+    document.documentElement.dataset.colorAid = state?.settings.colorAid ? 'true':'false'
+  }, [state?.settings.colorAid])
   return state
 }
 

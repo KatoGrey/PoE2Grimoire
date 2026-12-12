@@ -227,7 +227,7 @@
   border-bottom: 1px solid #685432;
   justify-content: space-between;
 }
-.pa-location button:first-child,
+.pa-location > button:first-child,
 .pa-list button {
   background: transparent;
   text-align: left;
@@ -239,9 +239,67 @@
   padding: 3px;
   min-width: 0;
 }
-.pa-location button:first-child {
+.pa-location > button:first-child {
   flex: 1;
   color: var(--gold);
+}
+.pa-rail > * {
+  flex-shrink: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pa-marker,
+.pa-guidance,
+.pa-shortcut {
+  display: grid;
+  gap: 6px;
+}
+.pa-marker {
+  flex: none;
+}
+.pa-marker button:first-child:not(:only-child) {
+  color: var(--jade);
+}
+.pa-guidance,
+.pa-rail > .pg-warning {
+  padding: 9px 13px;
+  border-bottom: 1px solid var(--edge);
+}
+.pa-guidance {
+  line-height: 1.2;
+  background: #10232a78;
+}
+.pa-guidance button {
+  color: var(--gold);
+  white-space: normal;
+  text-align: left;
+  padding: 4px 5px;
+  background: #0f151e;
+}
+.pa-guidance .pa-sequence {
+  font-variant-numeric: tabular-nums;
+  color: #ecd9b9;
+}
+.pa-sequence span:first-child,
+.pa-legend .pa-next {
+  color: #81e9cf;
+  font-weight: 700;
+}
+.pa-shortcut,
+.pa-legend .pa-detour {
+  color: #debfff;
+}
+.pa-shortcut {
+  margin-top: 7px;
+  font-size: .95em;
+}
+.pa-shortcut small {
+  color: #d0c5b8;
+  line-height: 1.25;
+}
+.pa-shortcut button {
+  white-space: normal;
+  border-color: #937da9;
 }
 .pa-location small,
 .pa-node small {
@@ -496,9 +554,29 @@
     justify-content: center;
     gap: 1px;
   }
-  .pa-location button:first-child {
+  .pa-location > button:first-child {
     flex: 0;
     width: 100%;
+  }
+  .pa-marker {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+  .pa-guidance,
+  .pa-rail > .pg-warning,
+  .pa-rail > .pg-review {
+    grid-column: 1/-1;
+  }
+  .pa-guidance {
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    align-items: center;
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  .pa-rail:has(.pg-review) .pa-detail {
+    display: none;
   }
   .pa-location small,
   .pa-node small {

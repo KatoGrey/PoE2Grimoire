@@ -3,7 +3,9 @@ import type { CompanionState } from '@shared/poe2-types'
 import type { LibraryEntry } from '@shared/types'
 import { routeStep, nearestLandmark } from '@shared/route-card'
 import { poe2 } from '@r/lib/bridge'
-import { Trail } from '@r/hud/Trail'
+import { Trail, usePassiveTrail } from '@r/hud/Trail'
+import { usePassiveMarker } from '@r/lib/use-passive-marker'
+import { MarkerReview, NavigationCue, StatMilestone } from './PassiveGuidance'
 import { Art } from './Art'
 import '../styles/route-card.css'
 
@@ -15,44 +17,16 @@ interface Props {
   compact?: boolean
   updatedAt?: number
 }
-type Place = { id: number; visit?: number }
-type Change = { key: string; variant: number; at: Place; back: Place | null }
 export function RouteCard({ companion: c, entry, variant, interactive, compact = false, updatedAt }: Props) {
-  const [change, remember] = useState<Change>()
-  const [pending, wait] = useState(false)
-  const [feedback, say] = useState('')
   const [focus, focusOn] = useState<number>()
   const pos = c.passivePosition
   const points = c.passiveNextSteps ?? []
   const next = points[0]
   const goal = nearestLandmark(c)
   const key = c.guideKey
-  const undo =
-    change &&
-    key === change.key &&
-    variant === change.variant &&
-    pos?.confirmed &&
-    pos.id === change.at.id &&
-    pos.visit === change.at.visit
-      ? change
-      : undefined
-  const save = async (where: Place | null, back = false) => {
-    if (!key || pending) return
-    wait(true)
-    say('')
-    try {
-      await poe2.invoke('library:marker', key, variant, where?.id ?? null, false, where?.visit)
-      remember(
-        where && !back
-          ? { key, variant, at: where, back: pos?.confirmed ? { id: pos.id, visit: pos.visit } : null }
-          : undefined
-      )
-    } catch {
-      say('Could not update your marker. Try again.')
-    } finally {
-      wait(false)
-    }
-  }
+  const source = entry?.key === key ? entry : undefined
+  const trail = usePassiveTrail(source, variant, c.characterLevel ?? 1, updatedAt)
+  const marker = usePassiveMarker(source, variant, interactive ? trail.route : undefined)
   const path = pos || next
   return (
     <div className="rt-route" data-compact={compact}>
@@ -67,16 +41,7 @@ export function RouteCard({ companion: c, entry, variant, interactive, compact =
             </span>
             {pos && <b title={pos.name}>{pos.name}</b>}
           </div>
-          {entry && entry.key === key && (
-            <Trail
-              entry={entry}
-              variant={variant}
-              updatedAt={updatedAt}
-              level={c.characterLevel ?? 1}
-              compact
-              focus={interactive ? focus : undefined}
-            />
-          )}
+          <Trail trail={trail} compact focus={interactive ? focus : undefined} />
           {!!c.passiveRefunds?.length && (
             <div className="rt-refund">Refund first · {c.passiveRefunds.join(' · ')}</div>
           )}
@@ -91,8 +56,16 @@ export function RouteCard({ companion: c, entry, variant, interactive, compact =
                       <small>{p.stats.slice(0, compact ? 1 : 2).join(' · ')}</small>
                     )}
                   </div>
+                  {interactive && i > 0 && !marker.review && (
+                    <button className="rt-review" type="button" disabled={marker.disabled}
+                      aria-label={'Review to #' + p.order} onClick={() => marker.request(p)}>
+                      Review ›
+                    </button>
+                  )}
                 </div>
               ))}
+              {!compact && trail.hints && <NavigationCue hints={trail.hints} />}
+              <StatMilestone points={trail.route?.upcoming ?? points} />
               {goal && goal.stepsAway > (compact ? 1 : 3) && (
                 <div className="rt-goal">
                   <span>+{goal.stepsAway} steps</span> {goal.name}
@@ -106,23 +79,24 @@ export function RouteCard({ companion: c, entry, variant, interactive, compact =
       )}
       {interactive && key && (
         <div className="rt-controls">
-          {next && (
+          <MarkerReview marker={marker} tree={trail.tree} />
+          {next && !marker.review && (
             <button
-              disabled={pending}
+              disabled={marker.disabled}
               className="rt-confirm"
               title="Record progress in Grimoire only"
-              onClick={() => void save(next)}
+              onClick={() => marker.request(next)}
             >
               Mark #{next.order} taken
             </button>
           )}
-          {undo && (
-            <button disabled={pending} onClick={() => void save(undo.back, true)}>
+          {marker.undo && !marker.review && (
+            <button disabled={marker.disabled} onClick={marker.undo}>
               Undo
             </button>
           )}
-          {pos?.confirmed && (
-            <button disabled={pending} onClick={() => void save(null)}>
+          {pos?.confirmed && !marker.review && (
+            <button disabled={marker.disabled} onClick={marker.clear}>
               Use level
             </button>
           )}
@@ -132,7 +106,6 @@ export function RouteCard({ companion: c, entry, variant, interactive, compact =
           >
             Open tree ›
           </button>
-          {feedback && <span role="alert">{feedback}</span>}
         </div>
       )}
     </div>

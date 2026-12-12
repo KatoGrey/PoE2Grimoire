@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { GearComparison } from './GearComparison'
 import { canEquip, verdictForSlot } from '@shared/gear-comparison'
 import { copiedStack, priceName, priceTarget } from '@shared/price'
-import { currentQuote, gearStatus } from '@shared/trade'
+import { canPlanCraft, inspectionQuote, variantRange } from '@r/lib/inspection'
 import { lootLeague, SESSION_LOOT_LIMIT, type SessionLootDrop } from '@shared/session-loot'
 import { useRates } from '@r/lib/quotes'
 import { Art } from '@r/components/Art'
@@ -23,7 +23,6 @@ import {
 import {
   attrLabel,
   countSupportOccurrencesInStep,
-  formatSignedDelta,
   poe2,
   rarityColor,
   resolveOverlayBuildMeta,
@@ -44,49 +43,6 @@ const WAYSTONE_SOURCE_LABEL = {
   general: 'MAP'
 } as const
 
-interface DeltaChip {
-  key: string
-  label: string
-  value: string
-  positive: boolean
-  toneClass: string
-}
-
-function collectDeltaChips(deltas: ItemVerdict['deltas']): DeltaChip[] {
-  if (!deltas) return []
-  const chips: DeltaChip[] = []
-  const push = (
-    key: string,
-    label: string,
-    val: number | undefined,
-    suffix: string,
-    toneClass: string
-  ): void => {
-    if (val === undefined || !Number.isFinite(val) || Math.round(val) === 0) return
-    chips.push({
-      key,
-      label,
-      value: formatSignedDelta(val, suffix),
-      positive: val > 0,
-      toneClass
-    })
-  }
-
-  push('dps', 'DPS', deltas.dpsDeltaPct, '%', 'delta-dps')
-  push('fire', 'F', deltas.fireRes, '%', 'res-fire')
-  push('cold', 'C', deltas.coldRes, '%', 'res-cold')
-  push('light', 'L', deltas.lightningRes, '%', 'res-lightning')
-  push('chaos', 'Ch', deltas.chaosRes, '%', 'res-chaos')
-  push('str', 'STR', deltas.str, '', 'attr-str')
-  push('dex', 'DEX', deltas.dex, '', 'attr-dex')
-  push('int', 'INT', deltas.int, '', 'attr-int')
-  push('es', 'ES', deltas.esDelta, '', 'delta-def')
-  push('ar', 'AR', deltas.armourDelta, '', 'delta-def')
-  push('ev', 'EV', deltas.evasionDelta, '', 'delta-def')
-
-  return chips
-}
-
 function findGroupMatch(
   step: SkillStep | undefined,
   skillIdOrName: string | undefined
@@ -105,26 +61,32 @@ function findGroupMatch(
   return undefined
 }
 
+function invalidStack(item: NonNullable<BubblePayload['copied']>) {
+  return /^[ \t]*Stack Size:/im.test(item.raw) && !copiedStack(item)
+}
+
 /** Only an interactive copy can log a drop. Keep unit conversions on the quoted board. */
 export function bubbleLootDrop(payload: BubblePayload, league: string, now = Date.now()) {
   const { copied, price } = payload
-  if (payload.source === 'hover' || price?.status === 'loading' || (price && price.league !== league)) return null
-  const quote = currentQuote(price, league, now)
-  const unique = payload.kind === 'equipment' && payload.verdict.item.rarity === 'unique'
-  if (!quote && !unique && copied?.kind !== 'currency') return null
+  if (payload.source === 'hover' || payload.source === 'paste' ||
+      price?.status === 'loading' || (price && price.league !== league)) return null
+  const quote = inspectionQuote(price, league, now, copied?.name ?? (payload.kind === 'inlay' ? payload.hint.name : price?.name))
+  const equipment = payload.kind === 'equipment' ? payload.verdict.item :
+    copied?.kind === 'equipment' ? copied : undefined
+  const rare = equipment?.rarity === 'rare'
+  if (!quote && !rare && equipment?.rarity !== 'unique' && copied?.kind !== 'currency') return null
   if (copied?.kind === 'currency' && !priceTarget(copied)) return null
-  const name = (copied ? priceName(copied) : payload.kind === 'equipment'
-    ? payload.verdict.item.name || payload.verdict.item.baseType
-    : payload.kind === 'inlay' ? payload.hint.name : price?.name)?.trim()
+  const name = (rare ? [equipment.name, equipment.baseType].filter(Boolean).join(' · ')
+    : equipment ? equipment.name || equipment.baseType
+    : copied ? priceName(copied) : payload.kind === 'inlay' ? payload.hint.name : price?.name)?.trim()
   if (!name) return null
-  const stack = copied && copiedStack(copied)
-  if (copied && /^Stack Size:/im.test(copied.raw) && !stack) return null
-  const count = stack ?? price?.stack ?? 1
+  if (copied && invalidStack(copied)) return null
+  const count = (copied && copiedStack(copied)) ?? price?.stack ?? 1
   if (!Number.isSafeInteger(count) || count < 1 || count > 100_000) return null
 
   let unitPriceEx: number | undefined
-  if (quote && quote.low === quote.high && quote.unit.trim()) {
-    const ex = quote.unit === 'exalted' ? quote : price?.equivalents?.find((r) => r.unit === 'exalted')
+  if (!rare && price && quote && !variantRange(price)) {
+    const ex = quote.unit === 'exalted' ? quote : price.equivalents?.find((r) => r.unit === 'exalted')
     if (ex && ex.low === ex.high && ex.low > 0 && Number.isFinite(ex.low)) unitPriceEx = ex.low
   }
   return { name, count, unitPriceEx }
@@ -151,7 +113,7 @@ function LogDropButton({ payload, league, drops }: {
     }
   }
   return (
-    <div className="bubble-price-actions">
+    <>
       <button
         type="button"
         className={`btn btn-sm ${status === 'saved' ? 'btn-equipped' : ''}`}
@@ -163,7 +125,7 @@ function LogDropButton({ payload, league, drops }: {
         {status === 'saved' ? 'Logged ✓' : full ? 'Loot log full' : status === 'pending' ? 'Saving…' : '+ Log drop'}
       </button>
       {status === 'failed' && <span role="alert">Couldn’t log drop. Check Journey.</span>}
-    </div>
+    </>
   )
 }
 
@@ -289,6 +251,24 @@ export function Bubble() {
     payload.source === 'hover' ? 'Smart hover' : payload.source === 'ee2-ctrl-d' ? 'EE2 Sidecar · Ctrl+D' : 'Inspect · Ctrl+C'
   const inlayTone = payload.kind === 'inlay' ? payload.hint.tone : undefined
 
+
+  const league = appState ? lootLeague(appState) : payload.price?.league
+  const prices = appState?.settings.inlay.prices ?? true
+  const market = {
+    payload,
+    league,
+    enabled: prices,
+    stream: !!appState?.game.cloud,
+    log: appState && payload.source !== 'hover' && (
+      <LogDropButton payload={payload} league={lootLeague(appState)} drops={appState.sessionLoot ?? []} />
+    ),
+    evidence: payload.source !== 'hover' && payload.price && payload.price.league === league && (
+      <>
+        <RecentOffers check={payload} history={appState?.recentChecks ?? []} snapshot={prices ? rates : undefined} />
+        <ComparisonSummary check={payload} league={payload.price.league} />
+      </>
+    )
+  }
   return (
     <div ref={frameRef} key={payload.id} className={`bubble-frame side-${payload.side} kind-${payload.kind}${inlayTone ? ` tone-${inlayTone}` : ''}`}
       onMouseEnter={()=>{if(payload.source!=='hover')void poe2.invoke('checks:hold',payload.id,true)}}
@@ -325,18 +305,15 @@ export function Bubble() {
           <span className="num">{link.socket}</span><Art icon={link.icon} name={link.name} size={24}/>{link.name}
         </div>)}
         {payload.hint.detail && <div className="glance-detail">{payload.hint.detail}</div>}
+        {payload.hint.readQuality && <small className="glance-quality">{payload.hint.readQuality}</small>}
       </div>}
-      {payload.source === 'hover' ? payload.price && <PriceLine price={payload.price}/> : <>
-        <CopiedPrice payload={payload} />
-        {appState && <LogDropButton payload={payload} league={lootLeague(appState)} drops={appState.sessionLoot ?? []} />}
-        {payload.price && <>
-          <RecentOffers check={payload} history={appState?.recentChecks??[]} snapshot={rates}/>
-          <ComparisonSummary check={payload} league={payload.price.league}/>
-        </>}
-      </>}
+      {payload.source === 'hover'
+        ? prices && payload.price && <PriceLine price={payload.price} league={league} itemName={payload.hint.name} />
+        : payload.kind === 'inlay' && <CopiedPrice {...market} />}
       {payload.kind === 'equipment' && (
         <EquipmentBubbleBody
           icon={payload.icon}
+          market={market}
           verdict={payload.verdict}
           checkId={payload.id}
           onViewSlot={
@@ -362,6 +339,7 @@ export function Bubble() {
       )}
 
       {payload.kind === 'waystone' && <WaystoneBubbleBody verdict={payload.verdict} />}
+      {(payload.kind === 'waystone' || payload.kind === 'gem') && <CopiedPrice {...market} />}
     </div>
   )
 }
@@ -370,183 +348,146 @@ export function Bubble() {
 /* Equipment Verdict Body                                              */
 /* ================================================================== */
 
-export function PriceLine({price}: {price: NonNullable<BubblePayload['price']>}) {
-  const amount=(v:number)=>v.toLocaleString(undefined,{maximumSignificantDigits:4})
-  const quoted = currentQuote(price, price.league, Date.now())
-  return <div className="glance-market">
-    <div className="market-caption"><span>poe.ninja · {price.league}</span><span>{quoted?'Estimate':''}</span></div>
-    <strong>{!quoted ? (price.status==='loading'?'Checking prices…':price.status==='unavailable'?'Market unavailable':'No quote in this league') :
-      <>{amount(quoted.low)}{quoted.high !== quoted.low ? ' – '+amount(quoted.high):''} {quoted.unit}</>}</strong>
-    {quoted && quoted.count>1 && <div>Stack of {quoted.count} · {amount(quoted.totalLow)} {quoted.unit}</div>}
-  </div>
+export function PriceLine({ price, league, itemName }: {
+  price: NonNullable<BubblePayload['price']>
+  league?: string
+  itemName?: string
+}) {
+  return <PricePanel price={price} league={league} itemName={itemName} hover />
 }
 
-export function CopiedPrice({ payload }: { payload: BubblePayload }) {
-  if (!payload.price || payload.source === 'hover') return null
+interface CopiedPriceProps {
+  payload: BubblePayload
+  league?: string
+  enabled?: boolean
+  stream?: boolean
+  log?: ReactNode
+  evidence?: ReactNode
+  actions?: ReactNode
+}
+
+function OpenTrade({ id }: { id: string }) {
   return (
-    <>
-      <PricePanel price={payload.price} compact open={() => void poe2.invoke('checks:open', payload.id)} />
-      {payload.copied?.kind === 'currency' && priceTarget(payload.copied) && (
-        <button className="btn btn-sm" onClick={() => void poe2.invoke('checks:exchange', payload.id)}>
-          Calculate exchange ›
+    <button type="button" className="btn btn-sm btn-primary" onClick={() => void poe2.invoke('checks:open', id)}
+      title="Compare player listings in the Trade desk">
+      Compare listings
+    </button>
+  )
+}
+
+export function CopiedPrice({ payload, league, enabled, stream, log, evidence, actions }: CopiedPriceProps) {
+  if (payload.source === 'hover') return null
+  const { price, copied } = payload
+  if (!price && payload.kind !== 'equipment') return null
+  const controls = (
+    <div className="inspect-actions">
+      <OpenTrade id={payload.id} />
+      {copied?.kind === 'currency' && priceTarget(copied) && !invalidStack(copied) && (
+        <button type="button" className="btn btn-sm" onClick={() => void poe2.invoke('checks:exchange', payload.id)}>
+          Calculate exchange
         </button>
       )}
-    </>
+      {payload.kind === 'inlay' && copied?.kind === 'equipment' && canPlanCraft(copied) && (
+        <CraftButton id={payload.id} />
+      )}
+      {actions}
+      {log}
+    </div>
+  )
+  if (!price) return controls
+  return (
+    <PricePanel price={price} league={league} compact enabled={enabled} stream={stream}
+      itemName={copied?.name ?? (payload.kind === 'inlay' ? payload.hint.name : price.name)}
+      pasted={payload.source === 'paste'} actions={controls}>
+      {evidence}
+    </PricePanel>
+  )
+}
+
+function CraftButton({ id }: { id: string }) {
+  return (
+    <button type="button" className="btn btn-sm" onClick={() => void poe2.invoke('checks:craft', id)}>
+      Craft Studio
+    </button>
   )
 }
 
 interface EquipmentBubbleProps {
-  icon?:string
+  icon?: string
   verdict: ItemVerdict
-  checkId:string
-  onViewSlot?: (slot?:GearSlotKey) => void
+  checkId: string
+  market?: CopiedPriceProps
+  onViewSlot?: (slot?: GearSlotKey) => void
 }
 
-export function EquipmentBubbleBody({ icon, verdict: original, checkId,onViewSlot }: EquipmentBubbleProps) {
+export function EquipmentBubbleBody({ icon, verdict: original, checkId, market, onViewSlot }: EquipmentBubbleProps) {
   const [slot, setSlot] = useState<GearSlotKey>()
   const [equipped, setEquipped] = useState<GearSlotKey>()
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
-  const verdict = verdictForSlot(original,slot)
+  const verdict = verdictForSlot(original, slot)
   const { item } = verdict
-  const equippedDone = !!equipped
-  const allowed=!!verdict.slot&&canEquip(original,verdict.slot)
-  const scored = verdict.comparison?.scored ?? true
-  const { badge, restriction } = gearStatus(verdict)
-  const tone = badge === verdict.verdict ? verdict.verdict : 'sidegrade'
-  const warnings = verdict.warnings.filter((warning) => warning !== restriction)
+  const allowed = !!verdict.slot && canEquip(original, slot ?? verdict.slot)
   const onEquip = async () => {
-    if (!verdict.slot || pending || equippedDone || !allowed) return
+    if (!verdict.slot || pending || equipped || !allowed) return
     setPending(true)
     setFailed(false)
     try {
       await poe2.invoke('equipCopiedItem', verdict.slot, checkId)
       setEquipped(verdict.slot)
       setSlot(verdict.slot)
-    } catch { setFailed(true) }
-    finally { setPending(false) }
+    } catch {
+      setFailed(true)
+    } finally {
+      setPending(false)
+    }
   }
-  const slotLabel = verdict.slotLabel || (verdict.slot ? GEAR_SLOT_LABELS[verdict.slot] : '')
-  const deltaChips = useMemo(() => collectDeltaChips(verdict.deltas), [verdict.deltas])
-  const showBase =
-    item.baseType &&
-    item.name &&
-    item.baseType.trim().toLowerCase() !== item.name.trim().toLowerCase()
-
+  const name = item.name || item.baseType
+  const showBase = item.baseType && item.baseType.trim().toLowerCase() !== name.trim().toLowerCase()
+  const actions = (
+    <>
+      {canPlanCraft(item) && <CraftButton id={checkId} />}
+      {verdict.slot && (
+        <button
+          type="button"
+          className={'btn btn-sm' + (equipped ? ' btn-equipped' : '')}
+          title="Save this item for local comparisons. Your in-game gear stays unchanged."
+          disabled={pending || !!equipped || !allowed}
+          onClick={onEquip}
+        >
+          {equipped ? 'Saved to ' + GEAR_SLOT_LABELS[equipped] + ' ✓' : pending ? 'Saving…'
+            : allowed ? 'Save to My Gear' : 'Cannot equip'}
+        </button>
+      )}
+      {onViewSlot && (
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => onViewSlot(verdict.slot)}>
+          {verdict.slot ? 'View Slot' : 'View Gear'}
+        </button>
+      )}
+      {failed && <span role="alert" className="bubble-warning-row">Couldn’t save gear. Try again.</span>}
+    </>
+  )
   return (
-    <div className="bubble-body">
-      {/* Top Verdict Banner */}
-      <div className={`bubble-verdict-banner verdict-${tone}`}>
-        <span className={`bubble-verdict-pill verdict-${tone}`}>
-          {badge.toUpperCase()}
-        </span>
-        {scored && (
-          <span className="bubble-score num">
-            {badge !== 'Build fit' && 'Build fit '}{Math.round(verdict.score)}/100
-          </span>
+    <div className="bubble-body inspect-equipment">
+      <div className="inspect-identity">
+        <Art gear icon={icon} name={name} size={42} />
+        <div>
+          <div className="bubble-item-name" style={{ color: rarityColor(item.rarity) }}>{name}</div>
+          <div className="inspect-meta num">
+            <span>{item.rarity}</span>
+            {showBase && <span>{item.baseType}</span>}
+            {item.ilvl !== undefined && <span>iLvl {item.ilvl}</span>}
+            {item.sockets > 0 && <span>{item.sockets}S</span>}
+            {item.weaponDps && <span>{Math.round(item.weaponDps.total)} DPS</span>}
+            {item.corrupted && <span className="text-corrupted">Corrupted</span>}
+          </div>
+        </div>
+      </div>
+      <GearComparison verdict={original} slot={slot} onSlotChange={setSlot}>
+        {market ? <CopiedPrice {...market} actions={actions} /> : (
+          <div className="inspect-actions"><OpenTrade id={checkId} />{actions}</div>
         )}
-        {slotLabel && <span className="bubble-slot-tag">{slotLabel}</span>}
-        {verdict.isTargetUnique && <span className="bubble-unique-tag">★ Target Unique</span>}
-      </div>
-
-      {restriction && <div className="bubble-warning-row">⚠ {restriction}</div>}
-
-      {/* Item Name & Base */}
-      <div className="bubble-item-head">
-        {icon && <Art gear icon={icon} name={item.name} size={40}/>}
-        <div className="bubble-item-name" style={{ color: rarityColor(item.rarity) }}>
-          {item.name || item.baseType}
-        </div>
-        {showBase && <div className="bubble-item-base">{item.baseType}</div>}
-        <div className="bubble-item-meta num">
-          {item.ilvl !== undefined && <span>iLvl {item.ilvl}</span>}
-          {item.sockets > 0 && <span>{item.sockets}S</span>}
-          {item.weaponDps && <span>{Math.round(item.weaponDps.total)} DPS</span>}
-          {item.corrupted && <span className="text-corrupted">Corrupted</span>}
-        </div>
-      </div>
-
-      {verdict.comparison ? <GearComparison verdict={original} slot={slot} onSlotChange={setSlot} /> : <>
-      {/* Priority Stats Strip */}
-      {(verdict.matchedRequired.length > 0 ||
-        verdict.missingRequired.length > 0 ||
-        verdict.matchedOptional.length > 0) && (
-        <div className="bubble-prio-strip">
-          {verdict.matchedRequired.map((p) => (
-            <span key={`mr-${p.id}`} className="bubble-prio-chip matched-req">
-              ✓ {p.label}
-            </span>
-          ))}
-          {verdict.missingRequired.map((p) => (
-            <span key={`xr-${p.id}`} className="bubble-prio-chip missing-req">
-              ✕ {p.label}
-            </span>
-          ))}
-          {verdict.matchedOptional.map((p) => (
-            <span key={`mo-${p.id}`} className="bubble-prio-chip matched-opt">
-              ✓ {p.label}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Stat Deltas Row */}
-      {deltaChips.length > 0 && (
-        <div className="bubble-deltas-row">
-          {deltaChips.map((d) => (
-            <span
-              key={d.key}
-              className={`bubble-delta-chip num ${d.toneClass} ${d.positive ? 'pos' : 'neg'}`}
-            >
-              <span className="bubble-delta-lbl">{d.label}</span>
-              <span className="bubble-delta-val">{d.value}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      </>}
-      {/* Warnings */}
-      {warnings.length > 0 && (
-        <div className="bubble-warnings">
-          {warnings.map((w, idx) => (
-            <div key={idx} className="bubble-warning-row">
-              ⚠ {w}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Hammered-Gold Crafting Hint */}
-      {verdict.craftingHint && (
-        <div className="bubble-craft-box">
-          <div className="bubble-craft-title">⚒ Crafting Hint</div>
-          <div className="bubble-craft-text">{verdict.craftingHint}</div>
-        </div>
-      )}
-
-      {failed && <div role="alert" className="bubble-warning-row">Couldn't save gear. Try again.</div>}
-      {/* Quick Actions */}
-      {(verdict.slot || onViewSlot) && (
-        <div className="bubble-actions">
-          {verdict.slot && (
-            <button
-              type="button"
-              className={`btn btn-sm ${equippedDone ? 'btn-equipped' : 'btn-primary'}`}
-              title="Save this item as your local comparison for this slot. Your in-game gear stays unchanged."
-              disabled={pending || equippedDone || !allowed}
-              onClick={onEquip}
-            >
-              {equipped ? 'Saved to '+GEAR_SLOT_LABELS[equipped]+' ✓' : allowed?'Save to My Gear':'Cannot equip'}
-            </button>
-          )}
-          {onViewSlot && (
-            <button type="button" className="btn btn-sm" onClick={()=>onViewSlot(verdict.slot)}>
-              View Slot
-            </button>
-          )}
-        </div>
-      )}
+      </GearComparison>
     </div>
   )
 }

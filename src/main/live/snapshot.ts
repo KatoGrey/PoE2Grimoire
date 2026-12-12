@@ -29,6 +29,8 @@ export interface SnapshotPort {
   onCachedHit?: (cursor: Point, line: TextLine) => void
   /** Time for a manually opened game panel to appear, in milliseconds. */
   delay?: number
+  streamDelay?: number
+  onRead?: (point:Point, info:{lines:number;nearby:number;hits:number;elapsed:number;stream:boolean})=>void
 }
 
 export interface SnapshotHit {

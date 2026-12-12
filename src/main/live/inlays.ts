@@ -1,3 +1,4 @@
+import { feedback } from '../../shared/inspection'
 import { screen } from 'electron'
 import type {
   BubblePayload,
@@ -63,6 +64,7 @@ interface InlayPort {
   current: () => BubblePayload | null
   build: () => InlayBuildContext
   show: (cursor: Point, bounds: Box, hint: InlayHint, type?: Category, stack?: number) => void
+  missed?: (point:Point, title:string, suggestion:string)=>void
   hide: () => void
   changed: () => void
 }
@@ -83,7 +85,9 @@ function slotTarget(base: Target | undefined, gear: Poe2GearItem[]) {
 
 export class Inlays {
   readonly market = new Market()
-  readonly status = { reader: 'Off', market: 'Off', league: '', leagues: [] as string[] }
+  private matched = false
+  private cachedLabel = false
+  readonly status: NonNullable<import('../../shared/types').AppState['inlayStatus']> = { reader: 'Off', market: 'Off', league: '', leagues: [] as string[] }
   private prices = new Map<string, Target>()
   private bases = new Map<string, Target>()
   private indexed?: unknown
@@ -163,6 +167,7 @@ export class Inlays {
     this.reader?.stop()
     this.reader = undefined
     this.status.reader = 'Off'
+    this.status.lastRead = undefined
     if (!options.hover || (!options.prices && !options.guide)) return
     this.reader = new HoverReader(
       this.file,
@@ -188,6 +193,16 @@ export class Inlays {
         hwnd: this.port.hwnd,
         stream: this.port.stream,
         delay: options.delay,
+        streamDelay: options.streamDelay,
+        onRead: (point, scan)=>{
+          const message=feedback(scan.lines,scan.nearby,scan.hits,this.matched)
+          this.status.lastRead={message,elapsed:scan.elapsed,stream:scan.stream,matched:this.matched,at:Date.now()}
+          if (!this.matched && !scan.hits && this.port.available()) {
+            this.port.missed?.(point,message,!scan.lines?'Keep the English tooltip visible. Increase text size or check OCR in Settings.':
+              scan.stream?'Try a larger stream window or check the name in Market.':'Try Ctrl+C on the item or check the name in Market.')
+          }
+          this.port.changed()
+        },
         avoid: () => this.port.avoid(),
         known: (text) => this.known(text),
         onCachedHit: (cursor, line) => this.recognize(cursor, [line], true),
@@ -269,6 +284,10 @@ export class Inlays {
     type?: Category,
     stack?: number
   ) {
+    this.matched = true
+    const readQuality = this.cachedLabel ? 'Cached label · Re-scan for rolls' :
+      lines.length > 1 ? 'OCR · Verify visible rolls' : 'OCR · Name only'
+    hint = {...hint,readQuality}
     const current = this.port.current()
     if (
       current?.kind === 'inlay' &&
@@ -276,6 +295,7 @@ export class Inlays {
       current.hint.name === hint.name &&
       current.hint.caption === hint.caption &&
       current.hint.detail === hint.detail &&
+      current.hint.readQuality === hint.readQuality &&
       current.hint.tone === hint.tone &&
       (current.price?.status !== 'quoted' || current.price.stack === stack)
     )
@@ -284,6 +304,8 @@ export class Inlays {
   }
 
   private recognize(cursor: Point, raw: TextLine[], cached = false) {
+    this.matched = false
+    this.cachedLabel = cached
     const area = this.port.game()
     if (!area || !this.options) return
     this.index()

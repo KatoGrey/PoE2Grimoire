@@ -140,7 +140,7 @@ export function inside(p: Point, r: Box): boolean {
 }
 
 // Pick the nearest available edge of the detected tooltip. The player's cursor has priority.
-export function inlayPosition(cursor: Point, area: Box, size: Size, tooltip: Box, avoid: Box[] = []): Box {
+export function inlayPosition(cursor: Point, area: Box, size: Size, tooltip: Box, avoid: Box[] = [], preferred: 'left'|'right'|'auto' = 'auto'): Box {
   const width = Math.min(area.width, size.width),
     height = Math.min(area.height, size.height)
   const gap = Math.max(8, Math.round(area.height * 0.008))
@@ -167,7 +167,11 @@ export function inlayPosition(cursor: Point, area: Box, size: Size, tooltip: Box
       const a = intersection(b, r)
       return sum + a.width * a.height
     }, 0)
-    return (inside(cursor, b) ? 1e9 : 0) + overlap * 30 + Math.hypot(b.x + width / 2 - cursor.x, b.y - y)
+    // Prefer a monitor's saved side only for unobstructed candidates.
+    const onSide = preferred === 'left' ? b.x + b.width <= tooltip.x
+      : preferred === 'right' ? b.x >= tooltip.x + tooltip.width : false
+    const preference = onSide && !overlap && !inside(cursor,b) ? area.width + area.height : 0
+    return (inside(cursor, b) ? 1e9 : 0) + overlap * 30 - preference + Math.hypot(b.x + width / 2 - cursor.x, b.y - y)
   }
   return candidates.map(fit).sort((a, b) => score(a) - score(b))[0]
 }

@@ -1,9 +1,22 @@
+import { useEffect, useState } from 'react'
 import type { AppState } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
 
 export function InlayControls({ state, openSettings }: { state: AppState; openSettings?: () => void }) {
   const { settings, ee2 } = state
   const league = settings.inlay.league || ee2.config?.leagueId || state.character?.league || state.inlayStatus?.league || 'Standard'
+  const scan = state.inlayStatus?.lastRead
+  const [recent, setRecent] = useState(false)
+  useEffect(()=>{
+    if(!scan || Date.now()-scan.at>4200) {setRecent(false);return}
+    setRecent(true)
+    const timer = setTimeout(()=>setRecent(false),4200)
+    return ()=>clearTimeout(timer)
+  },[scan?.at])
+  const reader = state.inlayStatus?.reader ?? 'Off'
+  const status = !settings.inlay.hover ? '' : reader.includes('Reading') ? 'Scanning…'
+    : reader.includes('unavailable') || reader.includes('timed out') ? 'OCR unavailable' :
+      !settings.inlay.prices && !settings.inlay.guide ? 'Hints & prices off' : recent && scan ? scan.message : ''
   const hoverOn = settings.inlay.hover
   const autoOn = hoverOn && Boolean(settings.inlay.autoHover)
   const hoverModeLabel = !hoverOn ? 'Off' : autoOn ? 'Auto' : 'Shift+F8'
@@ -38,7 +51,8 @@ export function InlayControls({ state, openSettings }: { state: AppState; openSe
         Prices <b>{settings.inlay.prices ? 'On' : 'Off'}</b>
       </button>
 
-      {openSettings ? (
+      {status && <span className="ex-read-status" role="status" title={status}>{status}</span>}
+      {openSettings && !status ? (
         <button
           type="button"
           className="market-select"
@@ -48,7 +62,7 @@ export function InlayControls({ state, openSettings }: { state: AppState; openSe
           {settings.inlay.prices ? league : 'Configure'} ▾
         </button>
       ) : (
-        settings.inlay.prices && (
+        !status && settings.inlay.prices && (
           <span className="comp-market" title={league}>
             {league}
           </span>

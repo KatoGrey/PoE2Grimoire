@@ -4,9 +4,13 @@ import type { PassiveNodeView as Node, PassiveTreeViewModel, Poe2BuildSheet } fr
 import type { LibraryEntry } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
 import { Art } from '@r/components/Art'
+import { MarkerReview, NavigationCue, StatMilestone } from '@r/components/PassiveGuidance'
+import { usePassiveMarker } from '@r/lib/use-passive-marker'
+import { navigationHints, shortestPassivePath } from '@shared/passive-navigation'
+import { upcomingRefunds } from '@shared/route-card'
 import { passiveRoute, type PassiveMarker, type RoutePoint } from '@shared/passive-route'
 import { summarizePassiveTreeStats, type PassiveStatCategory } from '@shared/passive-stats-summary'
-import { drawMap, fit, locate, type Camera } from './PassiveMap'
+import { drawMap, fit, locate, navigationCamera, type Camera } from './PassiveMap'
 import '../../styles/cartography.css'
 
 interface Props {
@@ -245,6 +249,12 @@ function TreeMap({
     [tree, level, entry.passiveBonus, marker, preview, atlas, region]
   )
   const near = route.current ?? route.next
+  const [navigate, setNavigate] = useState(!atlas)
+  const [shortcut, setShortcut] = useState<number>()
+  const mutations = usePassiveMarker(entry, sheet.variantIndex, !atlas && preview === undefined ? route : undefined, trial)
+  const hints = useMemo(() => navigate && !atlas ? navigationHints(tree, route) : undefined, [navigate, atlas, tree, route])
+  const pendingRefunds = !atlas ? upcomingRefunds(tree, route) : []
+  const notable = route.upcoming.find(p => p.kind === 'notable')
   function savedProgress() {
     return passiveRoute(tree, level, entry.passiveBonus, marker, undefined, region)
   }
@@ -252,10 +262,14 @@ function TreeMap({
   const [index, setIndex] = useState(0)
   const [selection, setPinned] = useState<PassiveMarker>()
   const pinned = typeof selection === 'number' ? selection : selection?.id
+  const shortest = useMemo(() => !atlas && pinned !== undefined
+    ? shortestPassivePath(tree, route, pinned) : undefined, [tree, route, atlas, pinned])
+  const path = shortcut === pinned ? shortest : undefined
   const pinnedPoint = selection === undefined ? undefined : route.pointFor(selection)
   const [hover, setHover] = useState<number>()
   const [expanded, setExpanded] = useState(false)
   const [detail, setDetail] = useState(false)
+  const rail = useRef<HTMLElement>(null)
   const [showStats, setShowStats] = useState(false)
   const [statsSet, setStatsSet] = useState<1 | 2>(1)
   const [zoom, setZoom] = useState(0)
@@ -369,6 +383,7 @@ function TreeMap({
   const moveTo = useCallback(
     (p: Node | RoutePoint | undefined, pin = true) => {
       if (!p) return
+      setShortcut(undefined)
       if (!atlas) setRegion(asc(p) ? 'ascendancy' : 'main')
       setHover(undefined)
       setPinned(pin ? ('visit' in p ? { id: p.id, visit: p.visit } : p.id) : undefined)
@@ -376,10 +391,27 @@ function TreeMap({
     },
     [atlas, apply]
   )
+  function centerNext() {
+    const destination = route.next ?? route.current
+    const c = canvas.current
+    if (!destination || !c) return
+    setPinned(undefined)
+    setHover(undefined)
+    setShortcut(undefined)
+    setDetail(false)
+    if (rail.current) rail.current.scrollTop = 0
+    apply(navigationCamera(destination, hints?.from, c.clientWidth, c.clientHeight))
+  }
+  // Follow actual progress in any of the three windows. A history preview owns its own camera.
+  const position = JSON.stringify([region, marker, preview, route.next?.order])
+  useLayoutEffect(() => {
+    if (!atlas && preview === undefined) centerNext()
+  }, [position])
   function fitTo(whole: boolean) {
     const c = canvas.current!
     const path = nodes.filter((n) => n.taken || route.pointById.has(n.id))
     if (selectedAsc === tree.ascendancyName) setPinned(undefined)
+    setShortcut(undefined)
     setHover(undefined)
     apply(fit(!whole && path.length ? path : nodes, c.clientWidth, c.clientHeight))
   }
@@ -395,16 +427,17 @@ function TreeMap({
         nodes,
         focus,
         glow,
-        paint
+        paint,
+        { hints, path, preview: preview !== undefined, atlas }
       )
     }
     paint()
-  }, [tree, route, nodes, focus, glow, paint])
+  }, [tree, route, nodes, focus, glow, paint, hints, path, preview, atlas])
   useLayoutEffect(() => {
     const c = canvas.current!
     const ob = new ResizeObserver(paint)
     ob.observe(c)
-    if (near && !atlas) moveTo(near, false)
+    if (near && !atlas) centerNext()
     else fitTo(!near)
     const wheel = (ev: WheelEvent) => {
       ev.preventDefault()
@@ -439,11 +472,15 @@ function TreeMap({
     const all = passiveRoute(tree, level, entry.passiveBonus, undefined, step, 'atlas')
     moveTo(all.current ?? all.next)
   }
-  function save(p?: RoutePoint) {
-    void poe2.invoke('library:marker', entry.key, sheet.variantIndex, p?.id ?? null, trial, p?.visit)
-    setPreview(undefined)
-    const auto = passiveRoute(tree, level, entry.passiveBonus, undefined, undefined, region)
-    moveTo(p ?? auto.current ?? auto.next, false)
+  function toggleShortest() {
+    if (!shortest?.length) return
+    if (path) {
+      moveTo(route.byId.get(shortest.at(-1)!))
+      return
+    }
+    const c = canvas.current!
+    setShortcut(pinned)
+    apply(fit(shortest.map(id => route.byId.get(id)!), c.clientWidth, c.clientHeight, 130))
   }
   function cycle(inc: number) {
     if (!matches.length) return
@@ -488,6 +525,17 @@ function TreeMap({
   return (
     <div className="path-atlas">
       <div className="pa-tools">
+        {!atlas && (
+          <button aria-pressed={navigate} className={navigate ? 'pa-gold' : ''}
+            disabled={!route.points.length}
+            title="Highlight the next steps and nearby alternatives"
+            onClick={() => {
+              setNavigate(!navigate)
+              if (!navigate) centerNext()
+            }}>
+            Navigate
+          </button>
+        )}
         <button className="pa-gold" onClick={() => moveTo(near, false)} disabled={atlas || !near}>
           ◎ Find me
         </button>
@@ -608,6 +656,7 @@ function TreeMap({
               if (drag.current && !drag.current.moved) {
                 const n = hit(e)
                 setPinned(n?.id)
+                setShortcut(undefined)
                 setDetail(!!n)
               }
               drag.current = null
@@ -669,6 +718,9 @@ function TreeMap({
             <span>● Ahead</span>
             {!!tree.weaponSet1Ids.length && <span>● Set I</span>}
             {!!tree.weaponSet2Ids.length && <span>● Set II</span>}
+            {path ? <span className="pa-detour">→ Shortest path</span> : hints && (
+              <span className="pa-next">→ Next · ◌ Off route</span>
+            )}
           </div>
         </div>
         {!atlas && showStats && (
@@ -682,7 +734,7 @@ function TreeMap({
             onClose={() => setShowStats(false)}
           />
         )}
-        <aside className={'pa-rail' + (detail ? ' pa-inspecting' : '') + (expanded ? ' pa-expanded' : '')}>
+        <aside ref={rail} className={'pa-rail' + (detail ? ' pa-inspecting' : '') + (expanded ? ' pa-expanded' : '')}>
           {!atlas && (
             <div className="pa-location">
               <button onClick={() => moveTo(near, false)} disabled={!near}>
@@ -705,14 +757,20 @@ function TreeMap({
                   Return
                 </button>
               ) : (
-                marker !== undefined && (
-                  <button title="Clear my marker" onClick={() => save()}>
-                    {trial ? 'Reset' : 'Use level'}
-                  </button>
+                !mutations.review && (
+                  <div className="pa-marker">
+                    {mutations.undo && <button disabled={mutations.disabled} onClick={mutations.undo}>Undo</button>}
+                    {marker !== undefined && (
+                      <button title="Clear my marker" disabled={mutations.disabled} onClick={mutations.clear}>
+                        {trial ? 'Reset' : 'Use level'}
+                      </button>
+                    )}
+                  </div>
                 )
               )}
             </div>
           )}
+          {!atlas && preview === undefined && <MarkerReview marker={mutations} tree={tree} />}
           {selected && (
             <div className="pa-detail">
               <div className="pa-node">
@@ -748,18 +806,49 @@ function TreeMap({
               ))}
               {selected.jewelItem && <div>{selected.jewelItem}</div>}
               {selected.flavourText && <em>{selected.flavourText}</em>}
-              {!atlas && point && (
-                <div className="pa-set">
-                  <button onClick={() => moveTo(selected)}>Locate</button>
-                  <button
-                    className="pa-gold"
-                    onClick={() => save(point)}
-                    disabled={isMarked}
-                  >
-                    {isMarked ? '✓ Marked' : 'I’m here · #' + point.order}
-                  </button>
+              {!atlas && selected.kind === 'notable' && pinned === selected.id && (
+                <div className="pa-shortcut">
+                  {!shortest ? (
+                    <span>{route.visited.length ? 'No compatible path in this graph.' : 'Mark a starting node to find a path.'}</span>
+                  ) : shortest.length === 1 ? (
+                    <span>Already in this checkpoint.</span>
+                  ) : (
+                    <>
+                      <button aria-expanded={!!path} onClick={toggleShortest}>
+                        {path ? 'Hide path' : 'Shortest path'} · {shortest.length - 1} new {shortest.length === 2 ? 'node' : 'nodes'}
+                      </button>
+                      {path && <div>{path.map(id => route.byId.get(id)!.name || '#' + id).join(' → ')}</div>}
+                      <small>Graph only. May leave the guide. Check point costs and special requirements in game.</small>
+                    </>
+                  )}
                 </div>
               )}
+              {!atlas && point && !mutations.review && (
+                <div className="pa-set">
+                  <button onClick={() => moveTo(selected)}>Locate</button>
+                  {preview === undefined && (
+                    <button className="pa-gold" onClick={() => mutations.request(point)} disabled={isMarked || mutations.disabled}>
+                      {isMarked ? '✓ Marked' : point === route.next ? 'Mark #' + point.order + ' taken' : 'I’m here · #' + point.order}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {hints && !mutations.review && (route.next || !!pendingRefunds.length) && (
+            <div className="pa-guidance">
+              {!!pendingRefunds.length && <div className="pg-warning">Refund first · {pendingRefunds.join(' · ')}</div>}
+              {route.next && (
+                <button className="pa-sequence" onClick={centerNext}>
+                  {preview !== undefined ? 'Preview' : route.confirmed ? 'You' : marked ? 'Estimate' : 'Start'}
+                  {route.upcoming.slice(0, 3).map(p => <span key={p.order}> → #{p.order}</span>)}
+                </button>
+              )}
+              <NavigationCue hints={hints} />
+              {notable && <button onClick={() => jump(notable)}>
+                Next notable · {title(notable)} · {route.upcoming.indexOf(notable) + 1} {notable === route.next ? 'step' : 'steps'}
+              </button>}
+              <StatMilestone points={route.upcoming} />
             </div>
           )}
           {!atlas && (

@@ -1,5 +1,5 @@
 import {manualSkillStep} from '@shared/skill-selection'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { AppState, LibraryEntry } from '@shared/types'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import { selectSkillStepForLevel, nextMilestone, progressionChanges, stageAtLevel } from '@shared/progression'
@@ -9,8 +9,10 @@ import '../styles/progression.css'
 export function Progression({
   state,
   entry,
-  sheet
+  sheet,
+  focusRequest
 }: {
+  focusRequest?: {kind: "level" | "stage"}
   state: AppState
   entry: LibraryEntry
   sheet: Poe2BuildSheet
@@ -19,6 +21,13 @@ export function Progression({
   const [draft, setDraft] = useState(String(level))
   const [expanded, setExpanded] = useState(false)
   useEffect(() => setDraft(String(level)), [level])
+  const section = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!focusRequest) return
+    if (focusRequest.kind === 'stage') setExpanded(true)
+    section.current?.scrollIntoView({block:'nearest'})
+    if (focusRequest.kind === 'level') section.current?.querySelector('input')?.select()
+  }, [focusRequest])
   const steps = sheet.skillSteps
   const auto = selectSkillStepForLevel(steps, level)
   const chosen = manualSkillStep(entry,sheet.variantIndex)
@@ -48,7 +57,7 @@ export function Progression({
     if (level !== value) void poe2.invoke('character:patch', { level: value })
   }
   return (
-    <section className="guide-level">
+    <section ref={section} className="guide-level">
       <div className="gl-controls">
         <div className="gl-level">
           <button
@@ -83,11 +92,11 @@ export function Progression({
           <>
             <button
               className="gl-auto"
-              title="Clear the step override and follow your character level"
+              title={manual?'Manual stage. Click to follow your character level.':'Your guide follows your saved level.'}
               aria-pressed={!manual}
               onClick={() => applyStep(null)}
             >
-              {manual ? 'Match my level' : '✓ By level'}
+              {manual ? 'Manual · Match my level' : '✓ By level'}
             </button>
             <select
               aria-label="Guide step"

@@ -129,6 +129,9 @@ export interface LibraryEntry {
 /* ------------------------------------------------------------------ */
 
 export interface Character {
+  /** Totals transcribed from the character sheet. Missing fields are unknown. */
+  playerStats?: import('./my-exile').Vitals
+  statsAt?: number
   name: string
   className: string
   ascendancy?: string
@@ -174,6 +177,7 @@ export const DEFAULT_CHARACTER: Character = {
 /* ------------------------------------------------------------------ */
 
 export type Pin =
+  | { id: string; kind: 'play' }
   | { id: string; kind: 'route' }
   | { id:string; kind:'market'; league:string; category:import('./economy').EconomyCategory; watch:string[] }
   | { id: string; kind: 'journey' }
@@ -240,7 +244,7 @@ export interface Settings {
   journey: {enabled:boolean; path:string}
   geForceNow?: boolean
   geForceNowBrowser?: boolean
-  inlay: { smartHover?:boolean; altInspect?:boolean; autoHover?:boolean; dwellMs?:number; hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
+  inlay: { sides?:import('./inspection').SideMap; streamDelay?:number; smartHover?:boolean; altInspect?:boolean; autoHover?:boolean; dwellMs?:number; hover: boolean; prices: boolean; guide: boolean; adaptive: boolean; delay: number; league: string }
   hotkeys: Hotkeys
   /** Only hold global hotkeys while Path of Exile 2 or PoE2Grimoire is foreground. */
   hotkeysOnlyInGame: boolean
@@ -287,6 +291,7 @@ export interface Settings {
   /** Block ad and tracker frames inside the built-in Maxroll WebPane. */
   blockAds: boolean
   startWithWindows: boolean
+  colorAid?: boolean
   reduceMotion: boolean
 }
 
@@ -419,7 +424,7 @@ export interface AppState {
   }
   hotkeyErrors: string[]
   ee2: Ee2Status
-  inlayStatus?: { reader: string; league: string; leagues: string[]; market: string }
+  inlayStatus?: { reader: string; lastRead?:{message:string; elapsed:number; stream:boolean; matched:boolean; at:number}; league: string; leagues: string[]; market: string }
   companion: CompanionState
   bubble?: BubblePayload
   displays: DisplayInfo[]

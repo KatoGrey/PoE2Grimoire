@@ -10,6 +10,8 @@ const INVOKE_ALLOW: Record<InvokeName, true> = {
   'checks:clear': true,
   'checks:paste': true,
   'checks:exchange':true,
+  'inlay:sample':true,
+  'checks:craft':true,
   'checks:open':true,
   'checks:hold':true,
   'planner:local':true,

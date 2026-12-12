@@ -35,6 +35,7 @@ describe('HUD pin restore', () => {
       note,
       { ...note, id: 'other', guideKey, body: 'Only on this guide' },
       { kind: 'route', id: 'live-route' },
+      { kind: 'play', id: 'live-play' },
       { kind: 'journey', id: 'live-journey' },
       market
     ]
@@ -125,6 +126,7 @@ describe('portable appearance', () => {
   it('applies only explicit display options, leaving all activation, access and device settings local', () => {
     const style = {
       accent: 'vaal',
+      colorAid: true,
       reduceMotion: true,
       panelWidth: 700,
       panelOpacity: 0.91,
@@ -273,4 +275,11 @@ describe('portable character', () => {
     expect(clean?.league).toBeUndefined()
     expect(clean?.updatedAt).toBeUndefined()
   })
+})
+
+it('keeps validated sheet totals and entry time on private character restore', () => {
+  const value = portableCharacter({ ...DEFAULT_CHARACTER, playerStats:{fire:0, dex:76, cold:-12, armor:-400}, statsAt:12345 },guides)
+  expect(value?.playerStats).toEqual({fire:0,dex:76,cold:-12})
+  expect(value?.statsAt).toBe(12345)
+  expect(portableCharacter({...DEFAULT_CHARACTER,playerStats:{dex:-5},statsAt:12},guides)?.statsAt).toBeUndefined()
 })

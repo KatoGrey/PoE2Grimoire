@@ -1,3 +1,4 @@
+import { readVitals } from '@shared/my-exile'
 import { isCategory } from '@shared/economy'
 import { samePin } from '@shared/hud-pins'
 import { PEEK_OPACITY_MAX, PEEK_OPACITY_MIN } from '@shared/peek'
@@ -24,12 +25,13 @@ const leagueName = (v: unknown) => {
   return name.includes('|') ? '' : name
 }
 
-const liveIds = new Set(['live-route', 'live-journey', 'live-market'])
+const liveIds = new Set(['live-play', 'live-route', 'live-journey', 'live-market'])
 
 function restoredPin(raw: RecordData, id: string, guides: Guides): Pin | undefined {
   const kind = raw.kind
   if (typeof kind !== 'string' || (liveIds.has(id) && id !== 'live-' + kind)) return
   switch (kind) {
+    case 'play':
     case 'route':
     case 'journey':
       return { id: 'live-' + kind, kind }
@@ -105,6 +107,7 @@ export function portableSettings(raw: unknown): Partial<Settings> {
   if (!record(raw)) return patch
   const accent = POE2_ACCENTS.find((value) => value === raw.accent)
   if (accent) patch.accent = accent
+  if (typeof raw.colorAid === 'boolean') patch.colorAid = raw.colorAid
   if (typeof raw.reduceMotion === 'boolean') patch.reduceMotion = raw.reduceMotion
   for (const [key, low, high] of [
     ['uiScale', 0.8, 1.4],
@@ -189,6 +192,11 @@ export function portableCharacter(raw: unknown, guides: Guides): Character | und
       chaos: resistance(res.chaos)
     },
     equipped: equippedItems(raw.equipped)
+  }
+  const stats = readVitals(raw.playerStats)
+  if (Object.keys(stats).length) {
+    character.playerStats = stats
+    if (index(raw.statsAt) && raw.statsAt > 0) character.statsAt = raw.statsAt
   }
   const asc = label(raw.ascendancy, 80)
   const league = leagueName(raw.league)

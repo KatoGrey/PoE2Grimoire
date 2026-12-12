@@ -62,8 +62,24 @@
   padding-left: 6px;
   font-size: 0.95em;
 }
-.rt-step > div:last-child {
+.rt-step > div {
   min-width: 0;
+}
+.rt-step .rt-review {
+  margin-left: auto;
+  flex: none;
+  color: #eec684;
+  padding: 4px 6px;
+  background: transparent;
+  border: 1px solid #65543c;
+  border-radius: 2px;
+}
+.rt-step .rt-review:is(:hover, :focus-visible) {
+  color: #fff3d4;
+  border-color: #e7bb76;
+}
+.rt-route :is(.pg-cue, .pg-stat) {
+  padding-top: 4px;
 }
 .rt-step b {
   color: #f4e6ce;

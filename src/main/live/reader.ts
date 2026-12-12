@@ -222,7 +222,8 @@ export class HoverReader {
         const bounds = this.port.toPhysical(game)
         const args = [bounds.x, bounds.y, bounds.width, bounds.height].map(Math.round)
         if (!args.every(Number.isSafeInteger) || args[2] < 1 || args[3] < 1) return
-        const delay = panel ? Math.max(0, Math.min(1400, Math.round(this.port.delay ?? 180))) : 0
+        const delay = panel ? Math.max(0, Math.min(1400, Math.round(this.port.delay ?? 180))) :
+          stream ? Math.max(0,Math.min(1000,Math.round(this.port.streamDelay ?? 0))) : 0
         command = ['viewport', ...args, delay].join(' ')
       }
       // A new manual request supersedes an older one. Terminating the helper
@@ -343,10 +344,12 @@ export class HoverReader {
     }
     const point = request.point
     if (latest && point && this.anchor === point && Math.hypot(latest.x - point.x, latest.y - point.y) <= anchorMoveHidePx) {
-      this.accept(
-        point,
-        request.viewport && this.port && this.game ? tooltipLines(this.port, this.game, point, lines) : lines
-      )
+      const nearby = request.viewport && this.port && this.game ? tooltipLines(this.port, this.game, point, lines) : lines
+      this.accept(point, nearby)
+      if (!request.dwell) this.port?.onRead?.(point, {
+        lines: lines.length, nearby: nearby.length, hits: request.viewport ? this.hits.length : 0,
+        elapsed: Math.max(0,Date.now()-request.at), stream: this.stream !== 0n
+      })
     } else {
       this.anchor = undefined
       this.hover(latest)

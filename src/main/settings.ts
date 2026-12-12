@@ -1,3 +1,4 @@
+import { normalizeSides } from '../shared/inspection'
 import {
   DEFAULT_SETTINGS,
   POE2_ACCENTS,
@@ -62,6 +63,8 @@ export function normalizeSettings(raw: unknown): Settings {
     geForceNow:s.geForceNow===true,
     geForceNowBrowser:s.geForceNowBrowser===true,
     inlay: {
+      sides: normalizeSides(inlay?.sides),
+      streamDelay: Math.round(clamp(inlay?.streamDelay,0,1000,0)),
       smartHover:inlay?.smartHover===true,
       altInspect:inlay?.altInspect===true,
       autoHover:inlay?.autoHover===true,
@@ -134,6 +137,7 @@ export function normalizeSettings(raw: unknown): Settings {
     importer: s.importer === true,
     blockAds: s.blockAds !== false,
     startWithWindows: s.startWithWindows === true,
+    colorAid: s.colorAid === true,
     reduceMotion: s.reduceMotion === true
   }
 

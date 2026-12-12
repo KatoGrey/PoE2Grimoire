@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process'
+import { diagnostic } from '../shared/inspection'
+import { parseLines } from './live/snapshot'
+import { craftSelection } from '../shared/workspace-navigation'
+import { readVitals } from '../shared/my-exile'
 import {
   app,
   clipboard,
@@ -176,6 +181,11 @@ function normalizeCharacter(raw: unknown): Character {
     out.followingVariant = Math.max(0, Math.trunc(c.followingVariant))
   }
   if (typeof c.updatedAt === 'number' && Number.isFinite(c.updatedAt)) out.updatedAt = c.updatedAt
+  const stats = readVitals(c.playerStats)
+  if (Object.keys(stats).length) {
+    out.playerStats = stats
+    if (typeof c.statsAt === 'number' && Number.isFinite(c.statsAt) && c.statsAt > 0) out.statsAt = c.statsAt
+  }
   return out
 }
 
@@ -627,7 +637,7 @@ export class PoE2GrimoireApp {
     this.panelWatcher.on('close', () => this.closeCompanion())
     this.panelWatcher.start()
 
-    this.inlays = new Inlays(join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'resources'),'live','TooltipReader.exe'),this.gamedata,{
+    this.inlays = new Inlays(this.readerFile(),this.gamedata,{
       game: () => this.gameArea(),
       hwnd:()=>this.watcher?.streamHandle()??0n,
       cloud:()=>this.game.cloud==='bound'||this.game.cloud==='detected',
@@ -699,6 +709,14 @@ export class PoE2GrimoireApp {
         this.presentBubble({id:'hover-'+at,at,source:'hover',side,kind:'inlay',hint})
         if(type) this.requestPrice(type,hint.name,stack)
       },
+      missed:(point,message,suggestion)=>{
+        if(this.overlaysPaused || this.activeBubble || !this.watcher?.isGameForeground())return
+        const at=Date.now()
+        const side=this.bubble.showAt(point,'ctrl-c',{game:this.gameArea(),avoid:this.reservedWindows(),title:{x:point.x-65,y:point.y-20,width:130,height:40}})
+        const id='read-miss-'+at
+        this.presentBubble({id,at,side,source:'hover',kind:'inlay',hint:{name:message,caption:'Smart Hover',tone:'warn',detail:suggestion}})
+        this.bubbleTimer=setTimeout(()=>{if(this.activeBubble?.id===id)this.dismissBubble()},3000)
+      },
       hide: () => { if(this.activeBubble?.source==='hover') this.dismissBubble() },
       changed: () => this.pushState()
     })
@@ -717,7 +735,12 @@ export class PoE2GrimoireApp {
     return windows.filter(w=>!w.isDestroyed() && w.isVisible()).map(w=>w.getBounds())
   }
 
+  private readerFile(): string {
+    return join(app.isPackaged ? process.resourcesPath : join(app.getAppPath(),'resources'),'live','TooltipReader.exe')
+  }
+
   private configureInlays(): void {
+    this.bubble?.setSides(this.settings.inlay.sides)
     const league=this.settings.inlay.league || this.ee2Status.config?.leagueId || this.characterStore.value.league || 'Standard'
     const options=this.settings.inlay
     this.inlays?.configure(this.overlaysPaused?{...options,hover:false,prices:false}:options,league)
@@ -2167,6 +2190,8 @@ export class PoE2GrimoireApp {
         name === 'state:get' ||
         name === 'companion:toggle' ||
         name === 'companion:close' ||
+        name === 'build:get' ||
+        name === 'app:copy' ||
         name === 'companion:setStep' ||
         name === 'companion:setMode' ||
         name === 'companion:size' ||
@@ -2185,6 +2210,7 @@ export class PoE2GrimoireApp {
         name === 'economy:explore' ||
         name === 'checks:exchange' ||
         name === 'checks:open' ||
+        name === 'checks:craft' ||
         name === 'checks:hold' ||
         name === 'dismissBubble' ||
         name === 'equipCopiedItem' ||
@@ -2235,6 +2261,15 @@ export class PoE2GrimoireApp {
       this.setTab('market')
       this.showCodex(true)
       this.pushState(()=>this.command({type:'exchange',from,quantity}))
+    })
+    this.handle('checks:craft',id=>{
+      const check = craftSelection(id, this.activeBubble, this.recentChecks)
+      if (!check || this.overlaysPaused) return
+      this.recentChecks = [check,...this.recentChecks.filter(p=>p.id!==id)].slice(0,40)
+      this.dismissBubble()
+      this.setTab('tools')
+      this.showCodex(true)
+      this.pushState(()=>this.command({type:'craft',id}))
     })
     this.handle('checks:open',id=>{
       const check=this.activeBubble?.id===id?this.activeBubble:this.recentChecks.find(p=>p.id===id)
@@ -2416,6 +2451,21 @@ export class PoE2GrimoireApp {
       this.hovered = Boolean(hovered)
     })
 
+    let sampling = false
+    this.handle('inlay:sample', async mode=>{
+      const started=Date.now()
+      if(sampling) return {result:'unavailable' as const,elapsed:0}
+      const arg=mode==='1080'?'--sample-1080':mode==='1440'?'--sample-1440':'--self-test-viewport'
+      sampling=true
+      try {
+        const sample=await new Promise<string>((resolve,reject)=>{
+          execFile(this.readerFile(),[arg],{windowsHide:true,timeout:8000,encoding:'utf8'},(err,stdout)=>err?reject(err):resolve(stdout))
+        })
+        return {result:diagnostic(parseLines(sample).map(l=>l.text)),elapsed:Date.now()-started}
+      } catch {
+        return {result:'unavailable' as const,elapsed:Date.now()-started}
+      } finally { sampling=false }
+    })
     this.handle('inlay:toggle', (feature) => {
       if (feature !== 'hover' && feature !== 'prices') return
       this.settingsStore.update((s) => ({
@@ -2771,6 +2821,11 @@ export class PoE2GrimoireApp {
           equipped: patch.equipped ? { ...cur.equipped, ...patch.equipped } : cur.equipped,
           updatedAt: Date.now()
         })
+        if (patch.playerStats && merged.playerStats) merged.statsAt = Date.now()
+        else if ((cur.name && cur.name !== merged.name) || (cur.league && cur.league !== merged.league)) {
+          delete merged.playerStats
+          delete merged.statsAt
+        }
         if (patch.spirit?.manual === false) {
           merged.spirit = recomputeCharacterFromEquipped(merged).spirit
         }

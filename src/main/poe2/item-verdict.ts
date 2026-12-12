@@ -757,16 +757,22 @@ function evaluateWarningsAndEquip(
   const sets: (1 | 2)[] = target ? [target] : equipped.Weapon2 || equipped.Offhand2 ? [1, 2] : [1]
   for (const set of sets) {
     const base = set === 1 ? saved : gearTotals(equipped, 2)
+    // The manually entered sheet is for Set I. It is a snapshot and can be
+    // stale, so warn on a risky swap without blocking a correction to My Gear.
+    const entered = set === 1 ? character.playerStats : undefined
     const prefix = sets.length > 1 || set === 2 ? 'Set ' + (set === 1 ? 'I' : 'II') + ' · ' : ''
     for (const key of ['str', 'dex', 'int'] as const) {
       const attrKnown = character.attributes[key] !== 0 && character.attributes[key] !== saved.attributes[key]
-      const before = base.attributes[key] + (attrKnown ? character.attributes[key] - saved.attributes[key] : 0)
+      const manual = entered?.[key]
+      const before = manual ?? (base.attributes[key] + (attrKnown ? character.attributes[key] - saved.attributes[key] : 0))
       const available = before - (old?.attr[key] ?? 0)
       const after = available + (current.attr[key] ?? 0)
       const req = item.requirements[key]
       if (req && req > available) {
         const need = 'Requires ' + req + ' ' + attrs[key]
-        if (attrKnown) {
+        if (manual !== undefined) {
+          warnings.push(prefix + 'My Exile · ' + need + ' (estimated ' + available + ' before equipping). Check your current totals.')
+        } else if (attrKnown) {
           canEquip = false
           warnings.push(prefix + need + ' (have ' + available + ' before equipping).')
         } else {
@@ -778,18 +784,19 @@ function evaluateWarningsAndEquip(
         if (!other || name === slot || (weaponSet(name) ?? set) !== set) continue
         const needed = other.requirements[key]
         if (!needed || after >= needed || before < needed) continue
-        warnings.push(prefix + (attrKnown ? 'Swapping drops ' : 'Saved gear drops ') +
+        warnings.push(prefix + (manual !== undefined ? 'My Exile · Swapping drops ' : attrKnown ? 'Swapping drops ' : 'Saved gear drops ') +
           attrs[key] + ' to ' + after + ' (' + (other.name || name) + ' needs ' + needed + ').')
       }
     }
     for (const key of ['fire', 'cold', 'lightning', 'chaos'] as const) {
-      if (character.resistances[key] === 0 || character.resistances[key] === saved.resistances[key]) continue
-      const before = character.resistances[key] - saved.resistances[key] + base.resistances[key]
+      const manual = old ? entered?.[key] : undefined
+      if (manual === undefined && (character.resistances[key] === 0 || character.resistances[key] === saved.resistances[key])) continue
+      const before = manual ?? (character.resistances[key] - saved.resistances[key] + base.resistances[key])
       const after = before - (old?.res[key] ?? 0) + (current.res[key] ?? 0)
       const cap = Math.min(90, ELE_RES_CAP + base.maxRes[key] - (old?.maxRes[key] ?? 0) + (current.maxRes[key] ?? 0))
       if (after >= before || after >= cap || (key === 'chaos' && before < cap && (before < 0 || after >= 0))) continue
       const label = key.charAt(0).toUpperCase() + key.slice(1) + ' Resistance'
-      warnings.push(prefix + label + ' would drop to ' + after + '% (below estimated ' + cap + '% cap).')
+      warnings.push(prefix + (manual !== undefined ? 'My Exile · ' : '') + label + ' would drop to ' + after + '% (below estimated ' + cap + '% cap).')
     }
   }
   return { warnings: [...new Set(warnings)], canEquip }

@@ -83,6 +83,13 @@ it('reads once per inspection press, drops outdated OCR and stops when disabled'
     expect(show).toHaveBeenCalledTimes(2)
     expect(show.mock.calls[1][2].name).toBe('Viper Strike')
     expect(input.read()).toBeNull()
+    pressed = false
+    await vi.advanceTimersByTimeAsync(40)
+    pressed = true
+    await vi.advanceTimersByTimeAsync(40)
+    expect(input.read().toString()).toMatch(/^viewport/)
+    output.write('[]\n')
+    expect(runner.status.lastRead).toMatchObject({stream:false, matched:false, message:'No readable text'})
     hide.mockClear()
     foreground = false
     await vi.advanceTimersByTimeAsync(100)
@@ -153,6 +160,8 @@ it('prices a stacked label under a stationary pointer and retains its count on c
     expect(show.mock.calls[0].slice(3)).toEqual(['Currency', 12])
     // A base with no matching build target cannot produce an inlay.
     expect(runner.status.reader).toBe('Hover · 2 labels')
+    expect(runner.status.lastRead).toMatchObject({stream:true, matched:true, message:'Matched · 2 labels'})
+    expect(show.mock.calls[0][2].readQuality).toMatch(/OCR/)
     held = false
     env.pointer.x += 300
     await vi.advanceTimersByTimeAsync(40)
@@ -160,6 +169,7 @@ it('prices a stacked label under a stationary pointer and retains its count on c
     await vi.advanceTimersByTimeAsync(40)
     expect(show).toHaveBeenCalledTimes(2)
     expect(show.mock.calls[1].slice(3)).toEqual(['Currency', 12])
+    expect(show.mock.calls[1][2].readQuality).toContain('Cached')
     expect(input.read()).toBeNull()
   } finally {
     runner.stop()

@@ -218,3 +218,17 @@ html[data-reduce-motion='true'] * {
   transition-duration: 0.01ms !important;
   animation-duration: 0.01ms !important;
 }
+
+/* All native windows share these cues, leaving rarity and socket tokens alone. */
+:root[data-color-aid=true] {
+  --verdict-good:#78d6ff;
+  --verdict-bad:#ffbc67;
+  --verdict-warn:#f6dd8d;
+}
+:root[data-color-aid=true] :is(.gc-gain,.qp-gain,.tone-good,.verdict-upgrade,.pill-good) {color:#78d6ff}
+:root[data-color-aid=true] :is(.gc-loss,.qp-loss,.tone-bad,.verdict-sell,.pill-bad) {color:#ffbc67}
+:root[data-color-aid=true] :is(.gc-loss,.qp-loss) {text-decoration:underline dotted;text-underline-offset:3px}
+:root[data-reduce-motion=true] *, :root[data-reduce-motion=true] *::before, :root[data-reduce-motion=true] *::after {
+  transition-duration:0s!important;animation-duration:0s!important;scroll-behavior:auto!important
+}
+.inlay-strip .ex-read-status {margin-left:auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;color:#b6e0dd}

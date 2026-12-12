@@ -1,8 +1,29 @@
-import type { PassiveTreeViewModel, PassiveNodeView as Node } from '@shared/poe2-types'
+import type { PassiveTreeViewModel, PassiveNodeView as Node, PassiveEdgeView } from '@shared/poe2-types'
 import type { passiveRoute } from '@shared/passive-route'
+import type { navigationHints } from '@shared/passive-navigation'
 
 export type Camera = { x: number; y: number; z: number }
 export type Route = ReturnType<typeof passiveRoute>
+type Position = Pick<Node, 'x' | 'y'>
+type Guidance = { hints?: ReturnType<typeof navigationHints>; path?: number[]; preview?: boolean; atlas?: boolean }
+
+export function navigationCamera(next: Position, from: Position | undefined, w: number, h: number, maxZoom = 0.5): Camera {
+  const { x, y } = next
+  const z = from ? Math.min(maxZoom, (w / 2 - 17) / Math.max(1, Math.abs(x - from.x)),
+    (h / 2 - 17) / Math.max(1, Math.abs(y - from.y))) : maxZoom
+  return { x, y, z: Math.max(0.1, z) }
+}
+
+export function arrowPose(edge: PassiveEdgeView, a: Position, b: Position) {
+  const dx = b.x - a.x, dy = b.y - a.y
+  if (!edge.curved) return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, angle: Math.atan2(dy, dx) }
+  const mid = (edge.startAngle! + edge.endAngle!) / 2
+  const x = Math.cos(mid), y = Math.sin(mid)
+  return {
+    x: edge.groupX! + x * edge.radius!, y: edge.groupY! + y * edge.radius!,
+    angle: mid + (dy * x - dx * y > 0 ? Math.PI / 2 : -Math.PI / 2)
+  }
+}
 export function fit(nodes: Node[], w: number, h: number, margin = 260): Camera {
   if (!nodes.length) return { x: 0, y: 0, z: 0.045 }
   let x0 = Infinity,
@@ -105,7 +126,8 @@ export function drawMap(
   nodes: Node[],
   focus: number | undefined,
   matches: Set<number>,
-  refresh: () => void
+  refresh: () => void,
+  guidance: Guidance = {}
 ) {
   const { c, w, h } = context(canvas)
   const { z } = cam
@@ -113,6 +135,15 @@ export function drawMap(
     py = (y: number) => h / 2 + (y - cam.y) * z
   const include = new Set(nodes.map((n) => n.id))
   const path = new Map<string, Path2D>()
+  const { hints, path: detour } = guidance
+  const toward = new Map<number, number>()
+  if (detour) {
+    for (let i = 1; i < detour.length; i++) toward.set(detour[i], detour[i - 1])
+  } else if (hints) {
+    for (const [a, b] of hints.arrows) if (!toward.has(b) && toward.get(a) !== b) toward.set(b, a)
+  }
+  const arrows: ReturnType<typeof arrowPose>[] = []
+  const highlight = detour ? '#ceb2ff' : cyan
   for (const e of tree.edges) {
     if (!include.has(e.from) || !include.has(e.to)) continue
     const a = route.byId.get(e.from)!,
@@ -125,7 +156,10 @@ export function drawMap(
       continue
     const progress = route.done.has(a.id) && route.done.has(b.id)
     const future = e.taken || (route.pointById.has(a.id) && route.pointById.has(b.id))
-    const color = progress ? (setColor(e.weaponSet) ?? gold) : future ? '#609fac' : '#4b4645'
+    const forward = toward.get(b.id) === a.id
+    const guided = forward || toward.get(a.id) === b.id
+    if (guided) arrows.push(forward ? arrowPose(e, a, b) : arrowPose(e, b, a))
+    const color = guided ? highlight : progress ? (setColor(e.weaponSet) ?? gold) : future ? '#609fac' : '#4b4645'
     const p = path.get(color) ?? new Path2D()
     path.set(color, p)
     if (e.curved) {
@@ -140,11 +174,11 @@ export function drawMap(
       p.lineTo(u, v)
     }
   }
-  for (const color of ['#4b4645', '#609fac', gold, '#ff9670', '#8bd4ff']) {
+  for (const color of ['#4b4645', '#609fac', gold, '#ff9670', '#8bd4ff', highlight]) {
     const p = path.get(color)
     if (!p) continue
     const on = color !== '#4b4645'
-    const t = Math.max(on ? 1.9 : 0.65, (on ? 10 : 7) * z)
+    const t = color === highlight ? Math.max(3, 14 * z) : Math.max(on ? 1.9 : 0.65, (on ? 10 : 7) * z)
     c.strokeStyle = on ? color + '44' : '#18171b'
     c.lineWidth = t + (on ? 4 : 2)
     c.stroke(p)
@@ -156,6 +190,23 @@ export function drawMap(
       c.lineWidth = t * 0.32
       c.stroke(p)
     }
+  }
+  for (const arrow of arrows) {
+    c.save()
+    c.translate(px(arrow.x), py(arrow.y))
+    c.rotate(arrow.angle)
+    const s = Math.max(3, Math.min(8, 20 * z))
+    c.beginPath()
+    c.moveTo(-s * .6, -s)
+    c.lineTo(s * .6, 0)
+    c.lineTo(-s * .6, s)
+    c.strokeStyle = '#091015'
+    c.lineWidth = 6
+    c.stroke()
+    c.strokeStyle = highlight
+    c.lineWidth = 3
+    c.stroke()
+    c.restore()
   }
   const labels: { x: number; y: number; r: number; title: string; color: string; priority: number }[] = []
   for (const n of nodes) {
@@ -170,6 +221,8 @@ export function drawMap(
       on = route.done.has(id)
     const match = matches.has(id),
       selected = focus === id
+    const nearby = hints?.nearby.some(p => p.id === id)
+    const ahead = hints && !detour && route.upcoming.slice(1, 4).find(p => p.id === id)
     const special = ['keystone', 'notable', 'jewel', 'classStart', 'ascendancyStart'].includes(n.kind)
     const color = on ? (setColor(n.weaponSet) ?? gold) : planned ? '#7cbacc' : special ? '#9b8159' : '#685d50'
     if (now || next || selected || match || ((on || special) && r > 7)) {
@@ -200,15 +253,22 @@ export function drawMap(
     }
     if (selected || match || now || next)
       ring(c, x, y, r + 5, selected ? '#fff' : match ? '#97c8ff' : next ? cyan : gold, 2)
-    if (now || next || selected || match || (special && z > 0.23)) {
-      const title = now ? (route.confirmed ? 'MY MARK' : 'HERE') : next ? 'NEXT' : n.name
+    if (nearby && z >= .15) {
+      c.setLineDash([3, 4])
+      ring(c, x, y, r + 4, '#d1bba3', 1.5)
+      c.setLineDash([])
+    }
+    if (toward.has(id)) ring(c, x, y, r + 3, highlight, 1.5)
+    if (now || next || ahead || selected || match || (special && z > 0.23)) {
+      const here = guidance.atlas ? 'PLANNED' : guidance.preview ? 'PREVIEW' : route.confirmed ? 'MY MARK' : 'ESTIMATE'
+      const title = next ? 'NEXT · #' + route.next!.order : now ? here : ahead ? '#' + ahead.order : n.name
       labels.push({
         x,
         y,
         r,
         title,
-        color: next ? cyan : now ? gold : planned ? '#fae0aa' : '#d3bf9c',
-        priority: now ? 5 : next ? 4 : selected ? 3 : match ? 2 : planned ? 1 : 0
+        color: next || ahead ? cyan : now ? gold : planned ? '#fae0aa' : '#d3bf9c',
+        priority: next ? 5 : now ? 4 : ahead || selected ? 3 : match ? 2 : planned ? 1 : 0
       })
     }
   }
@@ -218,7 +278,7 @@ export function drawMap(
     c.font = (tag ? 'bold 11px' : '600 13px') + ' "Alegreya Sans", sans-serif'
     const width = Math.ceil(c.measureText(a.title).width) + 14
     const x = Math.round(a.x - width / 2),
-      y = Math.round(a.priority === 4 ? a.y + a.r + 10 : a.y - a.r - 29)
+      y = Math.round(a.priority === 5 ? a.y + a.r + 10 : a.y - a.r - 29)
     if (
       x < 1 ||
       x + width > w ||

@@ -2,6 +2,8 @@ import {manualSkillStep} from '@shared/skill-selection'
 import {gearChecked} from '@shared/gear-progress'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Art } from '@r/components/Art'
+import { PlayCard } from './PlayCard'
+import { boardValue } from '@r/lib/inspection'
 import { RouteCard } from '@r/components/RouteCard'
 import { resolveOverlayBuildMeta } from '@r/lib/bridge'
 import { useRates } from '@r/lib/quotes'
@@ -148,6 +150,7 @@ export function Hud() {
         {pins.map((pin) => {
           const remove = () => removePin(pin)
           const unpin = unlocked ? remove : undefined
+          if (pin.kind === 'play') return appState ? <PlayCard key={pin.id} state={appState} unpin={unpin}/> : null
           if (pin.kind === 'route') {
             const c=appState?.companion
             const {entry,variantIndex}=resolveOverlayBuildMeta(library,appState?.following,c?.guideKey,c?.variantName)
@@ -197,6 +200,7 @@ function MarketPin({pin,unpin}:{pin:Extract<Pin,{kind:'market'}>; unpin?:()=>voi
   const {data,error}=useRates(pin.league,true,pin.category)
   const {goals}=useGoals(pin.league)
   const rows=watchQuotes(pin,data)
+  const conversions=buildExaltedRatesMap(data,pin.league)
   return <section className="hud-card">
     <header className="hud-card-head"><span className="hud-card-title">★ {categories[pin.category]}</span>
     <span className="hud-card-right">{data?.status==='stale'?'Stale':'poe.ninja'}
@@ -211,7 +215,7 @@ function MarketPin({pin,unpin}:{pin:Extract<Pin,{kind:'market'}>; unpin?:()=>voi
             {goal&&<div style={{color:hit?'#a3dbc4':'var(--ink-dim)'}}>{hit?'✓ Hit · ':''}{describeGoal(goal)}</div>}
           </span>
           <b style={{marginLeft:'auto',textAlign:'right',color:hit?'#a3dbc4':'var(--bronze-sheen)'}}>
-            {Number(r.price.toPrecision(4))} {data?.unit}
+            {boardValue(r,data?.unit??'',conversions) ?? '—'}
             {r.change!=null&&<small style={{display:'block',color:r.change<0?'#de9d91':'#a3dbc4'}}>{r.change>0?'+':''}{Number(r.change.toPrecision(3))}%</small>}
           </b>
         </div>
@@ -274,7 +278,7 @@ export function JourneyPin({
 }
 
 interface HudPinCardProps {
-  pin: Exclude<Pin, { kind: 'journey' | 'market' | 'route' }>
+  pin: Exclude<Pin, { kind: 'journey' | 'market' | 'route' | 'play' }>
   entry?: LibraryEntry
   builds: HudBuildSheet[]
   loading?: boolean

@@ -12,6 +12,7 @@ import { rarityColor } from '@r/lib/bridge'
 import { parsePoe2Clipboard } from '../../../../main/poe2/clipboard-parser'
 
 export interface CraftStudioProps {
+  checkId?: string
   state: AppState
   sheet: Poe2BuildSheet | null
   catalog: ReferenceCatalog
@@ -26,7 +27,7 @@ interface ItemOption {
   item: ParsedEquipment
 }
 
-export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStudioProps) {
+export function CraftStudio({ checkId, state, sheet, catalog, league, notify }: CraftStudioProps) {
   const pricesEnabled = state.settings.inlay.prices
   const curRates = useRates(league, pricesEnabled, 'Currency')
   const omenRates = useRates(league, pricesEnabled, 'Ritual')
@@ -85,7 +86,7 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
     return list
   }, [state.recentChecks, state.character.equipped, sheet])
 
-  const [selectedId, setSelectedId] = useState<string>('')
+  const [selectedId, setSelectedId] = useState<string>(checkId ? 'recent:' + checkId : '')
   const [pasteOpen, setPasteOpen] = useState(false)
   const [pasteText, setPasteText] = useState('')
   const [pastedItem, setPastedItem] = useState<ParsedEquipment | null>(null)

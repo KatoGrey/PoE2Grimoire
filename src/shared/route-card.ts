@@ -16,18 +16,23 @@ export function nearestLandmark(c: CompanionState) {
   return !k || (n && n.stepsAway < k.stepsAway) ? n : k
 }
 
-/** Only removals of allocated nodes before or alongside the next point in this lane. */
-export function upcomingRefunds(tree: PassiveTreeViewModel, route: ReturnType<typeof passiveRoute>) {
+/** Refunds in this lane up to the next point or a proposed jump, including temporary allocations. */
+export function upcomingRefunds(
+  tree: PassiveTreeViewModel,
+  route: ReturnType<typeof passiveRoute>,
+  limit = route.next?.stepIndex ?? tree.steps.length - 1
+) {
   const names = new Map<number, string>()
-  const limit = route.next?.stepIndex ?? tree.steps.length - 1
+  const active = new Set(route.done)
   for (const step of tree.steps) {
     if (step.index > limit) break
     if (step.index <= route.step) continue
     for (const id of step.refunds ?? []) {
-      if (!route.done.has(id)) continue
+      if (!active.delete(id)) continue
       const n = route.byId.get(id)
       names.set(id, n?.name || n?.stats[0] || 'Node #' + id)
     }
+    for (const { id } of step.additions ?? []) if (route.pointById.has(id)) active.add(id)
   }
   return [...names.values()]
 }

@@ -71,6 +71,23 @@ it('shows the stage, source, refund, and hides actions in a locked HUD', () => {
   expect(markup(true)).toContain('Mark #2 taken')
   expect(markup(true)).toContain('Use level')
 })
+
+it('reviews intervening, remove-only and batched refunds without replaying earlier refunds or other lanes', () => {
+  const tree = {
+    nodes: [
+      { id: 1, name: 'First' }, { id: 2, name: 'Trial', ascendancyName: 'Trial' },
+      { id: 3, name: 'Temporary' }, { id: 4, name: 'Ward' }, { id: 5, name: 'Goal' }
+    ],
+    steps: [
+      { index: 0, additions: [{ id: 1 }, { id: 2 }] },
+      { index: 1, refunds: [1, 2] },
+      { index: 2, additions: [{ id: 3 }, { id: 4 }] },
+      { index: 3, refunds: [3], additions: [{ id: 5 }] }
+    ]
+  } as unknown as PassiveTreeViewModel
+  expect(upcomingRefunds(tree, passiveRoute(tree, 1, 0, 1), 3)).toEqual(['First', 'Temporary'])
+  expect(upcomingRefunds(tree, passiveRoute(tree, 1, 0, { id: 3, visit: 1 }), 3)).toEqual(['Temporary'])
+})
 it('distinguishes a complete path from a missing one', () => {
   const render = (companion: CompanionState) =>
     renderToStaticMarkup(h(RouteCard, { companion, variant: 0, interactive: false }))
@@ -78,4 +95,18 @@ it('distinguishes a complete path from a missing one', () => {
   expect(render({ ...c, passiveNextSteps: undefined, passivePosition: undefined })).toContain(
     'No passive route'
   )
+})
+
+it('offers review before a jump, spells out the next stat gain and keeps a locked route read-only', () => {
+  const companion = {
+    ...c, passiveNextSteps: [
+      c.passiveNextSteps![0],
+      { ...c.passiveNextSteps![1], stats: ['12% increased Armour'] }
+    ]
+  }
+  const render = (interactive: boolean) =>
+    renderToStaticMarkup(h(RouteCard, { companion, variant: 1, interactive }))
+  expect(render(true)).toContain('Review to #3')
+  expect(render(true)).toContain('12% Armour')
+  expect(render(false)).not.toContain('<button')
 })

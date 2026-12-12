@@ -73,6 +73,8 @@ export function bubblePlacement(
 export class BubbleWindow {
   readonly win: BrowserWindow
   private css = { width: 340, height: 180 }
+  private sides: import('../../shared/inspection').SideMap = {}
+  setSides(sides: import('../../shared/inspection').SideMap = {}) { this.sides = sides }
   private anchor: Point | null = null
   private source: ClipboardSource = 'ctrl-c'
   private scale = 1
@@ -145,7 +147,8 @@ export class BubbleWindow {
     this.anchor = cursor
     this.source = source
     this.layout = layout
-    const display = screen.getDisplayNearestPoint(cursor).workArea
+    const monitor = screen.getDisplayNearestPoint(cursor)
+    const display = monitor.workArea
     const visible = layout?.game && intersection(display, layout.game)
     const area = visible && visible.width >= 300 && visible.height >= 200 ? visible : display
     if (layout) this.setScale(Math.min(1.2,Math.max(.8,area.height / 1080),area.width/this.css.width,area.height/this.css.height))
@@ -159,13 +162,12 @@ export class BubbleWindow {
         x: right ? cursor.x-clearance : cursor.x, width:clearance,
         y: Math.max(area.y,cursor.y-area.height*.22),height:area.height*.5
       }
-      const b = inlayPosition(cursor,area,size,reserved,layout.avoid)
+      const b = inlayPosition(cursor,area,size,reserved,layout.avoid,this.sides[String(monitor.id)])
       p = {x:b.x,y:b.y,side:b.x+b.width/2 >= cursor.x?'right':'left'}
     }
     if (!this.win.isDestroyed()) {
       this.win.setIgnoreMouseEvents(Boolean(layout?.title))
       const b = { x: p.x, y: p.y, ...size }
-      this.win.setBounds(b)
       this.win.setBounds(b)
       if (!this.win.isVisible()) this.win.showInactive()
       this.win.setAlwaysOnTop(true, 'screen-saver')

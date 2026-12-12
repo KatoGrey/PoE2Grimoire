@@ -1,3 +1,4 @@
+import { Calibration } from '@r/components/Calibration'
 import { BackupPanel } from '@r/components/BackupPanel'
 import { useEffect, useState } from 'react'
 import { ShortcutSettings } from '@r/components/ShortcutSettings'
@@ -53,8 +54,6 @@ export function Settings({ state, onClose }: SettingsProps) {
   const { settings, ee2, displays, gameData, hotkeyErrors, appVersion } = state
   const [tab, setTab] = useState<SettingsTab>('inlay')
   const { inlay }=settings
-  const [bindError,setBindError]=useState(false)
-  const stream=state.game.cloud
   const updateInlay=(change: Partial<typeof inlay>)=>patch({inlay:{...inlay,...change}})
   const [syncingEe2, setSyncingEe2] = useState(false)
   const [refreshingData, setRefreshingData] = useState(false)
@@ -149,6 +148,7 @@ export function Settings({ state, onClose }: SettingsProps) {
 
         <div className="settings-body">
           {tab==='inlay' && <>
+            <Calibration state={state} patch={patch}/>
             <section className="settings-section">
               <div className="setting-row">
                 <div className="settings-section-title">Smart Hover · OCR Tooltip Reader</div>
@@ -187,27 +187,7 @@ export function Settings({ state, onClose }: SettingsProps) {
                 <Toggle label="Adaptive placement" checked={inlay.adaptive} onChange={adaptive=>updateInlay({adaptive})}/>
               </div>
             </section>
-            <section className="settings-section">
-              <div className="setting-row"><div className="settings-section-title">GeForce NOW · Windows</div>
-                <Toggle label="GeForce NOW" checked={!!settings.geForceNow} onChange={geForceNow=>{setBindError(false);patch({geForceNow})}}/>
-              </div>
-              <div className="setting-hint">Track the GeForce NOW streaming window for Smart Hover, OCR build intelligence, and prices. Change level manually and use Planner → GeForce NOW to export. Local game logs pause in this mode.</div>
-              <div className="setting-row">
-                <div className="setting-row-copy">
-                  <span className="setting-label">GeForce NOW in Browser (Chrome / Edge / Brave / Opera / Firefox)</span>
-                  <span className="setting-hint">Opt in to link a play.geforcenow.com browser tab. Requires clicking Link this PoE 2 session for that exact window — switching tabs revokes capture immediately.</span>
-                </div>
-                <Toggle label="GeForce NOW in Browser" checked={!!settings.geForceNowBrowser} onChange={geForceNowBrowser=>{setBindError(false);patch({geForceNowBrowser,...(geForceNowBrowser?{geForceNow:true}:{})})}}/>
-              </div>
-              {settings.geForceNow&&<>
-                <div className="setting-row">
-                  <span className="pill">{stream==='candidate'?'Confirm this stream':stream==='bound'?'Session linked':stream==='detected'?'PoE 2 detected':'Waiting for stream'}</span>
-                  {(stream==='candidate'||stream==='bound')&&<button type="button" className="btn btn-sm" onClick={()=>void poe2.invoke('cloud:bind',stream==='candidate').then(ok=>setBindError(!ok))}>{stream==='candidate'?'Link this PoE 2 session':'Unlink session'}</button>}
-                </div>
-                {stream==='candidate'&&<div className="setting-hint">Confirm only if the window you just focused is your active PoE 2 GeForce NOW session. Unlink before switching games.</div>}
-                {(!stream||bindError)&&<div className="setting-hint">Focus the PoE 2 stream in the GeForce NOW Windows app{settings.geForceNowBrowser?' or your play.geforcenow.com browser tab':''}, then return here within a minute.</div>}
-              </>}
-            </section>
+
             <section className="settings-section">
               <div className="setting-row"><div className="settings-section-title">Built-in prices</div>
                 <Toggle label="Built-in prices" checked={inlay.prices} onChange={prices=>updateInlay({prices})}/>
@@ -223,6 +203,19 @@ export function Settings({ state, onClose }: SettingsProps) {
           {/* ---------------- Appearance & Layout ---------------- */}
           {tab === 'appearance' && (
             <>
+              <section className="settings-section">
+                <div className="settings-section-title">Reading comfort</div>
+                <div className="ex-options" role="group" aria-label="Workspace size">
+                  {[0.9,1,1.2].map((uiScale,i)=><button key={i} aria-pressed={settings.uiScale===uiScale} onClick={()=>patch({uiScale})}>
+                    {['Compact','Comfortable','Large text'][i]} · {Math.round(uiScale*100)}%
+                  </button>)}
+                </div>
+                <div className="setting-row">
+                  <span className="setting-label">Blue and amber status colors</span>
+                  <Toggle label="Blue and amber status colors" checked={!!settings.colorAid} onChange={colorAid=>patch({colorAid})}/>
+                </div>
+                <div className="setting-hint">Distinguish gains from losses using cool and warm colors. Item rarity and gem colors stay the same.</div>
+              </section>
               <section className="settings-section">
                 <div className="settings-section-title">Wraeclast Accent Theme</div>
                 <div className="setting-hint">

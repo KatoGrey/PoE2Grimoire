@@ -9,8 +9,11 @@ import type { Poe2BuildSheet } from '@shared/poe2-types'
 import { useRates } from '@r/lib/quotes'
 import { useListingTime } from '@r/components/ListingAppraisal'
 import { PlannerButton } from '@r/components/Planner'
+import { MyExile } from '@r/components/MyExile'
 import { Progression } from '@r/components/Progression'
-import { checkDetails, currentMarketData, currentQuote } from '@shared/trade'
+import { buildExaltedRatesMap } from '@shared/session-loot'
+import { boardValue, inspectionQuote } from '@r/lib/inspection'
+import { checkDetails, currentMarketData } from '@shared/trade'
 import { observed } from '@shared/economy'
 import { formatElapsed } from '@shared/journey'
 import { useZoneTip } from '@r/lib/rewards'
@@ -96,6 +99,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   const j = state.settings.geForceNow ? undefined : state.journey
   const stream = showStreamPrices(state)
   const { key, entry, variant, doc } = useCurrentSheet(state)
+  const [focusRequest,focusProgression]=useState<{kind:'stage'|'level'}>()
   const step = c.skillStep
   const groups = (step?.groups ?? []).map((g, i) => ({ g, i })).filter(({ g }) => g.enabled !== false)
   const league = priceLeague(state)
@@ -154,9 +158,12 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
     'Orb of Alchemy',
     'Exalted Orb'
   ]
+  const playPin = { kind:'play', id:'live-play' } as const
+  const playing = state.pins.some(p => samePin(p, playPin))
+  const conversions = buildExaltedRatesMap(rates,league,quoteTime)
   const topRates = available && !expired
     ? rates.rows
-        .filter((r) => priorities.includes(r.name) && observed(r))
+        .filter((r) => priorities.includes(r.name) && observed(r) && boardValue(r,rates.unit,conversions))
         .sort((a, b) => priorities.indexOf(a.name) - priorities.indexOf(b.name))
         .slice(0, 4)
     : []
@@ -169,17 +176,20 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
             <i /> {entry?.className || character.className || 'Exile'}{' '}
             {entry?.ascendancy && ' / ' + entry.ascendancy} <em /> Level {character.level}
           </div>
-          <h1>{entry?.customName || c.buildTitle || entry?.title || 'Your journey through Wraeclast'}</h1>
+          <h1 title={entry?.customName || c.buildTitle || entry?.title}>{entry?.customName || c.buildTitle || entry?.title || 'Your journey through Wraeclast'}</h1>
           <div className="gr-sub">{[c.variantName, step?.name, league].filter(Boolean).join('    ·    ')}</div>
           <div className="gr-hero-actions">
-            <button className="gr-primary" onClick={() => open('skills')}>
-              <Sigil name="build" />
-              {key ? 'View build' : 'Add a build'}
-            </button>
+            {key || playing ? (
+              <button className="gr-primary" aria-pressed={playing} onClick={() => void toggleHudPin(state,playPin)}
+                title="Keep the next action and passive visible while playing">
+                <Sigil name="pin"/>{playing ? 'Unpin play HUD' : 'Pin play HUD'}
+              </button>
+            ) : <button className="gr-primary" onClick={() => go('library')}><Sigil name="build"/>Add a build</button>}
             <button onClick={() => (key ? open('tree') : go('browse'))}>
               <Sigil name="tree" />
               {key ? 'Passive tree' : 'Browse Maxroll'}
             </button>
+            <button onClick={() => go('trade')}><Sigil name="trade"/>Trade</button>
             {(key || state.settings.geForceNow) && (
               <PlannerButton
                 buildKey={key}
@@ -190,8 +200,17 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
             )}
           </div>
         </section>
+        <MyExile key={JSON.stringify([character.name,character.league,key,variant])} state={state} now={now}
+          rates={rates} targets={targets} reward={reward} variant={variant} next={doc?.skillSteps[c.stepIndex+1]}
+          act={to=>{
+            if(to==='level' || to==='stage') {
+              if(doc && entry) focusProgression({kind:to})
+              else go('journey')
+            } else if(to==='journey') go('journey')
+            else open(to)
+          }}/>
         {doc && entry && (
-          <Progression
+          <Progression focusRequest={focusRequest}
             state={state.settings.geForceNow ? { ...state, journey: undefined } : state}
             sheet={doc}
             entry={entry}
@@ -207,25 +226,10 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
               </header>
               {step && groups.length > 0 ? (
                 <>
-                  <div className="gr-step">
-                    <button
-                      aria-label="Previous step"
-                      disabled={!c.stepIndex}
-                      onClick={() => void poe2.invoke('companion:setStep', c.stepIndex - 1)}
-                    >
-                      ‹
-                    </button>
+                  <div className="gr-step ex-stage">
                     <b>{step.name}</b>
-                    <span>
-                      {done} / {sockets.length} linked
-                    </span>
-                    <button
-                      aria-label="Next step"
-                      disabled={c.stepIndex + 1 >= c.totalSteps}
-                      onClick={() => void poe2.invoke('companion:setStep', c.stepIndex + 1)}
-                    >
-                      ›
-                    </button>
+                    <span>{done} / {sockets.length} links checked</span>
+                    {doc && <button aria-label="Preview stage changes" onClick={()=>focusProgression({kind:'stage'})}>Preview ›</button>}
                   </div>
                   <div className="gr-meter">
                     <span style={{ width: (100 * done) / Math.max(1, sockets.length) + '%' }} />
@@ -399,7 +403,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                         {r.icon && <Art icon={r.icon} name={r.name} gear size={24} />} {r.name}
                       </span>
                       <b>
-                        {Number(r.price.toPrecision(4))} {rates?.unit}
+                        {boardValue(r,rates?.unit??'',conversions)}
                       </b>
                     </div>
                   ))
@@ -450,7 +454,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                 <>
                   {recent.map((item) => {
                     const d = checkDetails(item)
-                    const q = prices ? currentQuote(item.price, league, quoteTime) : null
+                    const q = prices ? inspectionQuote(item.price, league, quoteTime, d.name) : null
                     const previousLeague = item.price?.league && item.price.league !== league
                     return (
                       <button

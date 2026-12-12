@@ -188,6 +188,25 @@ class TooltipReader {
         Console.OutputEncoding = new UTF8Encoding(false);
         engine = OcrEngine.TryCreateFromLanguage(new Language("en-US")) ?? OcrEngine.TryCreateFromUserProfileLanguages();
         if(engine == null) return 2;
+        // A local readability check, using a generated frame only. Never enter the capture loop for a test.
+        if(args.Length == 1 && (args[0] == "--sample-1080" || args[0] == "--sample-1440")) {
+            int height = args[0] == "--sample-1440" ? 1440 : 1080;
+            int width = height*16/9;
+            using(var image = new Bitmap(width,height))
+            using(var compressed = new System.IO.MemoryStream()) {
+                using(var g = Graphics.FromImage(image))
+                using(var font = new Font("Georgia",height / 54,FontStyle.Bold,GraphicsUnit.Pixel)) {
+                    g.Clear(Color.FromArgb(18,17,20));
+                    g.DrawString("DIVINE ORB",font,Brushes.Gold,width/5,height/3);
+                    g.DrawString("VIPER STRIKE",font,Brushes.White,width*2/3,height*2/3);
+                }
+                image.Save(compressed,ImageFormat.Jpeg);
+                compressed.Position = 0;
+                using(var decoded = new Bitmap(compressed))
+                using(var data = new Bitmap(decoded)) Console.WriteLine(ProcessFrame(data,Point.Empty,true));
+            }
+            return 0;
+        }
         if(args.Length == 1 && (args[0] == "--self-test" || args[0] == "--self-test-viewport")) {
             bool viewport = args[0] == "--self-test-viewport";
             using(var image = viewport ? new Bitmap(5120,1440) : new Bitmap(700,120)) {

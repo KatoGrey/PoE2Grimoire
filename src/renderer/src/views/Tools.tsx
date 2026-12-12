@@ -31,7 +31,7 @@ const EMPTY_CATALOG: ReferenceCatalog = {
   omens: []
 }
 
-export function Tools({ state }: { state: AppState }) {
+export function Tools({ state, checkId }: { state: AppState; checkId?: string }) {
   const [section, setSection] = useState<ToolSection>('craft')
   const [catalog, setCatalog] = useState<ReferenceCatalog | null>(null)
   const [status, setStatus] = useState('')
@@ -178,6 +178,7 @@ export function Tools({ state }: { state: AppState }) {
           <>
             {section === 'craft' && (
               <CraftStudio
+                checkId={checkId}
                 state={state}
                 sheet={sheet}
                 catalog={activeCatalog}

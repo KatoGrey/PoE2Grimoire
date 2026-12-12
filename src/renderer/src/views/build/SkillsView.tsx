@@ -1,12 +1,15 @@
-import {useBuildFocus} from '@r/lib/build-focus'
-import { useMemo, useState,useRef,useEffect } from 'react'
-import type { Poe2BuildSheet, SkillGroup } from '@shared/poe2-types'
+import { useBuildFocus } from '@r/lib/build-focus'
+import { useMemo, useState, useRef, useEffect } from 'react'
+import type { Poe2BuildSheet } from '@shared/poe2-types'
 import type { Character, LibraryEntry } from '@shared/types'
+import { validManualStep } from '@shared/skill-selection'
 import { GemBadge } from '@r/components/GemBadge'
+import { GemShoppingList, SocketControls, StageChanges } from '@r/components/SkillPlanning'
+import { planSkillGems, previewStage, type PlannedGem } from '@r/lib/skill-plan'
+import { useSocketLimits } from '@r/lib/skill-preferences'
 import {
   countSupportOccurrencesInStep,
   detectStepDuplicateSupports,
-  isGemChecked,
   isGemlingAscendancy,
   poe2,
   selectSkillStepIndexForLevel,
@@ -62,15 +65,9 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
     [steps, character.level]
   )
 
-  const currentStepIndex = useMemo(() => {
-    if (steps.length === 0) return -1
-    if (entry.skillStep !== undefined && entry.skillStep >= 0 && entry.skillStep < steps.length) {
-      return entry.skillStep
-    }
-    return autoStepIndex
-  }, [steps.length, entry.skillStep, autoStepIndex])
-
-  const [preview,setPreview]=useState<{step:number;group:number}>()
+  const manual = validManualStep(entry, sheet.variantIndex, steps.length)
+  const currentStepIndex = manual ?? autoStepIndex
+  const [preview, setPreview] = useState<{ step: number; group?: number }>()
   const groupCard=useRef<HTMLDivElement>(null)
   useEffect(()=>{setPreview(undefined)},[entry.key,sheet.variantIndex,currentStepIndex])
   useBuildFocus('gem',entry.key,sheet.variantIndex,({id})=>{
@@ -81,8 +78,10 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
   useEffect(()=>{
     if(preview)groupCard.current?.scrollIntoView({block:'nearest'})
   },[preview])
-  const activeStepIndex = preview?.step??currentStepIndex
-  const activeStep = activeStepIndex >= 0 ? steps[activeStepIndex] : undefined
+  const view = previewStage(steps[currentStepIndex], currentStepIndex, steps, preview?.step)
+  const { step: activeStep, index: activeStepIndex, preview: readOnly } = view
+  const { limits, setLimit } = useSocketLimits(entry.key, sheet.variantIndex, activeStep)
+  const plan = planSkillGems(activeStep, sheet.variantIndex, entry.checkedGems, limits, character.level)
   const isGemling = isGemlingAscendancy(sheet.ascendancy)
 
   const duplicates = useMemo(
@@ -96,21 +95,17 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
   const overSpirit = spiritReserved > spiritBudget
   const spiritPct = spiritBudget > 0 ? Math.min(100, Math.round((spiritReserved / spiritBudget) * 100)) : overSpirit ? 100 : 0
 
-  const selectStep = (idx: number): void => {
+  const selectStep = (idx: number | null): void => {
     setPreview(undefined)
     void poe2.invoke('library:skillStep', entry.key, idx,sheet.variantIndex)
   }
 
-  const handleToggleGem = (
-    group: SkillGroup,
-    groupIndex: number,
-    gemId: string,
-    nextChecked: boolean,
-    isSupport: boolean
-  ): void => {
-    if (!activeStep) return
-    const perGroup =
-      isSupport && countSupportOccurrencesInStep(activeStep, gemId) > 1
+  const handleToggleGem = (item: PlannedGem): void => {
+    if (!activeStep || readOnly) return
+    const { groupIndex, gem, socket, checked } = item
+    const group = activeStep.groups[groupIndex]
+    if (group.enabled === false) return
+    const perGroup = socket !== undefined && countSupportOccurrencesInStep(activeStep, gem.id) > 1
     toggleGroupGemCheckedSynced(
       entry.key,
       entry.checkedGems,
@@ -120,20 +115,15 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
         stepIndex: activeStep.index,
         groupIndex,
         groupId: group.id,
-        gemId
+        gemId: gem.id
       },
-      nextChecked,
+      !checked,
       perGroup
     )
   }
 
   return (
     <div className="skills-view">
-      {preview&&preview.step!==currentStepIndex&&<div className="search-preview">
-        Preview · {activeStep?.name}
-        <button className="btn btn-sm" onClick={()=>setPreview(undefined)}>Return to {steps[currentStepIndex]?.name||'current step'}</button>
-        <button className="btn btn-sm" onClick={()=>selectStep(preview.step)}>Use this step</button>
-      </div>}
       {/* Leveling Step Selector + Live Companion Launcher */}
       <div className="skills-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 200 }}>
@@ -141,8 +131,8 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
             <select
               className="field-select"
               value={activeStepIndex}
-              onChange={(e) => selectStep(Number(e.target.value))}
-              aria-label="Leveling Skill Step"
+              onChange={(e) => setPreview({ step: Number(e.target.value) })}
+              aria-label="Preview skill stage"
             >
               {steps.map((s, idx) => (
                 <option key={s.index} value={idx}>
@@ -152,13 +142,14 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
               ))}
             </select>
           ) : (
-            <div className="step-pills" role="tablist" aria-label="Skill Leveling Steps">
+            <div className="step-pills" role="group" aria-label="Preview skill stage">
               {steps.map((s, idx) => (
                 <button
                   key={s.index}
                   type="button"
                   className={`variant-pill ${idx === activeStepIndex ? 'active' : ''}`}
-                  onClick={() => selectStep(idx)}
+                  aria-pressed={idx === activeStepIndex}
+                  onClick={() => setPreview({ step: idx })}
                 >
                   {s.name}
                   {s.minLevel !== undefined ? ` · Lv ${s.minLevel}` : ''}
@@ -167,14 +158,14 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
             </div>
           )}
 
-          {steps.length > 1 && entry.skillStep!==undefined && (
+          {steps.length > 1 && (manual !== undefined || readOnly) && (
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => void poe2.invoke('library:skillStep',entry.key,null,sheet.variantIndex)}
+              onClick={() => selectStep(null)}
               title={`Jump to recommended step for Level ${character.level}`}
             >
-              Follow Lv {character.level}
+              Follow my level
             </button>
           )}
         </div>
@@ -189,6 +180,15 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
         </button>
       </div>
 
+      {readOnly && <>
+        <div className="search-preview">
+          <span>Preview · {activeStep?.name} · Read-only</span>
+          <button className="btn btn-sm" onClick={() => setPreview(undefined)}>Back to {view.active?.name}</button>
+          <button className="btn btn-sm btn-primary" onClick={() => selectStep(activeStepIndex)}>Switch to stage</button>
+        </div>
+        <StageChanges changes={view.changes} />
+      </>}
+
       {/* Spirit Reservation Meter */}
       <div className={`spirit-meter ${overSpirit ? 'over' : ''}`}>
         <div className="spirit-meter-top">
@@ -202,7 +202,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
         <div className="spirit-meter-track">
           <div className="spirit-meter-fill" style={{ width: `${spiritPct}%` }} />
         </div>
-        <SpiritCapacity spirit={character.spirit} planned={sheet.spiritBudget.total} />
+        {!readOnly && <SpiritCapacity spirit={character.spirit} planned={sheet.spiritBudget.total} />}
       </div>
 
       {/* Duplicate Support Warning Banner */}
@@ -220,6 +220,13 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
         </div>
       )}
 
+      {activeStep && activeStep.groups.some(group => group.enabled !== false) && (
+        <details className="skill-shopping-wrap">
+          <summary>Missing gems · {plan.now.length} now · {plan.later.length} later</summary>
+          <GemShoppingList plan={plan} acquire={readOnly ? undefined : handleToggleGem} />
+        </details>
+      )}
+
       {/* Linked Skill Groups */}
       {!activeStep || activeStep.groups.length === 0 ? (
         <div className="empty-state">
@@ -233,13 +240,8 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {activeStep.groups.map((group, groupIndex) => {
-            const activeChecked = isGemChecked(entry.checkedGems, {
-              variantIndex: sheet.variantIndex,
-              stepIndex: activeStep.index,
-              groupIndex,
-              groupId: group.id,
-              gemId: group.active.id
-            })
+            const { active, supports, next, upgrade } = plan.groups[groupIndex]
+            const editable = !readOnly && group.enabled !== false
 
             const groupSpirit =
               (group.active.spiritCost ?? 0) +
@@ -261,7 +263,7 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
                     flexWrap: 'wrap'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                     <span className="pill" style={{ textTransform: 'uppercase', fontSize: '0.7em' }}>
                       {group.active.kind === 'spirit'
                         ? 'Spirit Skill'
@@ -276,18 +278,18 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
                     )}
                     {group.enabled === false && <span className="pill">Disabled</span>}
                   </div>
-                  <span style={{ fontSize: '0.74em', color: 'var(--ink-muted)' }} className="num">
-                    {group.supports.length} / {Math.max(group.sockets ?? 5, group.supports.length)} Support Sockets
-                  </span>
+                  {supports.length > 0 && group.enabled !== false && <SocketControls
+                    name={group.active.name} limit={limits[groupIndex]}
+                    setLimit={editable ? n => setLimit(groupIndex, n) : undefined} />}
                 </div>
 
                 <div className="skill-chain-row">
                   <GemBadge
                     gem={group.active}
                     size="lg"
-                    checked={activeChecked}
+                    checked={active.checked}
                     showSpirit
-                    onToggle={(next) => handleToggleGem(group, groupIndex, group.active.id, next, false)}
+                    onToggle={editable ? () => handleToggleGem(active) : undefined}
                   />
 
                   {group.supports.length > 0 && (
@@ -296,19 +298,14 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
                         ━━━
                       </span>
                       <div className="skill-chain-supports">
-                        {group.supports.map((sup, supIdx) => {
-                          const supChecked = isGemChecked(entry.checkedGems, {
-                            variantIndex: sheet.variantIndex,
-                            stepIndex: activeStep.index,
-                            groupIndex,
-                            groupId: group.id,
-                            gemId: sup.id
-                          })
+                        {supports.map((item, supIdx) => {
+                          const sup = item.gem
                           const dupRec = duplicates[sup.id.trim().toLowerCase()]
                           return (
                             <div
                               key={`${sup.id}-${supIdx}`}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                              data-later={item.needsSocket || item.needsLevel}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}
                             >
                               {supIdx > 0 && (
                                 <span className="skill-chain-link" aria-hidden="true">
@@ -319,10 +316,10 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
                                 gem={sup}
                                 size="sm"
                                 socketIndex={supIdx + 1}
-                                checked={supChecked}
+                                checked={item.checked}
                                 duplicate={Boolean(dupRec)}
                                 duplicateSkills={dupRec?.skills}
-                                onToggle={(next) => handleToggleGem(group, groupIndex, sup.id, next, true)}
+                                onToggle={editable ? () => handleToggleGem(item) : undefined}
                               />
                             </div>
                           )
@@ -332,6 +329,10 @@ export function SkillsView({ entry, sheet, character }: SkillsViewProps) {
                   )}
                 </div>
 
+                {(next || upgrade) && <div className="skill-recommendations">
+                  {next && <span>Next support · #{next.socket} {next.gem.name}</span>}
+                  {upgrade && <span>Next socket · #{upgrade.socket} {upgrade.gem.name}</span>}
+                </div>}
                 {group.note && (
                   <div style={{ fontSize: '0.82em', color: 'var(--ink-dim)', paddingLeft: 4 }}>
                     Note: {group.note}

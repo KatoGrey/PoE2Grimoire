@@ -2093,3 +2093,14 @@ html.overlay-page #root {
   color: var(--bronze-sheen);
   letter-spacing: 0.02em;
 }
+
+.hud-play .hud-play-row {
+  width:100%; background:none; border:0; color:var(--ink); font:inherit;
+  display:grid; gap:3px; text-align:left; padding:7px 10px; overflow-wrap:anywhere;
+  line-height:1.22; -webkit-app-region:no-drag;
+}
+.hud-play-row + .hud-play-row {border-top:1px solid #cab39335}
+.hud-play-row strong {color:var(--accent-bright);font-weight:600}
+.hud-play-row small {color:#d4caba;font-size:.88em}
+.hud-play button.hud-play-row {cursor:pointer}
+.hud-play button.hud-play-row:is(:hover,:focus-visible) {background:var(--accent-bg)}

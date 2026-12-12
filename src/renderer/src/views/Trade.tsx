@@ -9,6 +9,7 @@ import { GearComparison } from '@r/hud/GearComparison'
 import { verdictForSlot } from '@shared/gear-comparison'
 import { gearChecked } from '@shared/gear-progress'
 import { PricePanel } from '@r/components/PricePanel'
+import { canPlanCraft, inspectGear, inspectionQuote } from '@r/lib/inspection'
 import { useRates } from '@r/lib/quotes'
 import { priceLeague, showStreamPrices, StreamPriceHelp } from './Home'
 import { formatRelativeTime, poe2, resolveOverlayBuildMeta } from '@r/lib/bridge'
@@ -20,7 +21,6 @@ import {
   gearPlan,
   loadTargets,
   officialSearch,
-  currentQuote,
   statSearch,
   tradePage,
   type CheckFilter,
@@ -116,12 +116,14 @@ function JournalEntry({
   check,
   actions,
   first,
+  focused,
   prices,
   history
 }: {
   check: BubblePayload
   actions: Actions
   first: boolean
+  focused: boolean
   prices: boolean
   history: BubblePayload[]
 }) {
@@ -129,8 +131,9 @@ function JournalEntry({
   const [started, setStarted] = useState(first)
   const [slot, setSlot] = useState<GearSlotKey>()
   const league = check.price?.league || actions.league
-  const { data } = useRates(league, prices && expanded)
-  const currencySnapshot = prices && expanded ? data : undefined
+  const current = prices && expanded && league === actions.league
+  const { data } = useRates(league, current)
+  const currencySnapshot = current ? data : undefined
   const d = checkDetails(
     check.kind === 'equipment' && slot ? { ...check, verdict: verdictForSlot(check.verdict, slot) } : check
   )
@@ -139,9 +142,15 @@ function JournalEntry({
   const source = pasted ? 'Pasted' : actions.stream ? 'Local check' : copySource
   const price = check.price
   const now = useListingTime(prices ? [price?.fetched] : [])
-  const quote = prices ? currentQuote(price, actions.league, now) : null
+  const quote = prices ? inspectionQuote(price, actions.league, now, d.name) : null
   const ask = copiedAsk(price?.asking)
   const total = quote && range(quote.totalLow, quote.totalHigh, quote.unit)
+  const item = check.kind === 'equipment' ? check.verdict.item :
+    check.copied?.kind === 'equipment' ? check.copied : undefined
+  const badge = check.kind === 'equipment' ? inspectGear(verdictForSlot(check.verdict, slot)).badge : d.badge
+  const market = price && (
+    <PricePanel price={price} itemName={d.name} enabled={prices} league={actions.league} pasted={pasted} stream={actions.stream} />
+  )
   const raw =
     check.kind === 'equipment'
       ? check.verdict.item.raw
@@ -169,28 +178,45 @@ function JournalEntry({
             {source} · {formatRelativeTime(check.at)} · {league}
           </small>
         </span>
-        <span className="tr-flag" data-result={d.badge}>
-          {d.badge}
-          {ask ? <strong>Ask · {ask}</strong> : total && <strong>{total}</strong>}
+        <span className="tr-flag" data-result={badge}>
+          {badge}
+          {ask ? <strong>Ask · {ask}</strong> : total && <strong>Est. · {total}</strong>}
         </span>
       </summary>
       <div className="tr-detail">
-        <strong>{d.headline}</strong>
-        {d.advice.map((line, i) => (
-          <div key={i}>{line}</div>
-        ))}
         {league !== actions.league && (
           <div className="tr-league-note">
             Checked in {league}. The current league is {actions.league}.
           </div>
         )}
-        {price && <PricePanel price={price} pasted={pasted} />}
-        {started && check.kind === 'equipment' && (
-          <GearComparison verdict={check.verdict} slot={slot} onSlotChange={setSlot} />
+        {started && (check.kind === 'equipment' ? (
+          <>
+            <div className="inspect-meta">
+              <span>{check.verdict.item.rarity}</span>
+              <span>{check.verdict.item.baseType}</span>
+              {check.verdict.item.ilvl && <span>iLvl {check.verdict.item.ilvl}</span>}
+              {check.verdict.item.weaponDps && <span>{check.verdict.item.weaponDps.total} DPS</span>}
+            </div>
+            <GearComparison verdict={check.verdict} slot={slot} onSlotChange={setSlot}>
+              {market}
+            </GearComparison>
+          </>
+        ) : (
+          <>
+            <strong>{d.headline}</strong>
+            {d.advice.map((line, i) => <div key={i}>{line}</div>)}
+            {market}
+          </>
+        ))}
+        <SearchActions term={d.term} actions={actions} notes={notes} league={price?.league} />
+        {item && canPlanCraft(item) && (
+          <button type="button" className="btn btn-sm" onClick={() => void poe2.invoke('checks:craft', check.id)}>
+            Craft Studio
+          </button>
         )}
         {started && (
           <Comparables
-            expanded
+            expanded={focused}
             history={history}
             check={check}
             league={league}
@@ -216,7 +242,6 @@ function JournalEntry({
             ))}
           </div>
         )}
-        <SearchActions term={d.term} actions={actions} notes={notes} league={price?.league} />
         {raw && (
           <button className="btn btn-ghost btn-sm" onClick={() => actions.copy(raw)}>
             Copy original item text
@@ -346,6 +371,7 @@ function Journal({
                 key={check.id}
                 check={check}
                 first={!i}
+                focused={check.id === focus}
                 actions={actions}
                 prices={state.settings.inlay.prices}
                 history={checks}

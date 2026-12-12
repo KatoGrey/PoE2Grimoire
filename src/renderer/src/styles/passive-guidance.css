@@ -1,0 +1,57 @@
+.pg-review,
+.pg-warning {
+  color: #ffcc9d;
+  overflow-wrap: anywhere;
+}
+.pg-review {
+  flex: none;
+  width: 100%;
+  font-size: 1em;
+  line-height: 1.25;
+  padding: 9px 11px;
+  border-block: 1px solid #ac7447;
+  background: #241b16f5;
+}
+.pg-affected {
+  margin: 5px 0;
+  max-height: 6em;
+  overflow: auto;
+  scrollbar-width: thin;
+  color: #e5dbca;
+}
+.pg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pg-review .pg-actions button {
+  font: inherit;
+  border-radius: 2px;
+  border: 1px solid #89684a;
+  background: #17161b;
+  color: #ead9b9;
+  padding: 5px 8px;
+}
+.pg-review .pg-actions button:last-child {
+  color: #ffe8bd;
+  background: #4a3222;
+}
+.pg-review .pg-actions button:is(:hover, :focus-visible) {
+  color: white;
+  border-color: #ffcd93;
+}
+.pg-stat,
+.pg-cue {
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  color: #e4d6bf;
+  font-size: .95em;
+}
+.pg-stat span,
+.pg-cue b {
+  color: #89e1d2;
+  font-weight: 600;
+}
+.pg-other {
+  color: #d1bba3;
+}

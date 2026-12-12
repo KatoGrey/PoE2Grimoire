@@ -2,7 +2,7 @@
 
 A Windows companion for Path of Exile 2. Follow a Maxroll guide, a Path of Building 2 build or a native PoE 2 plan. See your next passive, check support sockets and compare a drop without leaving the game.
 
-[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.6.0 release notes](docs/releases/v0.6.0.md) · [Build from source](#building--testing-from-source)
+[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.7.0 release notes](docs/releases/v0.7.0.md) · [Build from source](#building--testing-from-source)
 
 <p align="center">
   <img src="docs/screenshots/route.png" width="31%" alt="A pinned map marking the current and next passive">
@@ -16,11 +16,25 @@ In the GitHub release assets, choose the **Windows ZIP** for the installer and o
 
 Press **F6** to open the dock, **Ctrl+F6** for fullscreen and **Shift+F6** for search. Use **G** and **P** beside the in-game panels. Copy an item with **Ctrl+C** or use **Ctrl+D** with Exiled Exchange 2.
 
-### New in 0.6.0
+### New in 0.7.0
+
+1. On **Home → My Exile**, choose **Pin play HUD**. Your next action and next passive stay visible with the panel closed. **F7** hides the pins. Optional character totals inform gear warnings.
+2. In **G**, select a skill and set **Your sockets**. Open **Missing** to see what fits now, what needs another socket or level and which cuts are known. Arrows preview another stage. **Switch to stage** commits it and **Follow my level** returns to automatic selection.
+3. In **P**, use **Enlarge** for the map. Follow the direction and next stat, mark your progress or undo the last change. Check point and refund changes before jumping ahead.
+4. On **Ctrl+C**, compare an item to your saved slot, inspect the evidence and open that same item in Craft Studio. Stack prices show separate index, completed exchange and asking-price evidence when available.
+5. In **Settings → Hover**, choose the local game or either GeForce NOW client. Test recognition locally, pick a side per display and adjust the stream delay. **Settings → Layout** includes three text sizes and blue and amber status colors.
+
+<p align="center">
+  <img src="docs/screenshots/stage-preview.png" width="27%" alt="Skills showing a read-only preview of Act 3 while following Act 2">
+  <img src="docs/screenshots/navigate.png" width="36%" alt="Passive map with the next path, stat and notable">
+  <img src="docs/screenshots/price-evidence.png" width="34%" alt="A four-orb stack with a separate player ask, index price and recent exchange trades">
+</p>
+
+### Also available since 0.6.0
 
 - **Import PoB2** in Library accepts compressed codes, pasted XML and local builds. Check the import warnings for unsupported fields. The app does not recreate PoB’s damage calculations.
 - **Passive Tree → Stats** compares supported direct bonuses between your saved or estimated allocation and the plan. Switch weapon sets to see their separate contributions.
-- **Journey → Session Loot & Pace** tracks deliberately logged drops, missing valuations and Exalted Orbs per hour. Sessions are scoped to league and saved character name. Time includes breaks.
+- **Home → Journey → Session Loot & Pace** tracks deliberately logged drops, missing valuations and Exalted Orbs per hour. Sessions are scoped to league and saved character name. Time includes breaks.
 - **Library → Share** saves a single build for a friend. Select the second export option to include personal notes and progress. Importing an existing plan preserves your local copy.
 
 Keep experimental hands-free reading disabled during live play. Use **Shift+F8** for a single manual inspection. See [GGG’s developer guidelines](https://www.pathofexile.com/developer/docs).
@@ -191,7 +205,7 @@ npm run dist
 npm run share
 ```
 
-The share script checks the packaged version and native resources, then verifies every file in the ZIP. See the [offline field guide](docs/start-here.html), [verification report](docs/verification-0.6.0.md) and [release workflow](docs/releasing.md).
+The share script checks the packaged version and native resources, then verifies every file in the ZIP. See the [offline field guide](docs/start-here.html), [verification report](docs/verification-0.7.0.md) and [release workflow](docs/releasing.md).
 
 ### Project Layout
 

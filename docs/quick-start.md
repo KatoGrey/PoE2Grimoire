@@ -4,18 +4,25 @@ PoE2Grimoire is an independent companion for Path of Exile 2. This product isn't
 
 ## Your first five minutes
 
-1. Install on a 64-bit Windows 10 or 11 PC. This private build is unsigned. Use a copy from someone you trust and compare the installer’s SHA-256 with the supplied checksum.
+1. Install on a 64-bit Windows 10 or 11 PC. This community build is unsigned. Use a copy from someone you trust and compare the installer’s SHA-256 with the supplied checksum.
 2. Start **PoE2Grimoire** from Start. Look for its tray icon. Use windowed or borderless fullscreen in PoE 2. Press **F6** for the dock or **Ctrl+F6** for fullscreen. Choose your client, display and league in Setup. To return later, press **Shift+F6** and search for **Setup**.
 3. In **Library**, paste a Maxroll PoE 2 guide URL or short planner ID. If a guide has several builds, open its embedded planner. Choose a profile and use **Follow in Grimoire**. Already have a plan? Use **Build code / file** to preview a local `.build` or paste native JSON.
-4. Set your level in **Home** and choose **Match my level**. Manual choices are remembered per profile. In **Build → Skills**, select **Set current Spirit** and enter your total including gear, before reservation. A tilde marks an estimate. Update the saved total after gear or campaign changes.
+4. Set your level in **Home → My Exile**. **By level** follows the guide. If a stage is pinned, choose **Match my level**. Manual choices are remembered per profile. In **Build → Skills**, select **Set current Spirit** and enter your total including gear, before reservation. A tilde marks an estimate. Update the saved total after gear or campaign changes.
 5. On a guide or planner, open **PoE 2 Planner** and review the node and gem counts. **Save to PoE 2** creates a new file in the game's BuildPlanner folder. Select it inside PoE 2. **Copy code** copies the native plan. Use [the cloud instructions](geforce-now.md) if the game runs remotely.
+
+## Keep the game in view
+
+- **Pin play HUD** on Home keeps one recommendation and the next passive visible. Close the dock with **F6**. Toggle all pins with **F7**. Check an unconfirmed level against your character before using it. A party member can also trigger the log.
+- Choose **Enter totals** for optional Set I values including gear. Enter uncapped resistances. Clear unknowns and update the totals after a swap. My Exile uses these numbers for equipment requirements, resistance warnings and the next step.
+- In **G**, select the active skill. Pick **Your sockets** from 0 to 5 or leave **All** for guide order. **Missing → Copy list** separates current needs from later unlocks. Select the arrows to preview another stage, **Switch to stage** to commit, or **Follow my level** to clear a manual choice.
+- **Settings → Layout** offers Compact, Comfortable and Large text presets, blue and amber status colors and reduced motion.
 
 ## Import, share and track a session
 
 - **Library → Import PoB2** accepts a Path of Building (PoE 2) code or XML. Review the warning list before relying on the imported tree and supports. Select **Follow** to use that plan while playing.
 - **Library → Share** exports one build. **Build only** includes the authored build and its own notes. Your personal notes, checkmarks and route markers require the second export option. Choose **Import Friend Share** to add the file on another computer. Existing builds stay intact.
 - **Build → Passive Tree → Stats** compares supported direct bonuses on your current route and the selected plan. Pick a weapon set if the route is split. Your actual in-game character sheet also reflects equipment, jewels and conditional bonuses.
-- In **Journey → Session Loot & Pace**, record currency or a named drop with an optional per-item value in Exalted Orbs. Rates use available market data. Review unpriced entries separately. A log holds up to 500 entries per saved character name and league. Elapsed time includes breaks. Clear or reset only when you are ready to discard the active log.
+- In **Home → Journey → Session Loot & Pace**, record currency or a named drop with an optional per-item value in Exalted Orbs. Rates use available market data. Review unpriced entries separately. A log holds up to 500 entries per saved character name and league. Elapsed time includes breaks. Clear or reset only when you are ready to discard the active log.
 
 ## While playing
 
@@ -35,21 +42,24 @@ Use the pause button in the title bar or the tray menu if you need a completely 
 
 Open **Build → Passive Tree → Find me**. Gold shows saved progress or a level estimate. Blue shows the planned route. Select a planned node and choose **I’m here** to align the route with your character. Mark trials separately under your Ascendancy. Preview allocations and refunds with the history slider. Choose **Return** to resume your marker. **Use level** clears it.
 
+In **P**, use **Enlarge** for the directional map. Confirm your last point before following a level estimate. Check the upcoming notable, stats and any refunds before jumping ahead. A connecting path shows links in the loaded tree. Check requirements and point costs in game.
+
 Pin **Home → Passive route** for a small map in game. With the HUD unlocked, **Mark taken** advances one step and **Undo** reverses it. Progress is local. Grimoire never allocates points in game. To compare a saved plan against the guide, import it separately in Library and select **Compare builds** on the tree.
 
 ## Price a drop
 
-Check the league at the top of the panel. With Prices and clipboard checks enabled, copy a drop. Hover the card to keep it open. You can also try **Trade → Paste item** with a sample or English item text without changing My Gear.
+Check the league at the top of the panel. With Prices and clipboard checks enabled, copy a drop. Hover the card to keep it open. You can also try **Economy → Trade → Paste item** with a sample or English item text without changing My Gear.
 
 - **poe.ninja** estimates show the price per item and for the copied stack when available. Unidentified, ambiguous or unsupported items can have no estimate.
 - **GGG trades** show supported currency pairs from the last completed hour. An extreme can be an outlier. A price index or a historical trade does not promise a buyer at that price.
-- Choose **Compare player listings** to review the base, rolls and requirements. Enter comparable asks on separate lines such as `8 ex`, `18 ex / 2` and `0.5 div`. A median needs three usable asks. Rare items need actual comparisons. Grimoire never messages a seller.
+- Choose **Compare listings** to review the base, rolls and requirements. Enter comparable asks on separate lines such as `8 ex`, `18 ex / 2` and `0.5 div`. A median needs three usable asks. Rare items need actual comparisons. Grimoire never messages a seller.
 - **Save to My Gear** sets your local comparison item. Check the selected ring or equipment set. A build fit score describes the guide’s priorities and says nothing about market value.
-- In **Market**, watch currencies, set thresholds, check observed trends or use **Exchange** to compare bulk and mixed offers. **Tools** includes the crafting workbench, ordered anoint recipes, searchable socketable effects, a search pattern builder and trial notes.
+- Expand **Why this verdict** for the comparison logic. For eligible copied gear, **Craft Studio** opens the exact item you checked. **+ Log drop** adds a record to your session. An asking price alone cannot establish loot value.
+- In **Economy → Market**, watch currencies, set thresholds, check observed trends or use **Exchange** to compare bulk and mixed offers. **Tools** includes the crafting workbench, ordered anoint recipes, searchable socketable effects, a search pattern builder and trial notes.
 
 ## Inspection and streaming
 
-In **Settings → Hover**, turn on **Tooltip inspection**. Press **Shift+F8** once, then move between recognized names. **Scan on Skills / Passives** and **Quick inspect** add one scan per panel key or tap of Left Alt when enabled. Keep experimental **Hands-free Auto Hover** off for live play. [GGG’s developer guidelines](https://www.pathofexile.com/developer/docs) limit screen and clipboard reads to one per manual keypress.
+In **Settings → Hover**, choose **Local PC**, **GFN app** or **GFN browser**. Turn on **Tooltip inspection**. Choose a test frame and **Run test** to check two generated labels without capturing the desktop. Choose a preferred item card position per display or leave **Best fit**. Press **Shift+F8** once, then move between recognized names. **Scan on Skills / Passives** and **Quick inspect** add one scan per panel key or tap of Left Alt when enabled. Keep experimental **Hands-free Auto Hover** off for live play. [GGG’s developer guidelines](https://www.pathofexile.com/developer/docs) limit screen and clipboard reads to one per manual keypress.
 
 The Windows OCR reader works locally on visible English text. Close sensitive windows before scanning. Refresh after scrolling or moving the camera and press **Esc** to clear labels. Prefer copied item text for precise rolls.
 

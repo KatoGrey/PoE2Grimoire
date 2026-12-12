@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TAB_LABELS, TAB_ORDER, TOOL_ORDER, tabForDigit } from '@shared/tabs'
+import { destinations, workspaceAt } from '@shared/workspace-navigation'
 import { PEEK_KEY_LABELS } from '@shared/peek'
 import { focusBuild } from '@r/lib/build-focus'
 import { openMarket } from '@r/lib/market-intent'
@@ -12,6 +13,7 @@ import { Stash } from '@r/views/Stash'
 import { Tools } from '@r/views/Tools'
 import { Sigil } from '@r/components/Sigil'
 import './styles/workspace.css'
+import './styles/expedition.css'
 import type { Tab } from '@shared/types'
 import { Toasts } from '@r/components/Toasts'
 import { InlayControls } from '@r/components/InlayControls'
@@ -50,6 +52,8 @@ function WraeclastCrest() {
 
 export function App() {
   const state = useAppState()
+  const [craft, setCraft] = useState<{id: string; launch: number}>()
+  useEffect(() => { if (state?.tab !== 'tools') setCraft(undefined) }, [state?.tab])
   const [showSetup,setShowSetup]=useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -101,6 +105,10 @@ export function App() {
         setPaletteOpen(false)
         setSettingsOpen(false)
         openMarket({mode:'exchange',seed:{from:cmd.from,quantity:cmd.quantity}})
+      } else if (cmd.type === 'craft') {
+        setCraft(previous => ({id:cmd.id, launch:(previous?.launch ?? 0)+1}))
+        setPaletteOpen(false)
+        setSettingsOpen(false)
       } else if (cmd.type === 'inspectTrade') {
         setPaletteOpen(false)
         setSettingsOpen(false)
@@ -261,6 +269,12 @@ export function App() {
   const localGuide=!!active?.key.startsWith('native:')&&!active.url
   const isOverlay = state.fullscreen || settings.mode === 'overlay'
   const modalOpen = paletteOpen || settingsOpen
+  const workspace = workspaceAt(tab)
+  const viewLabels: Partial<Record<Tab,string>> = {home:'My Exile',build:'Build sheet',library:'My builds'}
+  const titleFor = (id:Tab) => {
+    const n = [...TAB_ORDER,...TOOL_ORDER].indexOf(id) + 1
+    return TAB_LABELS[id] + (n > 0 && n <= 9 ? ' (Ctrl+' + n + ')' : '')
+  }
   const hasSettingsAlert = ee2.conflicts.length > 0 || hotkeyErrors.length > 0
 
   const shellClasses = [
@@ -308,7 +322,7 @@ export function App() {
           <WraeclastCrest />
           <div className="codex-title-wrap">
             <span className="codex-title">PoE2Grimoire</span>
-            <span className="codex-subtitle">{state.fullscreen?'Fullscreen companion':'Wraeclast Overlay'}</span>
+            <span className="codex-subtitle">{workspace.mode} · {state.fullscreen?'Fullscreen':'Overlay'}</span>
           </div>
         </div>
 
@@ -406,25 +420,22 @@ export function App() {
 
       {/* Primary Top Navigation Bar */}
       <div className="codex-nav-bar">
-        <nav className="codex-tabs" role="tablist" aria-label="Main Navigation">
-          {[...TOOL_ORDER,...TAB_ORDER].map((id) => {
-            const shortcutIdx = [...TAB_ORDER, ...TOOL_ORDER].indexOf(id)
-            const hasDigit = shortcutIdx >= 0 && shortcutIdx < 9
-            return (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                className={`codex-tab ${tab === id ? 'active' : ''}`}
-                onClick={() => switchTab(id)}
-                title={hasDigit ? `${TAB_LABELS[id]} (Ctrl+${shortcutIdx + 1})` : TAB_LABELS[id]}
-              >
-                <Sigil name={id}/><span>{TAB_LABELS[id]}</span>
-                {hasDigit && <span className="codex-tab-key">{shortcutIdx + 1}</span>}
-              </button>
-            )
+        <nav className="codex-tabs expedition-nav" aria-label="Main navigation">
+          {destinations.map(section => {
+            const active = section === workspace
+            const target = section.tabs[0]
+            return <button type="button" key={target} className={'codex-tab'+(active?' active':'')}
+              aria-current={active?'true':undefined} title={section.label + ' · ' + section.tabs.map(titleFor).join(' / ')}
+              onClick={() => switchTab(target)}>
+              <Sigil name={target}/><span>{section.label}</span>
+            </button>
           })}
+          {workspace.tabs.length > 1 && <div className="expedition-pages" role="group" aria-label={workspace.label+' sections'}>
+            {workspace.tabs.map(id => <button type="button" key={id} aria-current={id===tab?'page':undefined}
+              title={titleFor(id)} onClick={() => switchTab(id)}>
+              {viewLabels[id] || TAB_LABELS[id]}
+            </button>)}
+          </div>}
         </nav>
 
         <div className="codex-status-strip">
@@ -460,7 +471,7 @@ export function App() {
         {tab==='journey' && <Journey state={state}/>}
         {tab==='market' && <Economy state={state}/>}
         {tab==='stash' && <Stash state={state}/>}
-        {tab==='tools' && <Tools state={state}/>}
+        {tab==='tools' && <Tools key={craft?.launch} state={state} checkId={craft?.id}/>}
         {tab === 'library' && <Library state={state} />}
         {tab === 'build' && <Build state={state} />}
         {tab === 'guide' && (localGuide ? <div className="codex-scroll">

@@ -172,6 +172,7 @@ export function FirstRun({ state, go, finish, configure }: Props) {
                     {linked ? 'Unlink session' : 'Link this session'}
                   </button>
                 )}
+                <button className="start-inline" type="button" onClick={configure}>Test text recognition &amp; placement ›</button>
                 {display && (
                   <div className="start-display">
                     <div>
