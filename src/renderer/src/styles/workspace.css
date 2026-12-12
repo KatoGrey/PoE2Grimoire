@@ -471,7 +471,7 @@
     font-weight: 500;
     border-left: 2px solid transparent;
   }
-  .codex-tab:nth-child(6) {
+  .codex-tab:nth-child(7) {
     margin-top: 16px;
     border-top: 1px solid #443526;
   }
@@ -517,7 +517,7 @@
     gap: 5px;
     padding: 6px 2px;
   }
-  .codex-shell .codex-tab:nth-child(n + 6) {
+  .codex-shell .codex-tab:nth-child(n + 7) {
     color: #e7c992;
   }
   .codex-shell .codex-tab.active {
@@ -532,7 +532,7 @@
     top: calc(100% - 18px);
     display: none;
   }
-  .codex-shell .codex-tab:nth-child(n + 6) .gr-mark {
+  .codex-shell .codex-tab:nth-child(n + 7) .gr-mark {
     opacity: 0.8;
   }
 }

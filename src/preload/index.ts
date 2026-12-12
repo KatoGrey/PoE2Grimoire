@@ -82,6 +82,7 @@ const INVOKE_ALLOW: Record<InvokeName, true> = {
   'web:section': true,
   'web:state': true,
   lookup: true,
+  'reference:get': true,
   'gamedata:refresh': true,
   'app:copy': true,
   'app:openExternal': true,

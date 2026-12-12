@@ -81,6 +81,8 @@ import { ClipboardWatcher, type ClipboardEntryEvent } from './ee2/clipboard-watc
 import { defaultEe2ConfigPath, readEe2Config } from './ee2/config-reader'
 import { GameWatcher, type WatchStatus } from './game-watch'
 import { GAME_DATA_KINDS, GameDataStore } from './gamedata/store'
+import { buildReferenceCatalog } from './gamedata/reference-data'
+import type { ReferenceCatalog } from '@shared/reference-types'
 import { HotkeyManager, findAllEe2Conflicts, assertShortcutEdit } from './hotkeys'
 import { Library, sanitizeImportedDoc, type RemovedLibraryItem } from './library'
 import { PanelCompanionWatcher,resolveSingleVk } from './live/panel-companion'
@@ -354,6 +356,7 @@ export class PoE2GrimoireApp {
   private readonly plannerCache = new Map<string, unknown>()
   private readonly sheetCache = new Map<string, Poe2BuildSheet>()
   private readonly treeCache = new Map<string, PassiveTreeViewModel>()
+  private referenceCache: { version: number; catalog: ReferenceCatalog } | null = null
 
   private win32: Win32 | null = null
   private watcher: GameWatcher | null = null
@@ -1523,6 +1526,7 @@ export class PoE2GrimoireApp {
       this.gameDataSource = 'page'
       this.sheetCache.clear()
       this.treeCache.clear()
+      this.referenceCache = null
       this.pushCompanionUpdate()
       this.pushState()
     })
@@ -1750,6 +1754,7 @@ export class PoE2GrimoireApp {
       this.gameDataSource = 'import'
       this.sheetCache.clear()
       this.treeCache.clear()
+      this.referenceCache = null
       this.pushCompanionUpdate()
       this.pushState()
       this.toast({
@@ -1763,6 +1768,20 @@ export class PoE2GrimoireApp {
       this.toast({ id: 'gamedata', text: msg, tone: 'bad' })
       return { ok: false, error: msg }
     }
+  }
+
+  private getReferenceCatalog(): ReferenceCatalog {
+    const version = this.gameDataUpdatedAt ?? 0
+    if (this.referenceCache && this.referenceCache.version === version) {
+      return this.referenceCache.catalog
+    }
+    const catalog = buildReferenceCatalog(
+      this.gamedata.get('data'),
+      this.gamedata.get('tree'),
+      this.gamedata.lookup()
+    )
+    this.referenceCache = { version, catalog }
+    return catalog
   }
 
   private lookup(query: string): LookupResult[] {
@@ -2668,6 +2687,7 @@ export class PoE2GrimoireApp {
     this.handle('web:state', (which) => this.pane(which).state())
 
     this.handle('lookup', (q) => this.lookup(q))
+    this.handle('reference:get', () => this.getReferenceCatalog())
     this.handle('gamedata:refresh', () => this.refreshGameData())
     this.handle('app:copy', async (text) => {
       await clipboard.writeText(String(text).slice(0, 200000))

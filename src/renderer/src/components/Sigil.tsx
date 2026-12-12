@@ -10,6 +10,7 @@ const marks: Record<Tab | 'expand' | 'collapse' | 'tree' | 'pin' | 'socket', str
   trade: 'M2 7h19l-4-4 M22 17H3l4 4 M12 10l2 2-2 2-2-2z',
   journey: 'M4 5l6-2 5 2 6-2v16l-6 2-5-2-6 2z M10 3v16M15 5v16 M5 14l5-4 5 3 5-5',
   stash: 'M2 10V7q1-4 5-4h10q4 0 5 4v3z M3 10v10h18V10 M9 10v4h6v-4M6 3v7M18 3v7',
+  tools: 'M3 10h13l5-2v3q-1 3-5 3H8l-5-2Z M9 14l-2 6h10l-2-6 M5 20h14 M11 3l2 2-2 2-2-2Z',
   expand: 'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
   collapse: 'M9 3v6H3M15 3v6h6M21 15h-6v6M3 15h6v6',
   tree: 'M12 22v-9M12 16l-7-6M12 16l7-6M12 3l3 4-3 4-3-4zM2 7l3-2 2 3-2 3zM17 8l2-3 3 2-3 4z',
