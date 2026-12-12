@@ -6,6 +6,7 @@ import { poe2 } from '@r/lib/bridge'
 interface PassiveTreeViewProps {
   entry: LibraryEntry
   sheet: Poe2BuildSheet
+  gameDataUpdatedAt?: number
 }
 
 interface Camera {
@@ -52,7 +53,7 @@ function drawDiamond(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.closePath()
 }
 
-export function PassiveTreeView({ entry, sheet }: PassiveTreeViewProps) {
+export function PassiveTreeView({ entry, sheet, gameDataUpdatedAt }: PassiveTreeViewProps) {
   const [tree, setTree] = useState<PassiveTreeViewModel | null>(null)
   const [loading, setLoading] = useState(true)
   const [stepIndex, setStepIndex] = useState<number | undefined>(undefined)
@@ -101,7 +102,7 @@ export function PassiveTreeView({ entry, sheet }: PassiveTreeViewProps) {
     return () => {
       alive = false
     }
-  }, [entry.key, sheet.variantIndex, stepIndex, entry.capturedAt])
+  }, [entry.key, sheet.variantIndex, stepIndex, entry.capturedAt, gameDataUpdatedAt])
 
   const nodeMap = useMemo(() => {
     const map = new Map<number, PassiveNodeView>()

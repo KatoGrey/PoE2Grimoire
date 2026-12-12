@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import type { GearSlotKey, Poe2BuildVariantRef } from '@shared/poe2-types'
-import type { GuideDoc, LibraryEntry } from '@shared/types'
+import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
+import type { GearSlotKey, Poe2BuildVariantRef, Poe2PlannerProfile } from '@shared/poe2-types'
+import type { GuideDoc, LibraryEntry, TocItem } from '@shared/types'
 import { resolvePoe2Ascendancy } from './gamedata/lookup'
 import { dataDir } from './paths'
 import { JsonStore, readJson, writeJson } from './store'
@@ -39,10 +40,82 @@ export function visibleVariants(doc: GuideDoc): Poe2BuildVariantRef[] {
   }))
 }
 
+function sanitizeTags(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((t): t is string => typeof t === 'string') : []
+}
+
+function sanitizeToc(raw: unknown): TocItem[] {
+  if (!Array.isArray(raw)) return []
+  const out: TocItem[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Partial<TocItem>
+    if (typeof rec.id === 'string' && typeof rec.title === 'string') {
+      out.push({ id: rec.id, title: rec.title })
+    }
+  }
+  return out
+}
+
+/**
+ * Validate and sanitize a GuideDoc loaded from an untrusted or hand-edited backup file.
+ * Returns `null` if required identity fields (`key`, `title`, or valid Maxroll PoE 2 `url`) are missing/invalid.
+ */
+export function sanitizeImportedDoc(raw: unknown): GuideDoc | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+
+  const key = typeof r.key === 'string' ? r.key.trim() : ''
+  const title = typeof r.title === 'string' ? r.title.trim() : ''
+  const url = typeof r.url === 'string' ? r.url.trim() : ''
+  if (!key || !title || !url) return null
+
+  const parsedUrl = parseMaxrollPoe2Url(url)
+  if (!parsedUrl || parsedUrl.kind === 'other') return null
+
+  const doc: GuideDoc = {
+    key,
+    url,
+    title,
+    tags: sanitizeTags(r.tags),
+    toc: sanitizeToc(r.toc),
+    capturedAt: typeof r.capturedAt === 'number' && Number.isFinite(r.capturedAt) ? r.capturedAt : Date.now(),
+    source: r.source === 'import' ? 'import' : 'page'
+  }
+
+  if (typeof r.slug === 'string' && r.slug.trim()) doc.slug = r.slug.trim()
+  if (typeof r.className === 'string' && r.className.trim()) doc.className = r.className.trim()
+  if (typeof r.ascendancy === 'string' && r.ascendancy.trim()) doc.ascendancy = r.ascendancy.trim()
+  if (typeof r.heroImage === 'string' && r.heroImage.trim()) doc.heroImage = r.heroImage.trim()
+  if (typeof r.updated === 'string' && r.updated.trim()) doc.updated = r.updated.trim()
+  if (typeof r.author === 'string' && r.author.trim()) doc.author = r.author.trim()
+  if (typeof r.patch === 'string' && r.patch.trim()) doc.patch = r.patch.trim()
+  if (typeof r.plannerId === 'string' && r.plannerId.trim()) doc.plannerId = r.plannerId.trim()
+  if (typeof r.defaultVariant === 'number' && Number.isFinite(r.defaultVariant)) {
+    doc.defaultVariant = Math.max(0, Math.trunc(r.defaultVariant))
+  }
+  if (r.profile && typeof r.profile === 'object' && !Array.isArray(r.profile)) {
+    doc.profile = r.profile as Poe2PlannerProfile
+  }
+  if (Array.isArray(r.guideSections)) {
+    const sections: Array<{ id: string; title: string; text: string }> = []
+    for (const s of r.guideSections) {
+      if (!s || typeof s !== 'object') continue
+      const rec = s as { id?: unknown; title?: unknown; text?: unknown }
+      if (typeof rec.id === 'string' && typeof rec.title === 'string' && typeof rec.text === 'string') {
+        sections.push({ id: rec.id, title: rec.title, text: rec.text })
+      }
+    }
+    if (sections.length > 0) doc.guideSections = sections
+  }
+
+  return doc
+}
+
 function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
   return {
     ...raw,
-    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    tags: sanitizeTags(raw.tags),
     variants: Array.isArray(raw.variants) ? raw.variants : [],
     variant: typeof raw.variant === 'number' && Number.isFinite(raw.variant) ? Math.max(0, Math.trunc(raw.variant)) : 0,
     checkedGear: raw.checkedGear && typeof raw.checkedGear === 'object' ? raw.checkedGear : {},
@@ -307,12 +380,12 @@ export class Library {
     const refreshed: LibraryEntry = {
       ...e,
       title: doc.title,
-      tags: doc.tags,
+      tags: sanitizeTags(doc.tags),
       url: doc.url,
       hasBuild: Boolean(doc.profile),
       variants,
       variant,
-      capturedAt: doc.capturedAt
+      capturedAt: typeof doc.capturedAt === 'number' && Number.isFinite(doc.capturedAt) ? doc.capturedAt : e.capturedAt
     }
 
     if (doc.className) refreshed.className = doc.className

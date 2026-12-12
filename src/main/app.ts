@@ -63,7 +63,7 @@ import { defaultEe2ConfigPath, readEe2Config } from './ee2/config-reader'
 import { GameWatcher, type WatchStatus } from './game-watch'
 import { GAME_DATA_KINDS, GameDataStore } from './gamedata/store'
 import { HotkeyManager, findAllEe2Conflicts } from './hotkeys'
-import { Library, type RemovedLibraryItem } from './library'
+import { Library, sanitizeImportedDoc, type RemovedLibraryItem } from './library'
 import { PanelCompanionWatcher } from './live/panel-companion'
 import { attachPlannerToGuide } from './maxroll/capture'
 import { Importer } from './maxroll/importer'
@@ -144,8 +144,10 @@ export function recomputeCharacterFromEquipped(char: Character): Character {
   let int = 0
   let gearSpirit = 0
 
-  for (const item of Object.values(char.equipped)) {
+  for (const [slot, item] of Object.entries(char.equipped)) {
     if (!item) continue
+    // Weapon Set II is inactive while Weapon Set I is active; avoid double-counting both weapon sets.
+    if (slot === 'Weapon2' || slot === 'Offhand2') continue
     if (item.resistances) {
       fire += item.resistances.fire ?? 0
       cold += item.resistances.cold ?? 0
@@ -242,6 +244,51 @@ export function computePassiveCompanionSteps(
     passiveNextSteps,
     ...(nextNotable ? { nextNotable } : {}),
     ...(nextKeystone ? { nextKeystone } : {})
+  }
+}
+
+export function normalizeMaxrollUrlInput(raw: string): string {
+  const trimmed = raw.trim()
+  if (/^(?:www\.)?maxroll\.gg\//i.test(trimmed)) {
+    return `https://${trimmed}`
+  }
+  return trimmed
+}
+
+/**
+ * Reconcile `character.followingKey` / `followingVariant` against the current library entries.
+ * Keeps valid build-bearing follows intact, re-follows the active or first build-bearing entry
+ * if the current follow is missing/stale, or clears following state when no build-bearing entries remain.
+ */
+export function reconcileFollowing(
+  char: Character,
+  entries: readonly LibraryEntry[],
+  activeKey?: string
+): { changed: boolean; followingKey?: string; followingVariant?: number } {
+  if (char.followingKey) {
+    const existing = entries.find((e) => e.key === char.followingKey)
+    if (existing && existing.hasBuild) {
+      return {
+        changed: false,
+        followingKey: char.followingKey,
+        followingVariant: char.followingVariant
+      }
+    }
+  }
+
+  const activeEntry = activeKey ? entries.find((e) => e.key === activeKey) : undefined
+  const fallback =
+    activeEntry && activeEntry.hasBuild ? activeEntry : entries.find((e) => e.hasBuild)
+  if (fallback) {
+    return {
+      changed: true,
+      followingKey: fallback.key,
+      followingVariant: fallback.variant
+    }
+  }
+
+  return {
+    changed: char.followingKey !== undefined || char.followingVariant !== undefined
   }
 }
 
@@ -483,7 +530,8 @@ export class PoE2GrimoireApp {
     this.panelWatcher = new PanelCompanionWatcher(
       {
         keyDown: (vk) => this.win32?.keyDown(vk) ?? false,
-        isGameForeground: () => this.game.foreground
+        isGameForeground: () => this.game.foreground,
+        shouldKeepOpen: () => this.game.foreground || this.game.ee2Foreground
       },
       {
         enabled: this.settings.companion.enabled,
@@ -1449,7 +1497,7 @@ export class PoE2GrimoireApp {
   }
 
   private async addUrl(rawUrl: string): Promise<AddResult> {
-    const trimmed = rawUrl.trim()
+    const trimmed = normalizeMaxrollUrlInput(rawUrl)
     const parsed = parseMaxrollPoe2Url(trimmed)
     if (!parsed || parsed.kind === 'other') {
       return {
@@ -1537,7 +1585,8 @@ export class PoE2GrimoireApp {
     // 1. Saved builds
     for (const entry of this.library.list()) {
       const name = entry.customName?.trim() || entry.title
-      const hay = `${name} ${entry.className ?? ''} ${entry.ascendancy ?? ''} ${entry.tags.join(' ')}`.toLowerCase()
+      const tags = Array.isArray(entry.tags) ? entry.tags : []
+      const hay = `${name} ${entry.className ?? ''} ${entry.ascendancy ?? ''} ${tags.join(' ')}`.toLowerCase()
       if (!q || hay.includes(q)) {
         add({
           kind: 'build',
@@ -1761,17 +1810,36 @@ export class PoE2GrimoireApp {
   }
 
   private settleFollowing(): void {
-    const c = this.characterStore.value
-    if (c.followingKey) return
-    const key = this.uiStore.value.activeKey
-    const entry = key ? this.library.entry(key) : this.library.list().find((e) => e.hasBuild)
-    if (entry && entry.hasBuild) {
-      this.characterStore.update((cur) => ({
-        ...cur,
-        followingKey: entry.key,
-        followingVariant: entry.variant
-      }))
-    }
+    if (this.resolveFollowing()) return
+    const next = reconcileFollowing(
+      this.characterStore.value,
+      this.library.list(),
+      this.uiStore.value.activeKey
+    )
+    if (!next.changed) return
+    this.characterStore.update((cur) => {
+      const updated: Character = { ...cur }
+      if (next.followingKey !== undefined) {
+        updated.followingKey = next.followingKey
+        updated.followingVariant = next.followingVariant
+      } else {
+        delete updated.followingKey
+        delete updated.followingVariant
+      }
+      return updated
+    })
+  }
+
+  private refreshActiveEquipmentBubble(char: Character): void {
+    if (this.activeBubble?.kind !== 'equipment') return
+    const ctx = this.currentBuildContext()
+    if (!ctx) return
+    const verdict = evaluateItemVerdict(this.activeBubble.verdict.item, ctx.sheet, {
+      character: char,
+      equipped: char.equipped
+    })
+    this.activeBubble = { ...this.activeBubble, verdict }
+    this.bubble.send('p:bubble:update', this.activeBubble)
   }
 
   private push<K extends keyof Pushes>(channel: K, payload: Pushes[K]): void {
@@ -1866,11 +1934,9 @@ export class PoE2GrimoireApp {
           patchSettings(this.settings, { panelWidth: Math.round(b.width), layoutPreset: 'custom' })
         )
         this.codex.redock(this.settings, this.game.gameRect)
-      } else {
+      } else if (this.codex.currentMode === 'window') {
         this.codex.setBounds(b)
-        if (this.codex.currentMode === 'window') {
-          this.settingsStore.update((st) => ({ ...st, windowBounds: this.codex.win.getBounds() }))
-        }
+        this.settingsStore.update((st) => ({ ...st, windowBounds: this.codex.win.getBounds() }))
       }
     })
     this.handle('ui:getBounds', () => this.codex.win.getBounds())
@@ -1992,6 +2058,7 @@ export class PoE2GrimoireApp {
         action: { label: 'Undo', invoke: 'library:undoRemove' },
         ttlMs: 7000
       })
+      this.settleFollowing()
       this.updateHud()
       this.pushCompanionUpdate()
       this.pushState()
@@ -2103,17 +2170,7 @@ export class PoE2GrimoireApp {
         const equipped: Partial<Record<GearSlotKey, ParsedEquipment>> = { ...c.equipped, [slot]: item }
         return recomputeCharacterFromEquipped({ ...c, equipped })
       })
-      if (this.activeBubble?.kind === 'equipment') {
-        const ctx = this.currentBuildContext()
-        if (ctx) {
-          const verdict = evaluateItemVerdict(this.activeBubble.verdict.item, ctx.sheet, {
-            character: next,
-            equipped: next.equipped
-          })
-          this.activeBubble = { ...this.activeBubble, verdict }
-          this.bubble.send('p:bubble:update', this.activeBubble)
-        }
-      }
+      this.refreshActiveEquipmentBubble(next)
       this.toast({ id: `equip-${slot}`, text: `Equipped ${item.name || item.baseType} to ${slot}`, tone: 'good', ttlMs: 4000 })
       this.pushState()
       return next
@@ -2179,6 +2236,7 @@ export class PoE2GrimoireApp {
         delete equipped[slot]
         return recomputeCharacterFromEquipped({ ...c, equipped })
       })
+      this.refreshActiveEquipmentBubble(next)
       this.pushState()
       return next
     })
@@ -2333,9 +2391,8 @@ export class PoE2GrimoireApp {
       const saved = data.library as Array<Partial<LibraryEntry>>
       let added = 0
       for (const rawDoc of (data.docs as unknown[]).slice(0, 500)) {
-        if (!rawDoc || typeof rawDoc !== 'object') continue
-        const doc = rawDoc as GuideDoc
-        if (typeof doc.key !== 'string' || typeof doc.title !== 'string' || typeof doc.url !== 'string') continue
+        const doc = sanitizeImportedDoc(rawDoc)
+        if (!doc) continue
         if (this.library.has(doc.key)) continue
         this.library.add(doc)
         const meta = saved.find((e) => e && e.key === doc.key)
@@ -2343,8 +2400,12 @@ export class PoE2GrimoireApp {
           this.library.patch(doc.key, {
             ...(typeof meta.customName === 'string' ? { customName: meta.customName } : {}),
             ...(typeof meta.notes === 'string' ? { notes: meta.notes.slice(0, 4000) } : {}),
-            ...(typeof meta.variant === 'number' ? { variant: meta.variant } : {}),
-            ...(typeof meta.skillStep === 'number' ? { skillStep: meta.skillStep } : {})
+            ...(typeof meta.variant === 'number' && Number.isFinite(meta.variant)
+              ? { variant: Math.max(0, Math.trunc(meta.variant)) }
+              : {}),
+            ...(typeof meta.skillStep === 'number' && Number.isFinite(meta.skillStep)
+              ? { skillStep: Math.max(0, Math.trunc(meta.skillStep)) }
+              : {})
           })
           if (meta.checkedGear && typeof meta.checkedGear === 'object') {
             for (const [ck, val] of Object.entries(meta.checkedGear)) {

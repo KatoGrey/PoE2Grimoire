@@ -428,4 +428,82 @@ describe('PanelCompanionWatcher', () => {
     watcher.tick()
     expect(closes).toBe(1)
   })
+
+  it('keeps companion open during Exiled Exchange 2 Ctrl+D foreground handoff while blocking key edges, then closes on alt-tab to other apps', () => {
+    let gameFg = true
+    let ee2Fg = false
+    const down = new Set<number>()
+    const port: PanelKeyPort = {
+      keyDown: (vk) => down.has(vk),
+      isGameForeground: () => gameFg,
+      shouldKeepOpen: () => gameFg || ee2Fg
+    }
+
+    const watcher = new PanelCompanionWatcher(port, {
+      enabled: true,
+      skillsKey: 'G',
+      passivesKey: 'P'
+    })
+    const toggles: CompanionMode[] = []
+    let closes = 0
+    watcher.on('toggle', (mode) => toggles.push(mode))
+    watcher.on('close', () => {
+      closes += 1
+    })
+
+    // Open Skills companion in PoE 2 via G
+    down.add(VK_G)
+    watcher.tick()
+    down.delete(VK_G)
+    watcher.tick()
+    expect(toggles).toEqual(['skills'])
+    expect(closes).toBe(0)
+
+    // User presses Ctrl+D inside Skills panel -> Exiled Exchange 2 takes foreground
+    gameFg = false
+    ee2Fg = true
+    watcher.tick()
+    expect(closes).toBe(0)
+
+    // Typing G, P, or Esc inside EE2 must NOT toggle or close the companion
+    for (const vk of [VK_G, VK_P, VK_ESCAPE]) {
+      down.add(vk)
+      watcher.tick()
+      down.delete(vk)
+      watcher.tick()
+    }
+    expect(toggles).toEqual(['skills'])
+    expect(closes).toBe(0)
+
+    // Alt-tab to browser (neither PoE 2 nor EE2 is foreground) -> companion closes once
+    ee2Fg = false
+    watcher.tick()
+    expect(closes).toBe(1)
+    watcher.tick()
+    expect(closes).toBe(1)
+  })
+
+  it('rejects Enter and Escape as skillsKey or passivesKey bindings so reserved keys never trigger toggle', () => {
+    const rig = createRig(true)
+    const watcher = new PanelCompanionWatcher(rig.port, {
+      enabled: true,
+      skillsKey: 'Enter',
+      passivesKey: 'Escape'
+    })
+    const toggles: CompanionMode[] = []
+    watcher.on('toggle', (mode) => toggles.push(mode))
+
+    rig.down.add(VK_RETURN)
+    watcher.tick()
+    rig.down.delete(VK_RETURN)
+    watcher.tick()
+    expect(watcher.chatOpen).toBe(true)
+
+    rig.down.add(VK_ESCAPE)
+    watcher.tick()
+    rig.down.delete(VK_ESCAPE)
+    watcher.tick()
+    expect(watcher.chatOpen).toBe(false)
+    expect(toggles).toEqual([])
+  })
 })

@@ -39,7 +39,20 @@ export function Build({ state }: BuildProps) {
   const [pinMenuOpen, setPinMenuOpen] = useState(false)
   const [notesDraft, setNotesDraft] = useState('')
   const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingNotesRef = useRef<{ key: string; text: string } | null>(null)
   const pinWrapRef = useRef<HTMLDivElement | null>(null)
+
+  const flushPendingNotes = (): void => {
+    if (notesTimer.current) {
+      clearTimeout(notesTimer.current)
+      notesTimer.current = null
+    }
+    const pending = pendingNotesRef.current
+    if (pending) {
+      pendingNotesRef.current = null
+      void poe2.invoke('library:notes', pending.key, pending.text)
+    }
+  }
 
   // Fetch normalized Poe2BuildSheet whenever active build, variant, or game data changes
   useEffect(() => {
@@ -65,16 +78,18 @@ export function Build({ state }: BuildProps) {
     }
   }, [entry?.key, entry?.variant, entry?.capturedAt, gameData.updatedAt])
 
-  // Sync personal notes input when switching builds and clear pending timers
+  // Sync personal notes input when switching builds and flush pending saves on switch or unmount
   useEffect(() => {
     setNotesDraft(entry?.notes ?? '')
     return () => {
-      if (notesTimer.current) {
-        clearTimeout(notesTimer.current)
-        notesTimer.current = null
-      }
+      flushPendingNotes()
     }
   }, [entry?.key])
+
+  // Flush pending note edits immediately when switching away from the Notes sub-tab
+  useEffect(() => {
+    if (buildSubTab !== 'notes') flushPendingNotes()
+  }, [buildSubTab])
 
   // Widen overlay cleanly on Passive Tree sub-tab while visible, restore when hiding or leaving
   useEffect(() => {
@@ -149,10 +164,17 @@ export function Build({ state }: BuildProps) {
   }
 
   const handleNotesChange = (text: string): void => {
+    const targetKey = entry.key
     setNotesDraft(text)
+    pendingNotesRef.current = { key: targetKey, text }
     if (notesTimer.current) clearTimeout(notesTimer.current)
     notesTimer.current = setTimeout(() => {
-      void poe2.invoke('library:notes', entry.key, text)
+      notesTimer.current = null
+      const pending = pendingNotesRef.current
+      if (pending && pending.key === targetKey) {
+        pendingNotesRef.current = null
+        void poe2.invoke('library:notes', pending.key, pending.text)
+      }
     }, 350)
   }
 
@@ -296,7 +318,7 @@ export function Build({ state }: BuildProps) {
           </div>
         </div>
       ) : buildSubTab === 'tree' ? (
-        <PassiveTreeView entry={entry} sheet={sheet} />
+        <PassiveTreeView entry={entry} sheet={sheet} gameDataUpdatedAt={gameData.updatedAt} />
       ) : (
         <div className="codex-scroll">
           {buildSubTab === 'gear' && <Paperdoll entry={entry} sheet={sheet} character={character} />}
@@ -316,13 +338,7 @@ export function Build({ state }: BuildProps) {
                     placeholder="Track crafting goals, breakpoint targets, or atlas notes for this build…"
                     value={notesDraft}
                     onChange={(e) => handleNotesChange(e.target.value)}
-                    onBlur={() => {
-                      if (notesTimer.current) {
-                        clearTimeout(notesTimer.current)
-                        notesTimer.current = null
-                        void poe2.invoke('library:notes', entry.key, notesDraft)
-                      }
-                    }}
+                    onBlur={flushPendingNotes}
                   />
                 </div>
               </section>

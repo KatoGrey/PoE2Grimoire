@@ -200,16 +200,25 @@ export function App() {
     const startX = e.screenX
     const startW = state.settings.panelWidth
     const dock = state.settings.dock
+    let lastClamped = startW
+    let resized = false
 
     const onMove = (mv: MouseEvent): void => {
       const dx = mv.screenX - startX
       const nextWidth = dock === 'right' ? startW - dx : startW + dx
       const clamped = Math.max(420, Math.min(1100, Math.round(nextWidth)))
-      void poe2.invoke('ui:bounds', { width: clamped })
+      if (clamped !== lastClamped) {
+        lastClamped = clamped
+        resized = true
+        void poe2.invoke('ui:bounds', { width: clamped })
+      }
     }
     const onUp = (): void => {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
+      if (resized) {
+        void poe2.invoke('settings:patch', { panelWidth: lastClamped })
+      }
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)

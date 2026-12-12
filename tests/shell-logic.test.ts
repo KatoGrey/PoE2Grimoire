@@ -1,8 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type GuideDoc, type Settings } from '@shared/types'
+import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
+import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type GuideDoc, type LibraryEntry, type Settings } from '@shared/types'
 import type { Ee2ConfigSummary, ParsedEquipment, PassiveTreeViewModel } from '@shared/poe2-types'
 
 vi.mock('electron', () => ({
@@ -22,16 +24,24 @@ vi.mock('electron', () => ({
 }))
 
 import { bubblePlacement } from '../src/main/windows/bubble'
+import { isOwnRendererUrl } from '../src/main/windows/codex'
 import { companionBounds } from '../src/main/windows/companion'
 import { applyHudIgnoreMouseEvents } from '../src/main/windows/hud'
+import { mainDir } from '../src/main/paths'
 import { normalizeSettings, patchSettings } from '../src/main/settings'
-import { Library } from '../src/main/library'
+import { Library, sanitizeImportedDoc } from '../src/main/library'
 import { isAllowedPoe2Url, matchGameDataKind } from '../src/main/web/pane'
 import { shouldBlock } from '../src/main/web/blocker'
 import { HotkeyManager, findAllEe2Conflicts, type GlobalShortcutLike } from '../src/main/hotkeys'
 import { GameWatcher, isEe2Image, isGameImage } from '../src/main/game-watch'
 import type { Win32 } from '../src/main/win32'
-import { computePassiveCompanionSteps, recomputeCharacterFromEquipped } from '../src/main/app'
+import {
+  computePassiveCompanionSteps,
+  normalizeMaxrollUrlInput,
+  recomputeCharacterFromEquipped,
+  reconcileFollowing
+} from '../src/main/app'
+import { devCspPlugin, relaxDevCsp } from '../electron.vite.config'
 
 function makeGuideDoc(overrides: Partial<GuideDoc> = {}): GuideDoc {
   return {
@@ -357,6 +367,64 @@ describe('Library CRUD, gem progress, gear checklist, and undoRemove', () => {
     expect(verified.entry(full.key)?.hasBuild).toBe(true)
     expect(verified.doc(full.key)?.profile?.id).toBe('abc123')
   })
+
+  it('sanitizes untrusted/partial backup GuideDocs and guards malformed tags without crashing', () => {
+    const partial = sanitizeImportedDoc({
+      key: 'guide:edited-backup',
+      url: 'https://maxroll.gg/poe2/build-guides/edited-backup',
+      title: 'Edited Backup Build',
+      tags: ['Endgame', 123, null],
+      toc: [{ id: 'gear', title: 'Gear' }, { id: 99, title: 'Bad' }, null],
+      capturedAt: Number.NaN
+    })
+    expect(partial).not.toBeNull()
+    expect(partial!.tags).toEqual(['Endgame'])
+    expect(partial!.toc).toEqual([{ id: 'gear', title: 'Gear' }])
+    expect(Number.isFinite(partial!.capturedAt)).toBe(true)
+
+    // Missing tags/toc still sanitize cleanly
+    const bare = sanitizeImportedDoc({
+      key: 'planner:xyz987',
+      url: 'https://maxroll.gg/poe2/planner/xyz987',
+      title: 'Bare Planner'
+    })
+    expect(bare).not.toBeNull()
+    expect(bare!.tags).toEqual([])
+    expect(bare!.toc).toEqual([])
+
+    // Invalid URLs or non-PoE2 URLs are rejected
+    expect(
+      sanitizeImportedDoc({
+        key: 'guide:evil',
+        url: 'javascript:alert(1)',
+        title: 'Evil'
+      })
+    ).toBeNull()
+    expect(
+      sanitizeImportedDoc({
+        key: 'guide:other',
+        url: 'https://maxroll.gg/poe2/tierlists/leveling',
+        title: 'Not a Build'
+      })
+    ).toBeNull()
+    expect(
+      sanitizeImportedDoc({
+        key: 'guide:d4',
+        url: 'https://maxroll.gg/d4/build-guides/barbarian',
+        title: 'Wrong Game'
+      })
+    ).toBeNull()
+
+    // Library.add defensively handles a GuideDoc whose tags are missing or malformed
+    const lib = new Library(tempDir)
+    const malformedDoc = {
+      ...makeGuideDoc({ key: 'guide:malformed-tags', slug: 'malformed-tags' }),
+      tags: undefined as unknown as string[]
+    }
+    const entry = lib.add(malformedDoc)
+    expect(entry.tags).toEqual([])
+    expect(() => entry.tags.join(' ')).not.toThrow()
+  })
 })
 
 describe('isAllowedPoe2Url & matchGameDataKind', () => {
@@ -614,6 +682,189 @@ describe('recomputeCharacterFromEquipped', () => {
     expect(updated.attributes).toEqual({ str: 10, dex: 18, int: 40 })
     expect(updated.spirit).toEqual({ total: 145, reserved: 60 })
     expect(updated.updatedAt).toBeTypeOf('number')
+  })
+
+  it('skips Weapon2 and Offhand2 so Weapon Set I and Weapon Set II are never double-counted', () => {
+    const makeWeapon = (name: string, fire: number, int: number, spirit: number): ParsedEquipment => ({
+      kind: 'equipment',
+      raw: '',
+      itemClass: 'Sceptres',
+      rarity: 'rare',
+      name,
+      baseType: 'Rattling Sceptre',
+      slotCandidates: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
+      sockets: 0,
+      runes: [],
+      enchants: [],
+      requirements: {},
+      implicits: [],
+      explicits: [],
+      fractured: [],
+      desecrated: [],
+      corrupted: false,
+      resistances: { fire },
+      attributes: { int },
+      spirit
+    })
+
+    const updated = recomputeCharacterFromEquipped({
+      ...DEFAULT_CHARACTER,
+      equipped: {
+        Weapon: makeWeapon('Set I Main', 20, 15, 30),
+        Offhand: makeWeapon('Set I Off', 15, 10, 40),
+        Weapon2: makeWeapon('Set II Main', 45, 50, 100),
+        Offhand2: makeWeapon('Set II Off', 40, 40, 100)
+      }
+    })
+
+    expect(updated.resistances.fire).toBe(35)
+    expect(updated.attributes.int).toBe(25)
+    expect(updated.spirit.total).toBe(170)
+  })
+})
+
+describe('reconcileFollowing', () => {
+  const makeEntry = (key: string, hasBuild: boolean, variant = 0): LibraryEntry => ({
+    key,
+    title: key,
+    tags: [],
+    url: `https://maxroll.gg/poe2/build-guides/${key}`,
+    hasBuild,
+    variants: hasBuild ? [{ index: variant, name: 'Endgame' }] : [],
+    variant,
+    checkedGear: {},
+    checkedGems: {},
+    notes: '',
+    addedAt: 1000,
+    capturedAt: 1000
+  })
+
+  it('re-follows active or first build-bearing entry when the followed build is removed, and clears when none remain', () => {
+    const buildA = makeEntry('guide:a', true, 1)
+    const buildB = makeEntry('guide:b', true, 2)
+    const guideOnly = makeEntry('guide:text-only', false, 0)
+
+    // Still valid -> unchanged
+    expect(
+      reconcileFollowing(
+        { ...DEFAULT_CHARACTER, followingKey: 'guide:a', followingVariant: 1 },
+        [buildA, buildB],
+        'guide:b'
+      )
+    ).toEqual({ changed: false, followingKey: 'guide:a', followingVariant: 1 })
+
+    // Removed followed build -> re-follows active build-bearing entry (or first build-bearing entry if active lacks build)
+    expect(
+      reconcileFollowing(
+        { ...DEFAULT_CHARACTER, followingKey: 'guide:removed', followingVariant: 1 },
+        [guideOnly, buildB],
+        'guide:text-only'
+      )
+    ).toEqual({ changed: true, followingKey: 'guide:b', followingVariant: 2 })
+
+    // Removed last build-bearing entry -> clears stale followingKey & followingVariant
+    expect(
+      reconcileFollowing(
+        { ...DEFAULT_CHARACTER, followingKey: 'guide:removed', followingVariant: 1 },
+        [guideOnly],
+        undefined
+      )
+    ).toEqual({ changed: true })
+  })
+})
+
+describe('normalizeMaxrollUrlInput', () => {
+  it('prepends https:// for scheme-less maxroll.gg/poe2 URLs while keeping invalid URLs rejected', () => {
+    const bare = normalizeMaxrollUrlInput('maxroll.gg/poe2/build-guides/spark-stormweaver')
+    expect(bare).toBe('https://maxroll.gg/poe2/build-guides/spark-stormweaver')
+    expect(parseMaxrollPoe2Url(bare)).toEqual({ kind: 'guide', slug: 'spark-stormweaver' })
+
+    const withWww = normalizeMaxrollUrlInput('  www.maxroll.gg/poe2/planner/ir20u90w#2  ')
+    expect(withWww).toBe('https://www.maxroll.gg/poe2/planner/ir20u90w#2')
+    expect(parseMaxrollPoe2Url(withWww)).toEqual({ kind: 'planner', id: 'ir20u90w', variant: 1 })
+
+    expect(normalizeMaxrollUrlInput('https://maxroll.gg/poe2/planner/ir20u90w')).toBe(
+      'https://maxroll.gg/poe2/planner/ir20u90w'
+    )
+    expect(parseMaxrollPoe2Url(normalizeMaxrollUrlInput('example.com/poe2/planner/abc'))).toBeNull()
+    expect(parseMaxrollPoe2Url(normalizeMaxrollUrlInput('ftp://maxroll.gg/poe2/planner/abc'))).toBeNull()
+  })
+})
+
+describe('isOwnRendererUrl', () => {
+  it('accepts bundled renderer HTML files and rejects sibling renderer-* directories', () => {
+    const prevDev = process.env.ELECTRON_RENDERER_URL
+    delete process.env.ELECTRON_RENDERER_URL
+    try {
+      const own = pathToFileURL(resolve(mainDir, '../renderer/codex.html')).href
+      const ownWithQuery = `${own}?view=1#top`
+      const siblingEvil = pathToFileURL(resolve(mainDir, '../renderer-evil/codex.html')).href
+      const traversal = `${pathToFileURL(resolve(mainDir, '../renderer')).href}/../renderer-evil/codex.html`
+
+      expect(isOwnRendererUrl(own)).toBe(true)
+      expect(isOwnRendererUrl(ownWithQuery)).toBe(true)
+      expect(isOwnRendererUrl(siblingEvil)).toBe(false)
+      expect(isOwnRendererUrl(traversal)).toBe(false)
+    } finally {
+      if (prevDev !== undefined) process.env.ELECTRON_RENDERER_URL = prevDev
+    }
+  })
+})
+
+describe('Dev CSP plugin & packaging icon resources', () => {
+  it('keeps strict CSP in all 4 source HTML files and relaxes script-src/connect-src only in serve mode', () => {
+    const plugin = devCspPlugin()
+    expect(plugin.apply).toBe('serve')
+
+    const repoRoot = resolve(mainDir, '../..')
+    for (const page of ['codex.html', 'hud.html', 'companion.html', 'bubble.html']) {
+      const html = readFileSync(join(repoRoot, 'src/renderer', page), 'utf8')
+      expect(html).toContain("script-src 'self';")
+      expect(html).not.toMatch(/script-src[^;]*'unsafe-inline'/)
+      expect(html).toContain("connect-src 'self';")
+      expect(html).not.toMatch(/connect-src[^;]*(?:ws:|http:)/)
+
+      const devHtml = relaxDevCsp(html)
+      expect(devHtml).toContain("script-src 'self' 'unsafe-inline';")
+      expect(devHtml).toContain("connect-src 'self' ws: http:;")
+    }
+  })
+
+  it('ships valid 256x256 icon.png, 32x32 tray.png, and multi-resolution icon.ico', () => {
+    const repoRoot = resolve(mainDir, '../..')
+    const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+
+    const iconPng = readFileSync(join(repoRoot, 'resources/icon.png'))
+    expect(iconPng.subarray(0, 8).equals(pngSig)).toBe(true)
+    expect(iconPng.readUInt32BE(16)).toBe(256)
+    expect(iconPng.readUInt32BE(20)).toBe(256)
+
+    const trayPng = readFileSync(join(repoRoot, 'resources/tray.png'))
+    expect(trayPng.subarray(0, 8).equals(pngSig)).toBe(true)
+    expect(trayPng.readUInt32BE(16)).toBe(32)
+    expect(trayPng.readUInt32BE(20)).toBe(32)
+
+    const ico = readFileSync(join(repoRoot, 'resources/icon.ico'))
+    expect(ico.readUInt16LE(0)).toBe(0) // reserved
+    expect(ico.readUInt16LE(2)).toBe(1) // ICO type
+    const count = ico.readUInt16LE(4)
+    expect(count).toBe(5)
+    const sizes: number[] = []
+    for (let i = 0; i < count; i++) {
+      const off = 6 + i * 16
+      const w = ico[off] === 0 ? 256 : ico[off]
+      const h = ico[off + 1] === 0 ? 256 : ico[off + 1]
+      const byteSize = ico.readUInt32LE(off + 8)
+      const imgOffset = ico.readUInt32LE(off + 12)
+      expect(w).toBe(h)
+      expect(byteSize).toBeGreaterThan(0)
+      expect(imgOffset + byteSize).toBeLessThanOrEqual(ico.length)
+      sizes.push(w)
+      if (w === 256) {
+        expect(ico.subarray(imgOffset, imgOffset + 8).equals(pngSig)).toBe(true)
+      }
+    }
+    expect(sizes).toEqual([16, 32, 48, 64, 256])
   })
 })
 

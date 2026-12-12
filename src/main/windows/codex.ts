@@ -1,5 +1,5 @@
 import { BrowserWindow, screen, type Display, type Rectangle } from 'electron'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { RendererPage } from '@shared/ipc'
 import { panelRect, widePanelRect } from '@shared/layout'
@@ -44,7 +44,8 @@ export function isOwnRendererUrl(url: string): boolean {
   try {
     const p = resolve(fileURLToPath(url.split(/[?#]/)[0])).toLowerCase()
     const root = resolve(join(mainDir, '../renderer')).toLowerCase()
-    return p.startsWith(root)
+    const rootPrefix = root.endsWith(sep) ? root : root + sep
+    return p.startsWith(rootPrefix)
   } catch {
     return false
   }

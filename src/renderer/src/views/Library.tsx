@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import type { AppState, LibraryEntry } from '@shared/types'
 import {
@@ -22,6 +22,12 @@ export function Library({ state }: LibraryProps) {
   const [renameText, setRenameText] = useState('')
   const [refreshingKey, setRefreshingKey] = useState<string | null>(null)
   const [sheets, setSheets] = useState<Record<string, Poe2BuildSheet | null>>({})
+  const [levelDraft, setLevelDraft] = useState(String(character.level))
+  const skipLevelBlurRef = useRef(false)
+
+  useEffect(() => {
+    setLevelDraft(String(character.level))
+  }, [character.level])
 
   const librarySig = useMemo(
     () => library.map((e) => `${e.key}:${e.variant}:${e.capturedAt}`).join('|'),
@@ -65,7 +71,24 @@ export function Library({ state }: LibraryProps) {
 
   const stepLevel = (delta: number): void => {
     const next = Math.max(1, Math.min(100, (character.level || 1) + delta))
+    setLevelDraft(String(next))
     patchChar({ level: next })
+  }
+
+  const commitLevel = (): void => {
+    const trimmed = levelDraft.trim()
+    if (!trimmed) {
+      setLevelDraft(String(character.level))
+      return
+    }
+    const n = Number(trimmed)
+    if (!Number.isFinite(n)) {
+      setLevelDraft(String(character.level))
+      return
+    }
+    const clamped = Math.max(1, Math.min(100, Math.round(n)))
+    setLevelDraft(String(clamped))
+    if (clamped !== character.level) patchChar({ level: clamped })
   }
 
   const handleAddUrl = async (e: React.FormEvent): Promise<void> => {
@@ -185,13 +208,31 @@ export function Library({ state }: LibraryProps) {
                 −
               </button>
               <input
-                type="number"
-                min={1}
-                max={100}
-                value={character.level}
-                onChange={(e) => {
-                  const n = Number(e.target.value)
-                  if (Number.isFinite(n)) patchChar({ level: Math.max(1, Math.min(100, Math.round(n))) })
+                type="text"
+                inputMode="numeric"
+                value={levelDraft}
+                onChange={(e) => setLevelDraft(e.target.value.replace(/[^\d]/g, '').slice(0, 3))}
+                onBlur={() => {
+                  if (skipLevelBlurRef.current) {
+                    skipLevelBlurRef.current = false
+                    return
+                  }
+                  commitLevel()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitLevel()
+                    skipLevelBlurRef.current = true
+                    e.currentTarget.blur()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    e.nativeEvent.stopPropagation()
+                    skipLevelBlurRef.current = true
+                    setLevelDraft(String(character.level))
+                    e.currentTarget.blur()
+                  }
                 }}
                 aria-label="Character Level"
               />
@@ -233,7 +274,7 @@ export function Library({ state }: LibraryProps) {
         {/* Paste Maxroll PoE 2 URL Bar */}
         <form className="add-url-row" onSubmit={(e) => void handleAddUrl(e)}>
           <input
-            type="url"
+            type="text"
             className="field-input"
             placeholder="Paste Maxroll PoE 2 guide or planner URL (maxroll.gg/poe2/...)"
             value={urlInput}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { HUD_ANCHORS, LAYOUT_PRESETS, describeScreen } from '@shared/layout'
 import { PEEK_KEYS, PEEK_KEY_LABELS, PEEK_OPACITY_MAX, PEEK_OPACITY_MIN } from '@shared/peek'
 import type { Poe2GameDataKind } from '@shared/poe2-types'
@@ -50,13 +50,58 @@ export function Settings({ state, onClose }: SettingsProps) {
   const [syncingEe2, setSyncingEe2] = useState(false)
   const [refreshingData, setRefreshingData] = useState(false)
   const [customPathDraft, setCustomPathDraft] = useState(settings.ee2.customConfigPath ?? '')
+  const [skillsKeyDraft, setSkillsKeyDraft] = useState(settings.companion.skillsKey)
+  const [passivesKeyDraft, setPassivesKeyDraft] = useState(settings.companion.passivesKey)
+  const [hotkeysDraft, setHotkeysDraft] = useState(settings.hotkeys)
+  const skipBlurFieldRef = useRef<string | null>(null)
 
   useEffect(() => {
     setCustomPathDraft(settings.ee2.customConfigPath ?? '')
   }, [settings.ee2.customConfigPath])
 
+  useEffect(() => {
+    setSkillsKeyDraft(settings.companion.skillsKey)
+  }, [settings.companion.skillsKey])
+
+  useEffect(() => {
+    setPassivesKeyDraft(settings.companion.passivesKey)
+  }, [settings.companion.passivesKey])
+
+  useEffect(() => {
+    setHotkeysDraft(settings.hotkeys)
+  }, [
+    settings.hotkeys.toggleCodex,
+    settings.hotkeys.toggleHud,
+    settings.hotkeys.openSearch,
+    settings.hotkeys.togglePeek
+  ])
+
   const patch = (p: Partial<SettingsModel>): void => {
     void poe2.invoke('settings:patch', p)
+  }
+
+  const commitSkillsKey = (): void => {
+    const next = skillsKeyDraft.trim().toUpperCase() || 'G'
+    setSkillsKeyDraft(next)
+    if (next !== settings.companion.skillsKey) {
+      patch({ companion: { ...settings.companion, skillsKey: next } })
+    }
+  }
+
+  const commitPassivesKey = (): void => {
+    const next = passivesKeyDraft.trim().toUpperCase() || 'P'
+    setPassivesKeyDraft(next)
+    if (next !== settings.companion.passivesKey) {
+      patch({ companion: { ...settings.companion, passivesKey: next } })
+    }
+  }
+
+  const commitHotkey = (field: keyof SettingsModel['hotkeys']): void => {
+    const next = hotkeysDraft[field].trim()
+    setHotkeysDraft((cur) => ({ ...cur, [field]: next }))
+    if (next !== settings.hotkeys[field]) {
+      patch({ hotkeys: { ...settings.hotkeys, [field]: next } })
+    }
   }
 
   const handleSyncEe2 = async (): Promise<void> => {
@@ -566,10 +611,30 @@ export function Settings({ state, onClose }: SettingsProps) {
                     className="field-input"
                     style={{ width: 76, textAlign: 'center', textTransform: 'uppercase' }}
                     maxLength={8}
-                    value={settings.companion.skillsKey}
-                    onChange={(e) =>
-                      patch({ companion: { ...settings.companion, skillsKey: e.target.value.toUpperCase() || 'G' } })
-                    }
+                    value={skillsKeyDraft}
+                    onChange={(e) => setSkillsKeyDraft(e.target.value.toUpperCase())}
+                    onBlur={() => {
+                      if (skipBlurFieldRef.current === 'skillsKey') {
+                        skipBlurFieldRef.current = null
+                        return
+                      }
+                      commitSkillsKey()
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        commitSkillsKey()
+                        skipBlurFieldRef.current = 'skillsKey'
+                        e.currentTarget.blur()
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        e.nativeEvent.stopPropagation()
+                        skipBlurFieldRef.current = 'skillsKey'
+                        setSkillsKeyDraft(settings.companion.skillsKey)
+                        e.currentTarget.blur()
+                      }
+                    }}
                   />
                 </div>
 
@@ -583,10 +648,30 @@ export function Settings({ state, onClose }: SettingsProps) {
                     className="field-input"
                     style={{ width: 76, textAlign: 'center', textTransform: 'uppercase' }}
                     maxLength={8}
-                    value={settings.companion.passivesKey}
-                    onChange={(e) =>
-                      patch({ companion: { ...settings.companion, passivesKey: e.target.value.toUpperCase() || 'P' } })
-                    }
+                    value={passivesKeyDraft}
+                    onChange={(e) => setPassivesKeyDraft(e.target.value.toUpperCase())}
+                    onBlur={() => {
+                      if (skipBlurFieldRef.current === 'passivesKey') {
+                        skipBlurFieldRef.current = null
+                        return
+                      }
+                      commitPassivesKey()
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        commitPassivesKey()
+                        skipBlurFieldRef.current = 'passivesKey'
+                        e.currentTarget.blur()
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        e.nativeEvent.stopPropagation()
+                        skipBlurFieldRef.current = 'passivesKey'
+                        setPassivesKeyDraft(settings.companion.passivesKey)
+                        e.currentTarget.blur()
+                      }
+                    }}
                   />
                 </div>
 
@@ -766,10 +851,34 @@ export function Settings({ state, onClose }: SettingsProps) {
                       type="text"
                       className="field-input"
                       style={{ width: 120, textAlign: 'center' }}
-                      value={settings.hotkeys[field]}
+                      value={hotkeysDraft[field]}
                       onChange={(e) =>
-                        patch({ hotkeys: { ...settings.hotkeys, [field]: e.target.value.trim() } })
+                        setHotkeysDraft((cur) => ({ ...cur, [field]: e.target.value }))
                       }
+                      onBlur={() => {
+                        const key = `hotkey:${field}`
+                        if (skipBlurFieldRef.current === key) {
+                          skipBlurFieldRef.current = null
+                          return
+                        }
+                        commitHotkey(field)
+                      }}
+                      onKeyDown={(e) => {
+                        const key = `hotkey:${field}`
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          commitHotkey(field)
+                          skipBlurFieldRef.current = key
+                          e.currentTarget.blur()
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          e.nativeEvent.stopPropagation()
+                          skipBlurFieldRef.current = key
+                          setHotkeysDraft((cur) => ({ ...cur, [field]: settings.hotkeys[field] }))
+                          e.currentTarget.blur()
+                        }
+                      }}
                     />
                   </div>
                 ))}

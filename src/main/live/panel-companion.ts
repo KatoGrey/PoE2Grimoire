@@ -12,6 +12,8 @@ import { hotkeyToVks } from '../ee2/clipboard-watch'
 export interface PanelKeyPort {
   keyDown(vk: number): boolean
   isGameForeground(): boolean
+  /** Optional keep-open predicate (e.g. PoE 2 OR Exiled Exchange 2 foreground). Defaults to `isGameForeground`. */
+  shouldKeepOpen?(): boolean
 }
 
 export interface PanelCompanionConfig {
@@ -33,12 +35,13 @@ const VK_LWIN = 0x5b
 const VK_RWIN = 0x5c
 
 const MODIFIER_VKS = new Set<number>([VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN])
+const RESERVED_VKS = new Set<number>([...MODIFIER_VKS, VK_RETURN, VK_ESCAPE])
 const DEFAULT_POLL_MS = 50
 
 function resolveSingleVk(keyName: string): number | null {
   const vks = hotkeyToVks(keyName)
   if (vks.length !== 1) return null
-  return MODIFIER_VKS.has(vks[0]) ? null : vks[0]
+  return RESERVED_VKS.has(vks[0]) ? null : vks[0]
 }
 
 /* ------------------------------------------------------------------ */
@@ -161,7 +164,8 @@ export class PanelCompanionWatcher extends EventEmitter<PanelCompanionEventMap> 
     if (!this.port.isGameForeground()) {
       this._chatOpen = false
       this.prevDown.clear()
-      if (this.openMode !== null && !this.config.pinned) {
+      const keepOpen = this.port.shouldKeepOpen ? this.port.shouldKeepOpen() : false
+      if (!keepOpen && this.openMode !== null && !this.config.pinned) {
         this.openMode = null
         this.emit('close')
       }

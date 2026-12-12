@@ -106,7 +106,11 @@ export function Companion() {
   }, [activeStep])
 
   const spiritReserved = activeStep?.totalSpirit ?? 0
-  const spiritBudget = Math.max(100, appState?.character.spirit.total ?? 100)
+  const rawSpiritTotal = appState?.character.spirit.total
+  const spiritBudget =
+    typeof rawSpiritTotal === 'number' && Number.isFinite(rawSpiritTotal)
+      ? Math.max(0, rawSpiritTotal)
+      : 100
   const overSpirit = spiritReserved > spiritBudget
 
   const { totalSupports, missingSupports } = useMemo(() => {
