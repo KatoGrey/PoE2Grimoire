@@ -5,7 +5,7 @@ import {
   POE2_REGEX_MAX_LEN,
   REGEX_CHIP_GROUPS,
   buildVendorRegexPresets,
-  composeCustomRegex,
+  composeMixedRegex,
   type RegexPreset
 } from '@shared/regex-builder'
 import { Sigil } from '@r/components/Sigil'
@@ -34,11 +34,44 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
     setter((prev) => (prev.includes(term) ? prev.filter((x) => x !== term) : [...prev, term]))
   }
 
+  const chipIncludeSet = useMemo(
+    () =>
+      new Set(
+        REGEX_CHIP_GROUPS.flatMap((g) => g.chips)
+          .filter((c) => c.mode === 'include')
+          .map((c) => c.term)
+      ),
+    []
+  )
+  const chipExcludeSet = useMemo(
+    () =>
+      new Set(
+        REGEX_CHIP_GROUPS.flatMap((g) => g.chips)
+          .filter((c) => c.mode === 'exclude')
+          .map((c) => c.term)
+      ),
+    []
+  )
+
   const loadPresetIntoBuilder = (preset: RegexPreset): void => {
-    setSelectedInclude([...preset.includeTerms])
-    setSelectedExclude([...preset.excludeTerms])
-    setCustomIncludeText('')
-    setCustomExcludeText('')
+    const incChips: string[] = []
+    const incExtra: string[] = []
+    for (const term of preset.includeTerms) {
+      if (chipIncludeSet.has(term)) incChips.push(term)
+      else incExtra.push(term)
+    }
+
+    const excChips: string[] = []
+    const excExtra: string[] = []
+    for (const term of preset.excludeTerms) {
+      if (chipExcludeSet.has(term)) excChips.push(term)
+      else excExtra.push(term)
+    }
+
+    setSelectedInclude(incChips)
+    setSelectedExclude(excChips)
+    setCustomIncludeText(incExtra.join(', '))
+    setCustomExcludeText(excExtra.join(', '))
   }
 
   const composed = useMemo(() => {
@@ -50,7 +83,13 @@ export function RegexBuilder({ state, sheet, copy, pinText, isPinned }: RegexBui
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-    return composeCustomRegex([...selectedInclude, ...extraInc], [...selectedExclude, ...extraExc], POE2_REGEX_MAX_LEN)
+    return composeMixedRegex({
+      rawInclude: selectedInclude,
+      literalInclude: extraInc,
+      rawExclude: selectedExclude,
+      literalExclude: extraExc,
+      maxLen: POE2_REGEX_MAX_LEN
+    })
   }, [selectedInclude, selectedExclude, customIncludeText, customExcludeText])
 
   const pct = Math.min(100, Math.round((composed.length / composed.maxLen) * 100))

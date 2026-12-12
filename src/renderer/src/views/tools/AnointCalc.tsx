@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react'
 import type { AppState } from '@shared/types'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
-import type { AnointCatalogEntry, EmotionCatalogEntry, ReferenceCatalog } from '@shared/reference-types'
+import {
+  matchesOwnedEmotions,
+  type AnointCatalogEntry,
+  type EmotionCatalogEntry,
+  type ReferenceCatalog
+} from '@shared/reference-types'
 import { Art } from '@r/components/Art'
 import { Sigil } from '@r/components/Sigil'
 import { useRates } from '@r/lib/quotes'
@@ -40,7 +45,7 @@ export function AnointCalc({ state, sheet, catalog, league, copy, pinText, isPin
   const [query, setQuery] = useState('')
   const [onlyAnointOnly, setOnlyAnointOnly] = useState(false)
   const [onlyInBuild, setOnlyInBuild] = useState(false)
-  const [ownedIds, setOwnedIds] = useState<string[]>([])
+  const [ownedCounts, setOwnedCounts] = useState<Record<string, number>>({})
   const [limit, setLimit] = useState(60)
 
   const { data: emoRates } = useRates(league, state.settings.inlay.prices, 'Delirium')
@@ -63,8 +68,21 @@ export function AnointCalc({ state, sheet, catalog, league, copy, pinText, isPin
     return { amuletTarget: target, buildNotables: notables }
   }, [sheet])
 
-  const toggleOwned = (id: string): void => {
-    setOwnedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  const totalOwnedCount = useMemo(
+    () => Object.values(ownedCounts).reduce((sum, n) => sum + (n > 0 ? n : 0), 0),
+    [ownedCounts]
+  )
+
+  const cycleOwned = (id: string): void => {
+    setOwnedCounts((prev) => {
+      const next = ((prev[id] ?? 0) + 1) % 4
+      if (next === 0) {
+        const copyMap = { ...prev }
+        delete copyMap[id]
+        return copyMap
+      }
+      return { ...prev, [id]: next }
+    })
   }
 
   const enriched = useMemo(() => {
@@ -90,13 +108,11 @@ export function AnointCalc({ state, sheet, catalog, league, copy, pinText, isPin
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const ownedSet = new Set(ownedIds)
     const list = enriched.filter(({ entry, inBuild }) => {
       if (onlyAnointOnly && !entry.anointOnly) return false
       if (onlyInBuild && !inBuild) return false
       if (mode === 'reverse') {
-        if (ownedSet.size === 0) return false
-        if (!entry.emotions.every((e) => ownedSet.has(e.id))) return false
+        if (!matchesOwnedEmotions(entry, ownedCounts)) return false
       }
       if (q) {
         const hay = `${entry.passiveName} ${entry.stats.join(' ')} ${entry.emotions.map((e) => e.name).join(' ')}`.toLowerCase()
@@ -114,7 +130,7 @@ export function AnointCalc({ state, sheet, catalog, league, copy, pinText, isPin
       return a.entry.passiveName.localeCompare(b.entry.passiveName)
     })
     return list
-  }, [enriched, query, onlyAnointOnly, onlyInBuild, mode, ownedIds])
+  }, [enriched, query, onlyAnointOnly, onlyInBuild, mode, ownedCounts])
 
   const pinAnoint = (entry: AnointCatalogEntry): void => {
     const id = `anoint-${entry.passiveKey}`
@@ -141,7 +157,7 @@ export function AnointCalc({ state, sheet, catalog, league, copy, pinText, isPin
               className={`btn btn-sm ${mode === 'reverse' ? 'btn-primary' : ''}`}
               onClick={() => setMode('reverse')}
             >
-              Emotions I Own ({ownedIds.length})
+              Emotions I Own ({totalOwnedCount})
             </button>
           </div>
         </div>
@@ -183,27 +199,31 @@ export function AnointCalc({ state, sheet, catalog, league, copy, pinText, isPin
           {mode === 'reverse' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div className="tl-row-between">
-                <span className="tl-muted">Toggle the Liquid Emotions in your stash to see every craftable Anoint:</span>
-                {ownedIds.length > 0 && (
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setOwnedIds([])}>
-                    Clear All
+                <span className="tl-muted">
+                  Click each Liquid Emotion to set owned count (cycles ×1 → ×2 → ×3 → 0) for exact duplicate-emotion matching:
+                </span>
+                {totalOwnedCount > 0 && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setOwnedCounts({})}>
+                    Reset
                   </button>
                 )}
               </div>
               <div className="tl-emotion-tray">
                 {catalog.emotions.map((emo) => {
-                  const pressed = ownedIds.includes(emo.id)
+                  const qty = ownedCounts[emo.id] ?? 0
                   const price = lookupEmotionPrice(exactPrices, normPrices, emo)
                   return (
                     <button
                       key={emo.id}
                       type="button"
                       className="tl-emotion-chip"
-                      aria-pressed={pressed}
-                      onClick={() => toggleOwned(emo.id)}
+                      aria-pressed={qty > 0}
+                      title="Click to cycle owned quantity (0 → ×1 → ×2 → ×3)"
+                      onClick={() => cycleOwned(emo.id)}
                     >
                       <Art icon={emo.icon} name={emo.name} size={20} gear />
                       <span>{emo.name}</span>
+                      {qty > 0 && <span className="pill pill-accent">×{qty}</span>}
                       {price !== undefined && <span className="tl-pill-count">{fmtCost(price, unit)}</span>}
                     </button>
                   )
@@ -221,7 +241,7 @@ export function AnointCalc({ state, sheet, catalog, league, copy, pinText, isPin
         </div>
       </section>
 
-      {mode === 'reverse' && ownedIds.length === 0 ? (
+      {mode === 'reverse' && totalOwnedCount === 0 ? (
         <div className="tl-panel">
           <div className="tl-panel-body tl-muted">
             Click one or more Liquid Emotions above to discover every Notable passive you can instill onto your Amulet.

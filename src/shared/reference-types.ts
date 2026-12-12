@@ -27,6 +27,10 @@ export interface RuneCatalogEntry {
   id: string
   name: string
   kind: 'Rune' | 'SoulCore' | 'Talisman'
+  /** Player-facing subtype label (e.g. 'Rune', 'Soul Core', 'Idol', 'Abyssal Eye', 'Congealed Mist'). */
+  kindLabel?: string
+  /** Optional socketable equip limit group from PoE 2 game data (e.g. 'GenericLimit1', 'AldursLegacyLimit1'). */
+  limit?: string
   icon?: string
   dropLevel?: number
   effects: RuneEffectEntry[]
@@ -42,6 +46,8 @@ export interface EssenceCatalogEntry {
   id: string
   name: string
   tier: number
+  /** PoE 2 Essence target rarity: tier 0 (Lesser/Normal/Greater) = 'magic' -> Rare; tier >= 1 (Perfect/Corrupted/Abyss) = 'rare' replace. */
+  targetRarity: 'magic' | 'rare'
   icon?: string
   modEffects: EssenceModEffect[]
 }
@@ -63,4 +69,33 @@ export interface ReferenceCatalog {
   runes: RuneCatalogEntry[]
   essences: EssenceCatalogEntry[]
   omens: OmenCatalogEntry[]
+}
+
+/**
+ * Multiset check for Liquid Emotion reverse matching:
+ * every emotion ID required by the recipe must have owned quantity >= required multiplicity
+ * (so `Ire + Ire + Greed` requires at least 2× Ire and 1× Greed).
+ */
+export function matchesOwnedEmotions(
+  entry: Pick<AnointCatalogEntry, 'emotions'>,
+  ownedCounts: Record<string, number>
+): boolean {
+  if (!entry.emotions.length) return false
+  let hasAnyOwned = false
+  for (const qty of Object.values(ownedCounts)) {
+    if (qty > 0) {
+      hasAnyOwned = true
+      break
+    }
+  }
+  if (!hasAnyOwned) return false
+
+  const required = new Map<string, number>()
+  for (const emo of entry.emotions) {
+    required.set(emo.id, (required.get(emo.id) ?? 0) + 1)
+  }
+  for (const [id, need] of required.entries()) {
+    if ((ownedCounts[id] ?? 0) < need) return false
+  }
+  return true
 }

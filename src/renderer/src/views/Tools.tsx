@@ -55,7 +55,7 @@ export function Tools({ state }: { state: AppState }) {
     return () => {
       live = false
     }
-  }, [state.gameData.updatedAt])
+  }, [state.gameData.updatedAt, state.gameData.kinds.data, state.gameData.kinds.tree])
 
   useEffect(() => () => clearTimeout(statusTimerRef.current), [])
 

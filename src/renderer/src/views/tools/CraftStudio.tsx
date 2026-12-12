@@ -23,7 +23,31 @@ interface ItemOption {
   item: ParsedEquipment
 }
 
-function buildTemplateItem(gear: Poe2GearItem): ParsedEquipment {
+function inferTemplateItemClass(gear: Poe2GearItem): string {
+  const base = `${gear.baseType ?? ''} ${gear.name ?? ''}`.toLowerCase()
+  if (/\bcrossbow\b/.test(base)) return 'Crossbows'
+  if (/\bbow\b/.test(base)) return 'Bows'
+  if (/\bquarterstaff|warstaff\b/.test(base)) return 'Quarterstaves'
+  if (/\bstaff\b/.test(base)) return 'Staves'
+  if (/\bgreat(?:hammer|maul|mace)|two[\s-]?hand(?:ed)?\s+mace|maul|hammer\b/.test(base)) return 'Two Hand Maces'
+  if (/\bmace|club|morningstar|sceptre\b/.test(base)) {
+    return /\bsceptre\b/.test(base) ? 'Sceptres' : 'One Hand Maces'
+  }
+  if (/\bgreatsword|two[\s-]?hand(?:ed)?\s+sword\b/.test(base)) return 'Two Hand Swords'
+  if (/\bsword|blade|rapier|scimitar\b/.test(base)) return 'One Hand Swords'
+  if (/\bgreataxe|two[\s-]?hand(?:ed)?\s+axe\b/.test(base)) return 'Two Hand Axes'
+  if (/\baxe|hatchet|cleaver\b/.test(base)) return 'One Hand Axes'
+  if (/\bdagger|dirk|kris|knife\b/.test(base)) return 'Daggers'
+  if (/\bclaw\b/.test(base)) return 'Claws'
+  if (/\bspear|lance|pike|halberd|glaive\b/.test(base)) return 'Spears'
+  if (/\bflail\b/.test(base)) return 'Flails'
+  if (/\btalisman\b/.test(base)) return 'Talismans'
+  if (/\bwand\b/.test(base)) return 'Wands'
+  if (/\bquiver\b/.test(base)) return 'Quivers'
+  if (/\bbuckler\b/.test(base)) return 'Bucklers'
+  if (/\bshield|targe|aegis\b/.test(base)) return 'Shields'
+  if (/\bfocus\b/.test(base)) return 'Foci'
+
   const classBySlot: Partial<Record<GearSlotKey, string>> = {
     Weapon: 'Wands',
     Weapon2: 'Wands',
@@ -38,10 +62,14 @@ function buildTemplateItem(gear: Poe2GearItem): ParsedEquipment {
     Ring2: 'Rings',
     Belt: 'Belts'
   }
+  return classBySlot[gear.slot] ?? gear.slotLabel
+}
+
+function buildTemplateItem(gear: Poe2GearItem): ParsedEquipment {
   return {
     kind: 'equipment',
     raw: '',
-    itemClass: classBySlot[gear.slot] ?? gear.slotLabel,
+    itemClass: inferTemplateItemClass(gear),
     rarity: gear.rarity === 'unique' ? 'unique' : 'normal',
     name: gear.baseType || gear.name,
     baseType: gear.baseType || gear.name,
@@ -287,8 +315,8 @@ export function CraftStudio({ state, sheet, catalog, league, notify }: CraftStud
 
               {plan.tip && <div className="tl-tip">{plan.tip}</div>}
 
-              {/* Visual 3P / 3S Affix Slot Breakdown */}
-              {plan.maxPrefixes > 0 && (
+              {/* Visual Prefix / Suffix Affix Slot Breakdown (hidden for Normal/Unique) */}
+              {(plan.maxPrefixes > 0 || plan.maxSuffixes > 0) && (
                 <div className="tl-affix-grid">
                   <div className="tl-affix-col">
                     <div className="tl-affix-col-head">

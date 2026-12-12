@@ -302,12 +302,19 @@ const TRIAL_RULES: readonly TrialRule[] = [
     name: 'Unquenchable Thirst',
     category: 'Minor Affliction',
     effect: 'Flasks do not refill upon completing a room.',
-    evaluate: ({ traits }) => ({
-      grade: traits?.hasChaosInoculation ? 'safe' : 'caution',
-      buildNote: traits?.hasChaosInoculation
-        ? 'Mostly harmless for CI builds that do not lean on Life Flasks.'
-        : 'Watch flask charges heading into Floor bosses.'
-    })
+    evaluate: ({ traits }) => {
+      const ciNoMana = Boolean(
+        traits?.hasChaosInoculation && !traits.usesMana && !traits.hasMindOverMatter
+      )
+      return {
+        grade: ciNoMana ? 'safe' : 'caution',
+        buildNote: ciNoMana
+          ? 'Mostly harmless for CI builds that rely on neither Life nor Mana Flasks.'
+          : traits?.hasChaosInoculation
+            ? 'Watch Mana Flask charges closely — CI casters/MoM builds still depend on Mana recovery.'
+            : 'Watch Life and Mana Flask charges heading into Floor bosses.'
+      }
+    }
   },
   {
     id: 'sek-leaking-purse',
@@ -479,7 +486,13 @@ const TRIAL_RULES: readonly TrialRule[] = [
     category: 'Ultimatum Mod',
     effect: 'Monster hits break your Armour and increase Physical damage taken.',
     evaluate: ({ traits }) => {
-      if (traits?.usesArmour) {
+      if (!traits) {
+        return {
+          grade: 'caution',
+          buildNote: 'Run-killer for Armour builds; low impact for pure ES or Evasion characters.'
+        }
+      }
+      if (traits.usesArmour) {
         return {
           grade: 'killer',
           buildNote: 'Strips your primary Armour mitigation during high-density Chaos waves.'
@@ -577,7 +590,13 @@ const TRIAL_RULES: readonly TrialRule[] = [
     category: 'Ultimatum Mod',
     effect: 'Monsters gain +40% Elemental Resistances and Ailment Threshold.',
     evaluate: ({ traits }) => {
-      if (traits?.damageTypes.elemental) {
+      if (!traits) {
+        return {
+          grade: 'caution',
+          buildNote: 'Slows Elemental builds without Exposure/Penetration; negligible for Physical or Chaos builds.'
+        }
+      }
+      if (traits.damageTypes.elemental) {
         return {
           grade: 'caution',
           buildNote: 'Slows clear speed on Elemental builds unless you run Exposure / Penetration / Curse.'

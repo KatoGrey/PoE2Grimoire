@@ -95,17 +95,23 @@ function classifyOmen(id: string, name: string, summary: string): OmenCategory {
   return 'other'
 }
 
-function mapSoulCoreKind(rawType: unknown, id: string): 'Rune' | 'SoulCore' | 'Talisman' {
+function mapSoulCoreKind(
+  rawType: unknown,
+  id: string
+): { kind: 'Rune' | 'SoulCore' | 'Talisman'; kindLabel: string } {
   if (typeof rawType === 'string') {
     const t = rawType.toLowerCase()
-    if (t === 'rune') return 'Rune'
-    if (t === 'soulcore' || t === 'soul_core') return 'SoulCore'
-    return 'Talisman'
+    if (t === 'rune') return { kind: 'Rune', kindLabel: 'Rune' }
+    if (t === 'soulcore' || t === 'soul_core') return { kind: 'SoulCore', kindLabel: 'Soul Core' }
+    if (t === 'idol') return { kind: 'Talisman', kindLabel: 'Idol' }
+    if (t === 'abyssaleye') return { kind: 'Talisman', kindLabel: 'Abyssal Eye' }
+    if (t === 'congealedmist') return { kind: 'Talisman', kindLabel: 'Congealed Mist' }
+    return { kind: 'Talisman', kindLabel: 'Talisman' }
   }
   const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
-  if (/^Rune/i.test(leaf)) return 'Rune'
-  if (/^SoulCore/i.test(leaf)) return 'SoulCore'
-  return 'Talisman'
+  if (/^Rune/i.test(leaf)) return { kind: 'Rune', kindLabel: 'Rune' }
+  if (/^SoulCore/i.test(leaf)) return { kind: 'SoulCore', kindLabel: 'Soul Core' }
+  return { kind: 'Talisman', kindLabel: 'Talisman' }
 }
 
 /* ------------------------------------------------------------------ */
@@ -225,10 +231,23 @@ const FALLBACK_ANOINTS: AnointCatalogEntry[] = [
 
 const FALLBACK_RUNES: RuneCatalogEntry[] = [
   {
+    id: 'Metadata/Items/SoulCores/RuneFireLesser',
+    name: 'Lesser Desert Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 5,
+    effects: [
+      { slot: 'Martial Weapon', stats: ['Adds 4 to 7 Fire Damage'] },
+      { slot: 'Wand or Staff', stats: ['Gain 10% of Damage as Extra Fire Damage'] },
+      { slot: 'Armour', stats: ['+10% to Fire Resistance'] }
+    ]
+  },
+  {
     id: 'Metadata/Items/SoulCores/RuneFire',
     name: 'Desert Rune',
     kind: 'Rune',
-    dropLevel: 12,
+    kindLabel: 'Rune',
+    dropLevel: 31,
     effects: [
       { slot: 'Martial Weapon', stats: ['Adds 7 to 11 Fire Damage'] },
       { slot: 'Wand or Staff', stats: ['Gain 14% of Damage as Extra Fire Damage'] },
@@ -239,7 +258,8 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneFireGreater',
     name: 'Greater Desert Rune',
     kind: 'Rune',
-    dropLevel: 50,
+    kindLabel: 'Rune',
+    dropLevel: 52,
     effects: [
       { slot: 'Martial Weapon', stats: ['Adds 13 to 20 Fire Damage'] },
       { slot: 'Wand or Staff', stats: ['Gain 18% of Damage as Extra Fire Damage'] },
@@ -247,10 +267,35 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     ]
   },
   {
+    id: 'Metadata/Items/SoulCores/RuneFirePerfect',
+    name: 'Perfect Desert Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 65,
+    effects: [
+      { slot: 'Martial Weapon', stats: ['Adds 18 to 28 Fire Damage'] },
+      { slot: 'Wand or Staff', stats: ['Gain 22% of Damage as Extra Fire Damage'] },
+      { slot: 'Armour', stats: ['+22% to Fire Resistance'] }
+    ]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneColdLesser',
+    name: 'Lesser Glacial Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 5,
+    effects: [
+      { slot: 'Martial Weapon', stats: ['Adds 4 to 6 Cold Damage'] },
+      { slot: 'Wand or Staff', stats: ['Gain 10% of Damage as Extra Cold Damage'] },
+      { slot: 'Armour', stats: ['+10% to Cold Resistance'] }
+    ]
+  },
+  {
     id: 'Metadata/Items/SoulCores/RuneCold',
     name: 'Glacial Rune',
     kind: 'Rune',
-    dropLevel: 12,
+    kindLabel: 'Rune',
+    dropLevel: 31,
     effects: [
       { slot: 'Martial Weapon', stats: ['Adds 6 to 10 Cold Damage'] },
       { slot: 'Wand or Staff', stats: ['Gain 14% of Damage as Extra Cold Damage'] },
@@ -261,7 +306,8 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneColdGreater',
     name: 'Greater Glacial Rune',
     kind: 'Rune',
-    dropLevel: 50,
+    kindLabel: 'Rune',
+    dropLevel: 52,
     effects: [
       { slot: 'Martial Weapon', stats: ['Adds 12 to 18 Cold Damage'] },
       { slot: 'Wand or Staff', stats: ['Gain 18% of Damage as Extra Cold Damage'] },
@@ -269,10 +315,35 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     ]
   },
   {
+    id: 'Metadata/Items/SoulCores/RuneColdPerfect',
+    name: 'Perfect Glacial Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 65,
+    effects: [
+      { slot: 'Martial Weapon', stats: ['Adds 16 to 24 Cold Damage'] },
+      { slot: 'Wand or Staff', stats: ['Gain 22% of Damage as Extra Cold Damage'] },
+      { slot: 'Armour', stats: ['+22% to Cold Resistance'] }
+    ]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneLightningLesser',
+    name: 'Lesser Storm Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 5,
+    effects: [
+      { slot: 'Martial Weapon', stats: ['Adds 1 to 12 Lightning Damage'] },
+      { slot: 'Wand or Staff', stats: ['Gain 10% of Damage as Extra Lightning Damage'] },
+      { slot: 'Armour', stats: ['+10% to Lightning Resistance'] }
+    ]
+  },
+  {
     id: 'Metadata/Items/SoulCores/RuneLightning',
     name: 'Storm Rune',
     kind: 'Rune',
-    dropLevel: 12,
+    kindLabel: 'Rune',
+    dropLevel: 31,
     effects: [
       { slot: 'Martial Weapon', stats: ['Adds 1 to 20 Lightning Damage'] },
       { slot: 'Wand or Staff', stats: ['Gain 14% of Damage as Extra Lightning Damage'] },
@@ -283,7 +354,8 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneLightningGreater',
     name: 'Greater Storm Rune',
     kind: 'Rune',
-    dropLevel: 50,
+    kindLabel: 'Rune',
+    dropLevel: 52,
     effects: [
       { slot: 'Martial Weapon', stats: ['Adds 1 to 36 Lightning Damage'] },
       { slot: 'Wand or Staff', stats: ['Gain 18% of Damage as Extra Lightning Damage'] },
@@ -291,9 +363,70 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     ]
   },
   {
+    id: 'Metadata/Items/SoulCores/RuneLightningPerfect',
+    name: 'Perfect Storm Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 65,
+    effects: [
+      { slot: 'Martial Weapon', stats: ['Adds 1 to 50 Lightning Damage'] },
+      { slot: 'Wand or Staff', stats: ['Gain 22% of Damage as Extra Lightning Damage'] },
+      { slot: 'Armour', stats: ['+22% to Lightning Resistance'] }
+    ]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneStrengthLesser',
+    name: 'Lesser Robust Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 5,
+    effects: [{ slot: 'All', stats: ['+6 to Strength'] }]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneStrengthPerfect',
+    name: 'Perfect Robust Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 65,
+    effects: [{ slot: 'All', stats: ['+14 to Strength'] }]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneDexterityLesser',
+    name: 'Lesser Adept Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 5,
+    effects: [{ slot: 'All', stats: ['+6 to Dexterity'] }]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneDexterityPerfect',
+    name: 'Perfect Adept Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 65,
+    effects: [{ slot: 'All', stats: ['+14 to Dexterity'] }]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneIntelligenceLesser',
+    name: 'Lesser Resolve Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 5,
+    effects: [{ slot: 'All', stats: ['+6 to Intelligence'] }]
+  },
+  {
+    id: 'Metadata/Items/SoulCores/RuneIntelligencePerfect',
+    name: 'Perfect Resolve Rune',
+    kind: 'Rune',
+    kindLabel: 'Rune',
+    dropLevel: 65,
+    effects: [{ slot: 'All', stats: ['+14 to Intelligence'] }]
+  },
+  {
     id: 'Metadata/Items/SoulCores/RunePhysical',
     name: 'Iron Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 12,
     effects: [
       { slot: 'Martial Weapon', stats: ['20% increased Physical Damage'] },
@@ -304,6 +437,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RunePhysicalGreater',
     name: 'Greater Iron Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 50,
     effects: [
       { slot: 'Martial Weapon', stats: ['25% increased Physical Damage'] },
@@ -314,6 +448,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneLife',
     name: 'Body Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 16,
     effects: [
       { slot: 'Martial Weapon', stats: ['Leeches 2.5% of Physical Damage as Life'] },
@@ -324,6 +459,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneMana',
     name: 'Mind Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 16,
     effects: [
       { slot: 'Martial Weapon', stats: ['Leeches 2% of Physical Damage as Mana'] },
@@ -334,6 +470,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneLifeRegen',
     name: 'Rebirth Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 20,
     effects: [
       { slot: 'Martial Weapon', stats: ['Gain 20 Life per Enemy Killed'] },
@@ -344,6 +481,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneManaRegen',
     name: 'Inspiration Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 20,
     effects: [
       { slot: 'Martial Weapon', stats: ['Gain 16 Mana per Enemy Killed'] },
@@ -354,6 +492,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneStun',
     name: 'Stone Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 24,
     effects: [
       { slot: 'Martial Weapon', stats: ['Causes 25% increased Stun Buildup'] },
@@ -364,6 +503,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/RuneAccuracy',
     name: 'Vision Rune',
     kind: 'Rune',
+    kindLabel: 'Rune',
     dropLevel: 24,
     effects: [
       { slot: 'Martial Weapon', stats: ['+80 to Accuracy Rating'] },
@@ -374,6 +514,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/SoulCoreChaos',
     name: 'Soul Core of Tacati',
     kind: 'SoulCore',
+    kindLabel: 'Soul Core',
     dropLevel: 55,
     effects: [
       { slot: 'Martial Weapon', stats: ['15% chance to Poison on Hit with this weapon'] },
@@ -384,6 +525,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/SoulCoreAllRes',
     name: 'Soul Core of Citaqualotl',
     kind: 'SoulCore',
+    kindLabel: 'Soul Core',
     dropLevel: 60,
     effects: [
       { slot: 'Martial Weapon', stats: ['30% increased Elemental Damage with Attacks'] },
@@ -394,6 +536,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/SoulCoreAttributes',
     name: 'Soul Core of Azcapa',
     kind: 'SoulCore',
+    kindLabel: 'Soul Core',
     dropLevel: 65,
     effects: [
       { slot: 'Martial Weapon', stats: ['+15 to Spirit'] },
@@ -404,6 +547,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/SoulCoreStr',
     name: 'Soul Core of Atmohua',
     kind: 'SoulCore',
+    kindLabel: 'Soul Core',
     dropLevel: 55,
     effects: [
       { slot: 'Martial Weapon', stats: ['Convert 20% of Requirements to Strength'] },
@@ -414,6 +558,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/SoulCoreDex',
     name: 'Soul Core of Cholotl',
     kind: 'SoulCore',
+    kindLabel: 'Soul Core',
     dropLevel: 55,
     effects: [
       { slot: 'Martial Weapon', stats: ['Convert 20% of Requirements to Dexterity'] },
@@ -424,6 +569,7 @@ const FALLBACK_RUNES: RuneCatalogEntry[] = [
     id: 'Metadata/Items/SoulCores/SoulCoreInt',
     name: 'Soul Core of Zantipi',
     kind: 'SoulCore',
+    kindLabel: 'Soul Core',
     dropLevel: 55,
     effects: [
       { slot: 'Martial Weapon', stats: ['Convert 20% of Requirements to Intelligence'] },
@@ -436,16 +582,28 @@ const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
   {
     id: 'Metadata/Items/Currency/CurrencyEssenceLife',
     name: 'Essence of the Body',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Armour or Belt', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt'], statSummary: '+(50–69) to maximum Life' },
       { category: 'Jewellery', itemClasses: ['Ring', 'Amulet'], statSummary: '+(40–55) to maximum Life' }
     ]
   },
   {
+    id: 'Metadata/Items/Currency/CurrencyPerfectEssenceLife',
+    name: 'Perfect Essence of the Body',
+    tier: 1,
+    targetRarity: 'rare',
+    modEffects: [
+      { category: 'Armour or Belt', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt'], statSummary: '+(85–109) to maximum Life' },
+      { category: 'Jewellery', itemClasses: ['Ring', 'Amulet'], statSummary: '+(65–84) to maximum Life' }
+    ]
+  },
+  {
     id: 'Metadata/Items/Currency/CurrencyEssenceMana',
     name: 'Essence of the Mind',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Armour or Jewellery', itemClasses: ['Helmet', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(45–65) to maximum Mana' }
     ]
@@ -453,7 +611,8 @@ const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
   {
     id: 'Metadata/Items/Currency/CurrencyEssenceDefences',
     name: 'Essence of Enhancement',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Armour', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Focus', 'TowerShield'], statSummary: '(35–55)% increased Armour, Evasion or Energy Shield' }
     ]
@@ -461,25 +620,48 @@ const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
   {
     id: 'Metadata/Items/Currency/CurrencyEssenceSpeed',
     name: 'Essence of Haste',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Boots', itemClasses: ['Boots'], statSummary: '(15–25)% increased Movement Speed' },
       { category: 'Weapons & Gloves', itemClasses: ['Gloves', 'Bow', 'Crossbow', 'Wand', 'Staff'], statSummary: '(10–16)% increased Attack or Cast Speed' }
     ]
   },
   {
+    id: 'Metadata/Items/Currency/CurrencyPerfectEssenceSpeed',
+    name: 'Perfect Essence of Haste',
+    tier: 1,
+    targetRarity: 'rare',
+    modEffects: [
+      { category: 'Boots', itemClasses: ['Boots'], statSummary: '(25–30)% increased Movement Speed' },
+      { category: 'Weapons & Gloves', itemClasses: ['Gloves', 'Bow', 'Crossbow', 'Wand', 'Staff'], statSummary: '(17–22)% increased Attack or Cast Speed' }
+    ]
+  },
+  {
     id: 'Metadata/Items/Currency/CurrencyEssenceFire',
     name: 'Essence of Flames',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(24–35)% to Fire Resistance' },
       { category: 'Weapons', itemClasses: ['Wand', 'Staff', 'Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace'], statSummary: 'Added Fire Damage / increased Fire Damage' }
     ]
   },
   {
+    id: 'Metadata/Items/Currency/CurrencyPerfectEssenceFire',
+    name: 'Perfect Essence of Flames',
+    tier: 1,
+    targetRarity: 'rare',
+    modEffects: [
+      { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(36–45)% to Fire Resistance' },
+      { category: 'Weapons', itemClasses: ['Wand', 'Staff', 'Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace'], statSummary: 'Added Fire Damage / increased Fire Damage' }
+    ]
+  },
+  {
     id: 'Metadata/Items/Currency/CurrencyEssenceCold',
     name: 'Essence of Ice',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(24–35)% to Cold Resistance' },
       { category: 'Weapons', itemClasses: ['Wand', 'Staff', 'Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace'], statSummary: 'Added Cold Damage / increased Cold Damage' }
@@ -488,7 +670,8 @@ const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
   {
     id: 'Metadata/Items/Currency/CurrencyEssenceLightning',
     name: 'Essence of Electricity',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(24–35)% to Lightning Resistance' },
       { category: 'Weapons', itemClasses: ['Wand', 'Staff', 'Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace'], statSummary: 'Added Lightning Damage / increased Lightning Damage' }
@@ -497,7 +680,8 @@ const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
   {
     id: 'Metadata/Items/Currency/CurrencyEssenceChaos',
     name: 'Essence of Ruin',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Armour & Jewellery', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(13–19)% to Chaos Resistance' }
     ]
@@ -505,7 +689,8 @@ const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
   {
     id: 'Metadata/Items/Currency/CurrencyEssenceAttributes',
     name: 'Essence of the Infinite',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Equipment', itemClasses: ['Helmet', 'Body Armour', 'Gloves', 'Boots', 'Belt', 'Ring', 'Amulet'], statSummary: '+(16–24) to Strength, Dexterity or Intelligence' }
     ]
@@ -513,15 +698,26 @@ const FALLBACK_ESSENCES: EssenceCatalogEntry[] = [
   {
     id: 'Metadata/Items/Currency/CurrencyEssenceCaster',
     name: 'Essence of Sorcery',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Caster Weapons', itemClasses: ['Wand', 'Staff', 'Focus', 'Amulet'], statSummary: '(40–65)% increased Spell Damage / +Level of Spell Skills' }
     ]
   },
   {
+    id: 'Metadata/Items/Currency/CurrencyPerfectEssenceCaster',
+    name: 'Perfect Essence of Sorcery',
+    tier: 1,
+    targetRarity: 'rare',
+    modEffects: [
+      { category: 'Caster Weapons', itemClasses: ['Wand', 'Staff', 'Focus', 'Amulet'], statSummary: '(70–95)% increased Spell Damage / +Level of Spell Skills' }
+    ]
+  },
+  {
     id: 'Metadata/Items/Currency/CurrencyEssencePhysical',
     name: 'Essence of Abrasion',
-    tier: 1,
+    tier: 0,
+    targetRarity: 'magic',
     modEffects: [
       { category: 'Martial Weapons', itemClasses: ['Bow', 'Crossbow', 'One Hand Mace', 'Two Hand Mace', 'Warstaff', 'Spear'], statSummary: '(50–75)% increased Physical Damage' }
     ]
@@ -806,7 +1002,8 @@ export function buildReferenceCatalog(
     if (!soulCore || !isObj(soulCore.stats)) continue
 
     const name = nonEmpty(rawItem.name) ?? lookup.itemBase(id).name
-    const kind = mapSoulCoreKind(soulCore.type, id)
+    const { kind, kindLabel } = mapSoulCoreKind(soulCore.type, id)
+    const limit = nonEmpty(soulCore.limit)
     const icon = resolveItemIcon(id, rawItem)
     const dropLevel = finiteNum(rawItem.drop_level)
 
@@ -828,6 +1025,8 @@ export function buildReferenceCatalog(
       id,
       name,
       kind,
+      kindLabel,
+      ...(limit ? { limit } : {}),
       ...(icon ? { icon } : {}),
       ...(dropLevel !== undefined ? { dropLevel } : {}),
       effects
@@ -844,6 +1043,7 @@ export function buildReferenceCatalog(
       const itemEntry = isObj(items[id]) ? (items[id] as Obj) : undefined
       const name = (itemEntry ? nonEmpty(itemEntry.name) : undefined) ?? lookup.itemBase(id).name
       const tier = finiteNum(rawEss.tier) ?? 0
+      const targetRarity: 'magic' | 'rare' = tier === 0 ? 'magic' : 'rare'
       const icon = resolveItemIcon(id, itemEntry)
       const modsRaw = Array.isArray(rawEss.mods) ? rawEss.mods : []
       const modEffects: EssenceModEffect[] = []
@@ -851,15 +1051,37 @@ export function buildReferenceCatalog(
       for (const m of modsRaw) {
         if (!isObj(m)) continue
         const catKey = nonEmpty(m.type)
+        if (!catKey) continue
+        const explicitText = nonEmpty(m.text)
         const modId = nonEmpty(m.mod)
-        if (!catKey || !modId) continue
+        const displayModId = nonEmpty(m.display_mod)
+        const randomMods = Array.isArray(m.random_mods)
+          ? m.random_mods.filter((rm): rm is string => typeof rm === 'string' && rm.trim() !== '')
+          : []
+        if (!explicitText && !modId && !displayModId && randomMods.length === 0) continue
+
         const catObj = isObj(essenceCategories[catKey]) ? (essenceCategories[catKey] as Obj) : undefined
         const category = catObj && nonEmpty(catObj.text) ? stripMarkup(catObj.text as string) : lookup.humanizeMetadataId(catKey)
         const itemClasses =
           catObj && Array.isArray(catObj.item_classes)
             ? catObj.item_classes.filter((c): c is string => typeof c === 'string')
             : []
-        const statSummary = formatEssenceMod(modId)
+
+        let statSummary: string
+        if (explicitText) {
+          statSummary = stripMarkup(explicitText)
+        } else if (modId) {
+          statSummary = formatEssenceMod(modId)
+        } else if (displayModId) {
+          statSummary = formatEssenceMod(displayModId)
+        } else {
+          statSummary = randomMods
+            .slice(0, 3)
+            .map((rm) => formatEssenceMod(rm))
+            .filter(Boolean)
+            .join(' / ')
+        }
+
         modEffects.push({ category, itemClasses, statSummary })
       }
 
@@ -867,6 +1089,7 @@ export function buildReferenceCatalog(
         id,
         name,
         tier,
+        targetRarity,
         ...(icon ? { icon } : {}),
         modEffects
       })

@@ -10,6 +10,8 @@ import {
   type GemCheckRef
 } from './ui-helpers'
 import type { SkillStep } from '@shared/poe2-types'
+import { createGameDataLookup } from '../../../main/gamedata/lookup'
+import { buildReferenceCatalog } from '../../../main/gamedata/reference-data'
 
 export {
   collectGemCheckRefsInSheet,
@@ -146,6 +148,8 @@ function createFallbackBridge(): Poe2Bridge {
         return state.character as ReturnType<Invokes[K]>
       } else if (name === 'lookup') {
         return [] as unknown as ReturnType<Invokes[K]>
+      } else if (name === 'reference:get') {
+        return buildReferenceCatalog(undefined, undefined, createGameDataLookup({})) as ReturnType<Invokes[K]>
       } else if (name === 'build:get' || name === 'build:tree' || name === 'build:diff') {
         return null as ReturnType<Invokes[K]>
       } else if (name === 'syncEe2Config') {

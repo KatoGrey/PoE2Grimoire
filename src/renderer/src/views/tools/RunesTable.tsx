@@ -15,15 +15,33 @@ type SlotTab = 'All' | 'Armour' | 'Martial Weapon' | 'Wand or Staff' | 'Other'
 type KindFilter = 'All' | RuneCatalogEntry['kind']
 type SortBy = 'name' | 'price' | 'level'
 
-const PRIMARY_SLOTS = new Set(['armour', 'martial weapon', 'wand or staff'])
+function matchesPrimarySlotTab(slot: string, tab: 'Armour' | 'Martial Weapon' | 'Wand or Staff'): boolean {
+  const s = slot.toLowerCase()
+  if (s === 'all') return true
+  if (tab === 'Armour') {
+    return /\b(?:armour|body\s+armour|helmets?|gloves?|boots?|shields?|bucklers?|targes?|non-parrying\s+shields?)\b/.test(
+      s
+    )
+  }
+  if (tab === 'Martial Weapon') {
+    return /\b(?:martial|bows?|crossbows?|maces?|spears?|quarterstaff|quarterstaves?|warstaff|warstaves?|swords?|axes?|daggers?|claws?|flails?|talismans?)\b/.test(
+      s
+    )
+  }
+  return /\b(?:wands?|staves?|sceptres?|focus|foci|caster)\b|(?<!quarter)(?<!war)\bstaff\b/.test(s)
+}
 
 function matchesSlotTab(slot: string, tab: SlotTab): boolean {
   if (tab === 'All') return true
-  const s = slot.toLowerCase()
-  if (tab === 'Armour') return s === 'armour' || /\b(body armour|helmet|gloves|boots|shield|buckler)\b/.test(s)
-  if (tab === 'Martial Weapon') return s.includes('martial') || /\b(bow|crossbow|mace|spear|quarterstaff|sword|dagger)\b/.test(s)
-  if (tab === 'Wand or Staff') return s.includes('wand') || s.includes('staff') || s.includes('caster') || s.includes('focus') || s.includes('sceptre')
-  return !PRIMARY_SLOTS.has(s)
+  if (tab === 'Other') {
+    if (slot.toLowerCase() === 'all') return false
+    return (
+      !matchesPrimarySlotTab(slot, 'Armour') &&
+      !matchesPrimarySlotTab(slot, 'Martial Weapon') &&
+      !matchesPrimarySlotTab(slot, 'Wand or Staff')
+    )
+  }
+  return matchesPrimarySlotTab(slot, tab)
 }
 
 function fmtPrice(value: number, unit: string): string {
@@ -178,7 +196,7 @@ export function RunesTable({ state, catalog, league, copy }: RunesTableProps) {
                 <div className="tl-row" style={{ gap: 6 }}>
                   <strong style={{ color: 'var(--bronze-sheen)', fontSize: '0.95rem' }}>{rune.name}</strong>
                   <span className={`pill ${rune.kind === 'SoulCore' ? 'pill-spirit' : rune.kind === 'Talisman' ? 'pill-anoint' : ''}`}>
-                    {rune.kind === 'SoulCore' ? 'Soul Core' : rune.kind === 'Talisman' ? 'Idol' : 'Rune'}
+                    {rune.kindLabel ?? (rune.kind === 'SoulCore' ? 'Soul Core' : rune.kind === 'Talisman' ? 'Idol' : 'Rune')}
                   </span>
                   {rune.dropLevel !== undefined && <span className="tl-muted">Lvl {rune.dropLevel}</span>}
                 </div>
