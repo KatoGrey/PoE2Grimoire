@@ -40,6 +40,8 @@ const SLOT_CANDIDATES_BY_CLASS: Record<string, GearSlotKey[]> = {
   warstaff: ['Weapon', 'Weapon2'],
   quarterstaves: ['Weapon', 'Weapon2'],
   quarterstaff: ['Weapon', 'Weapon2'],
+  talismans: ['Weapon', 'Weapon2'],
+  talisman: ['Weapon', 'Weapon2'],
   'two hand maces': ['Weapon', 'Weapon2'],
   'two handed maces': ['Weapon', 'Weapon2'],
   'two hand mace': ['Weapon', 'Weapon2'],
@@ -54,7 +56,7 @@ const SLOT_CANDIDATES_BY_CLASS: Record<string, GearSlotKey[]> = {
   'two handed axes': ['Weapon', 'Weapon2'],
   'two hand axe': ['Weapon', 'Weapon2'],
 
-  // 1H weapons (Wands cannot be dual-wielded in PoE 2)
+  // Wands, spears and flails are one-handed but cannot be dual-wielded.
   wands: ['Weapon', 'Weapon2'],
   wand: ['Weapon', 'Weapon2'],
   sceptres: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
@@ -62,10 +64,10 @@ const SLOT_CANDIDATES_BY_CLASS: Record<string, GearSlotKey[]> = {
   'one hand maces': ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
   'one handed maces': ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
   'one hand mace': ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
-  spears: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
-  spear: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
-  flails: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
-  flail: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
+  spears: ['Weapon', 'Weapon2'],
+  spear: ['Weapon', 'Weapon2'],
+  flails: ['Weapon', 'Weapon2'],
+  flail: ['Weapon', 'Weapon2'],
   daggers: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
   dagger: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
   claws: ['Weapon', 'Offhand', 'Weapon2', 'Offhand2'],
@@ -437,6 +439,7 @@ function inferItemClassFromBase(baseType: string, rarity: Poe2Rarity): string {
   if (/\bring\b/.test(lower)) return 'Rings'
   if (/\bbelt\b/.test(lower)) return 'Belts'
   if (/\bquarterstaff\b/.test(lower)) return 'Quarterstaves'
+  if (/\btalisman\b/.test(lower)) return 'Talismans'
   if (/\bstaff\b/.test(lower)) return 'Staves'
   if (/\bcrossbow\b/.test(lower)) return 'Crossbows'
   if (/\bbow\b/.test(lower)) return 'Bows'
@@ -454,7 +457,7 @@ function inferItemClassFromBase(baseType: string, rarity: Poe2Rarity): string {
 }
 
 export function resolveSlotCandidates(itemClass: string): GearSlotKey[] {
-  const key = itemClass.trim().toLowerCase()
+  const key = itemClass.trim().toLowerCase().replace(/^(one|two)-hand/, '$1 hand')
   const mapped = SLOT_CANDIDATES_BY_CLASS[key]
   return mapped ? [...mapped] : []
 }

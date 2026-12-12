@@ -12,6 +12,8 @@ import {
   type VerdictKind
 } from '@shared/poe2-types'
 import type { Character } from '@shared/types'
+import type { GearComparisonData, GearPriority, GearVerdict } from '@shared/gear-comparison'
+import { measureGear, gearChanges, skillLevels, type GearMeasures } from './gear-measures'
 
 export interface ItemVerdictOptions {
   equipped?: Partial<Record<GearSlotKey, ParsedEquipment>>
@@ -63,17 +65,6 @@ const STOPWORDS = new Set([
 /* Mod Extraction & Priority Stat Matching                             */
 /* ------------------------------------------------------------------ */
 
-function collectAllMods(item: ParsedEquipment): string[] {
-  return [
-    ...item.implicits,
-    ...item.explicits,
-    ...item.fractured,
-    ...item.desecrated,
-    ...item.enchants,
-    ...item.runes
-  ]
-}
-
 function normalizeName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').toLowerCase()
 }
@@ -108,149 +99,6 @@ function sumRangeDamageAverages(lines: string[], pattern: RegExp): { matched: bo
       total += (low + high) / 2
     }
   }
-  return { matched, total }
-}
-
-function getEffectiveResistances(item: ParsedEquipment, allMods: string[]): {
-  fire?: number
-  cold?: number
-  lightning?: number
-  chaos?: number
-} {
-  if (item.resistances) return item.resistances
-  const out: { fire?: number; cold?: number; lightning?: number; chaos?: number } = {}
-  const add = (k: 'fire' | 'cold' | 'lightning' | 'chaos', v: number): void => {
-    out[k] = (out[k] ?? 0) + v
-  }
-  for (const mod of allMods) {
-    let m = /^([+-]?\d+)%\s+to\s+all\s+Elemental\s+Resistances$/i.exec(mod)
-    if (m) {
-      const val = Number.parseInt(m[1], 10)
-      add('fire', val)
-      add('cold', val)
-      add('lightning', val)
-      continue
-    }
-    m = /^([+-]?\d+)%\s+to\s+all\s+Resistances$/i.exec(mod)
-    if (m) {
-      const val = Number.parseInt(m[1], 10)
-      add('fire', val)
-      add('cold', val)
-      add('lightning', val)
-      add('chaos', val)
-      continue
-    }
-    m = /^([+-]?\d+)%\s+to\s+(Fire|Cold|Lightning|Chaos)\s+and\s+(Fire|Cold|Lightning|Chaos)\s+Resistances$/i.exec(
-      mod
-    )
-    if (m) {
-      const val = Number.parseInt(m[1], 10)
-      add(m[2].toLowerCase() as 'fire' | 'cold' | 'lightning' | 'chaos', val)
-      add(m[3].toLowerCase() as 'fire' | 'cold' | 'lightning' | 'chaos', val)
-      continue
-    }
-    m = /^([+-]?\d+)%\s+to\s+(Fire|Cold|Lightning|Chaos)\s+Resistance$/i.exec(mod)
-    if (m) {
-      add(m[2].toLowerCase() as 'fire' | 'cold' | 'lightning' | 'chaos', Number.parseInt(m[1], 10))
-    }
-  }
-  return out
-}
-
-function getEffectiveAttributes(item: ParsedEquipment, allMods: string[]): {
-  str?: number
-  dex?: number
-  int?: number
-} {
-  if (item.attributes) return item.attributes
-  const out: { str?: number; dex?: number; int?: number } = {}
-  const add = (k: 'str' | 'dex' | 'int', v: number): void => {
-    out[k] = (out[k] ?? 0) + v
-  }
-  for (const mod of allMods) {
-    let m = /^([+-]?\d+)\s+to\s+all\s+Attributes$/i.exec(mod)
-    if (m) {
-      const val = Number.parseInt(m[1], 10)
-      add('str', val)
-      add('dex', val)
-      add('int', val)
-      continue
-    }
-    m = /^([+-]?\d+)\s+to\s+(Strength|Dexterity|Intelligence)\s+and\s+(Strength|Dexterity|Intelligence)$/i.exec(
-      mod
-    )
-    if (m) {
-      const val = Number.parseInt(m[1], 10)
-      const mapAttr = (w: string): 'str' | 'dex' | 'int' =>
-        w.toLowerCase().startsWith('str') ? 'str' : w.toLowerCase().startsWith('dex') ? 'dex' : 'int'
-      add(mapAttr(m[2]), val)
-      add(mapAttr(m[3]), val)
-      continue
-    }
-    m = /^([+-]?\d+)\s+to\s+(Strength|Dexterity|Intelligence)$/i.exec(mod)
-    if (m) {
-      const k = m[2].toLowerCase().startsWith('str')
-        ? 'str'
-        : m[2].toLowerCase().startsWith('dex')
-          ? 'dex'
-          : 'int'
-      add(k, Number.parseInt(m[1], 10))
-    }
-  }
-  return out
-}
-
-function getEffectiveSpirit(item: ParsedEquipment, allMods: string[]): number | undefined {
-  if (item.spirit !== undefined) return item.spirit
-  const res = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+(?:maximum\s+)?Spirit\b/i)
-  return res.matched ? res.total : undefined
-}
-
-function meetsMin(matched: boolean, value: number | undefined, min: number | undefined): boolean {
-  if (!matched) return false
-  if (min === undefined) return true
-  if (value === undefined) return true
-  return value >= min
-}
-
-function matchSkillLevelPriority(labelLower: string, allMods: string[]): { matched: boolean; total: number } {
-  const reqMatch = /level\s+of\s+(?:all\s+)?([a-z\s]*?)skills?\b/i.exec(labelLower)
-  const reqTokens = reqMatch
-    ? reqMatch[1]
-        .trim()
-        .split(/\s+/)
-        .filter((t) => t && t !== 'gem' && t !== 'gems')
-    : []
-
-  let matched = false
-  let total = 0
-
-  for (const mod of allMods) {
-    const m = /([+-]?\d+)\s+to\s+Level\s+of\s+(?:all\s+)?([a-z\s]*?)Skills?\b/i.exec(mod)
-    if (!m) continue
-    const modTokens = m[2]
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean)
-
-    // "+# to Level of all Skills" boosts every skill category.
-    // "+# to Level of all Spell Skills" boosts "Lightning Spell Skills".
-    // "+# to Level of all Lightning Spell Skills" boosts "Lightning Skills" and "Spell Skills".
-    const compatible =
-      reqTokens.length === 0
-        ? modTokens.length === 0
-        : modTokens.length === 0 ||
-          modTokens.every((t) => reqTokens.includes(t)) ||
-          reqTokens.every((t) => modTokens.includes(t))
-
-    if (compatible) {
-      matched = true
-      const n = Number.parseInt(m[1], 10)
-      if (Number.isFinite(n)) total += n
-    }
-  }
-
   return { matched, total }
 }
 
@@ -329,134 +177,106 @@ function matchKeywordFallback(priority: PriorityStat, allMods: string[]): { matc
   return sawNum ? { matched, total } : { matched }
 }
 
-function matchesPriorityStat(
+interface PriorityValue {
+  met: boolean
+  value?: number
+}
+
+/** The supplied list may model a replacement rune. Don't reuse stale parsed totals. */
+export function matchesPriorityStat(priority: PriorityStat, item: ParsedEquipment, allMods: string[]): boolean {
+  return measurePriority(priority, item, measureGear(item, allMods)).met
+}
+
+function measurePriority(
   priority: PriorityStat,
   item: ParsedEquipment,
-  allMods: string[]
-): boolean {
+  values: GearMeasures
+): PriorityValue {
   const combined = `${priority.label} ${priority.id} ${priority.statKey ?? ''}`.toLowerCase()
   const labelLower = priority.label.toLowerCase()
-  const res = getEffectiveResistances(item, allMods)
-  const attr = getEffectiveAttributes(item, allMods)
+  const { attr } = values
+  const conditional = /\b(?:while|when|per|if|during|against|recently|on kill|on hit)\b/i
+  const allMods = conditional.test(labelLower)
+    ? values.mods
+    : values.mods.filter(mod => !conditional.test(mod) || /per second$/i.test(mod))
+  const measured = (matched: boolean, value?: number): PriorityValue => ({
+    met: matched && (priority.min === undefined || (value !== undefined && value >= priority.min)),
+    value: matched ? value : undefined
+  })
+  const positive = (value?: number): PriorityValue => ({
+    met: value !== undefined && value > 0 && value >= (priority.min ?? 0),
+    value
+  })
 
-  // 1. Resistances (using composite-aware extracted resistances; keep Maximum Resistances distinct)
-  if (/\bmaximum\b/i.test(combined) && /\bresistances?\b/i.test(combined)) {
-    if (/\ball\b|\belemental\b/i.test(combined)) {
-      const r = sumRegexValues(
-        allMods,
-        /([+-]?\d+)%\s+to\s+(?:all\s+maximum\s+(?:Elemental\s+)?|maximum\s+(?:all\s+)?Elemental\s+)Resistances?\b/i
-      )
-      return meetsMin(r.matched, r.total, priority.min)
-    }
-    if (/\bchaos\b/i.test(combined)) {
-      const r = sumRegexValues(allMods, /([+-]?\d+)%\s+to\s+maximum\s+Chaos\s+Resistance\b/i)
-      return meetsMin(r.matched, r.total, priority.min)
-    }
-    for (const elem of ['fire', 'cold', 'lightning'] as const) {
-      if (new RegExp(`\\b${elem}\\b`, 'i').test(combined)) {
-        const r = sumRegexValues(
-          allMods,
-          new RegExp(
-            `([+-]?\\d+)%\\s+to\\s+(?:maximum\\s+${elem}\\s+Resistance|all\\s+maximum\\s+(?:Elemental\\s+)?Resistances?)\\b`,
-            'i'
-          )
-        )
-        return meetsMin(r.matched, r.total, priority.min)
-      }
-    }
-  }
-  if (!/\bmaximum\b/i.test(combined)) {
-    if (/\ball\s+elemental\s+resistances?\b|all_elemental_resistance/i.test(combined)) {
-      const vals = [res.fire ?? 0, res.cold ?? 0, res.lightning ?? 0]
-      const minEle = Math.min(...vals)
-      const explicitAll = sumRegexValues(allMods, /([+-]?\d+)%\s+to\s+all\s+(?:Elemental\s+)?Resistances/i)
-      if (explicitAll.matched) return meetsMin(true, explicitAll.total, priority.min)
-      return meetsMin(minEle > 0, minEle, priority.min)
-    }
-    if (/\belemental\s+resistances?\b|total_elemental_resistance/i.test(combined)) {
-      const totalEle = (res.fire ?? 0) + (res.cold ?? 0) + (res.lightning ?? 0)
-      return meetsMin(totalEle > 0, totalEle, priority.min)
-    }
-    if (/\bfire\b.*\bresistance\b/i.test(combined)) {
-      return meetsMin((res.fire ?? 0) > 0, res.fire, priority.min)
-    }
-    if (/\bcold\b.*\bresistance\b/i.test(combined)) {
-      return meetsMin((res.cold ?? 0) > 0, res.cold, priority.min)
-    }
-    if (/\blightning\b.*\bresistance\b/i.test(combined)) {
-      return meetsMin((res.lightning ?? 0) > 0, res.lightning, priority.min)
-    }
-    if (/\bchaos\b.*\bresistance\b/i.test(combined)) {
-      return meetsMin((res.chaos ?? 0) > 0, res.chaos, priority.min)
-    }
-  }
-
-  // 2. Attributes
-  if (/\ball\s+attributes?\b|all_attributes/i.test(combined)) {
-    const explicitAll = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+all\s+Attributes/i)
-    if (explicitAll.matched) return meetsMin(true, explicitAll.total, priority.min)
-    const minAttr = Math.min(attr.str ?? 0, attr.dex ?? 0, attr.int ?? 0)
-    return meetsMin(minAttr > 0, minAttr, priority.min)
-  }
-  if (/\bstrength\b/i.test(combined) && !/\brequirement/i.test(combined)) {
-    return meetsMin((attr.str ?? 0) > 0, attr.str, priority.min)
-  }
-  if (/\bdexterity\b/i.test(combined) && !/\brequirement/i.test(combined)) {
-    return meetsMin((attr.dex ?? 0) > 0, attr.dex, priority.min)
-  }
-  if (/\bintelligence\b/i.test(combined) && !/\brequirement/i.test(combined)) {
-    return meetsMin((attr.int ?? 0) > 0, attr.int, priority.min)
-  }
-
-  // 3. Spirit
-  if (/\bspirit\b/i.test(combined) && !/\breservation\b/i.test(combined)) {
-    const spirit = getEffectiveSpirit(item, allMods)
-    return meetsMin(spirit !== undefined && spirit > 0, spirit, priority.min)
-  }
-
-  // 4. Skill gem levels
+  // A tag like "Strength" or "Spirit" inside a skill label is not an attribute bonus.
   if (/level\s+of\s+(?:all\s+)?.*skills?|skill_gem_level/i.test(combined)) {
-    const r = matchSkillLevelPriority(labelLower, allMods)
-    return meetsMin(r.matched, r.total, priority.min)
+    return positive(skillLevels(values, labelLower))
   }
-
-  // 5. Pools: Maximum Life / Mana / Energy Shield
-  if (/\bmaximum\s+life\b|maximum_life/i.test(combined)) {
-    const r = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+maximum\s+Life\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
+  if (/\bresistances?\b/i.test(labelLower) || /(?:base_|total_|all_)\w*resistance/.test(combined)) {
+    const res = /\bmaximum\b|maximum_/.test(combined) ? values.maxRes : values.res
+    const types = ['fire', 'cold', 'lightning', 'chaos'] as const
+    const requested = types.filter(element => combined.replaceAll('_', ' ').split(/\W+/).includes(element))
+    if (requested.length) return positive(Math.min(...requested.map(key => res[key] ?? 0)))
+    const group = /elemental/.test(combined) ? types.slice(0, 3) : types
+    const vals = group.map(key => res[key] ?? 0)
+    if (/\ball\b|all_elemental_resistance/.test(combined)) return positive(Math.min(...vals))
+    return positive(vals.reduce((a, b) => a + b, 0))
   }
-  if (/\bmaximum\s+mana\b|maximum_mana/i.test(combined)) {
-    const r = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+maximum\s+Mana\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
+  if (!/\brequirement|\bper\b|\bincreased\b/.test(combined)) {
+    if (/\ball\s+attributes?\b|all_attributes/.test(combined)) {
+      return positive(Math.min(attr.str ?? 0, attr.dex ?? 0, attr.int ?? 0))
+    }
+    const wanted = (['strength', 'dexterity', 'intelligence'] as const)
+      .filter(attribute => combined.replaceAll('_', ' ').split(/\W+/).includes(attribute))
+    if (wanted.length) return positive(Math.min(...wanted.map(key => attr[key.slice(0, 3) as keyof typeof attr] ?? 0)))
+  }
+  if (/\bspirit\b/.test(combined) && !/\breservation\b|%/.test(labelLower)) return positive(values.spirit)
+  if (/\bmaximum\s+(?:life|mana)\b|maximum_(?:life|mana)/.test(combined) && !/\bper\b/.test(labelLower)) {
+    const pool = /maximum[ _]life/.test(combined) ? 'life' : 'mana'
+    if (!/increased|reduced|%/.test(labelLower)) return positive(values[pool])
+    const pattern = new RegExp('^([+-]?\\d+(?:\\.\\d+)?)% increased maximum ' + pool + '$', 'i')
+    const pct = sumRegexValues(allMods, pattern)
+    return positive(pct.matched ? pct.total : undefined)
+  }
+  if (/\b[pe]?dps\b/.test(labelLower)) {
+    if (/physical|pdps/.test(labelLower)) return positive(item.weaponDps?.physical)
+    if (/elemental|edps/.test(labelLower)) return positive(item.weaponDps?.elemental)
+    if (/chaos/.test(labelLower)) return positive(item.weaponDps?.chaos)
+    return positive(item.weaponDps?.total)
+  }
+  if (/\bsockets?\b/.test(labelLower) && !/socketed/.test(labelLower)) return positive(item.sockets)
+  if (/\btotal\b/.test(labelLower)) {
+    if (/\benergy shield\b/.test(labelLower)) return positive(item.defences?.energyShield)
+    if (/\barmour\b/.test(labelLower)) return positive(item.defences?.armour)
+    if (/\bevasion\b/.test(labelLower)) return positive(item.defences?.evasion)
   }
   if (/\benergy\s+shield\b|energy_shield/i.test(combined)) {
     if (/\brecharge\b/i.test(combined)) {
       const r = sumRegexValues(allMods, /(\d+(?:\.\d+)?)%\s+(?:faster|increased)\s+.*energy\s+shield\s+recharge/i)
-      return meetsMin(r.matched, r.total, priority.min)
+      return measured(r.matched, r.total)
     }
     const esPctRe =
       /(\d+(?:\.\d+)?)%\s+increased\s+(?:(?:Armour|Evasion)(?:\s*,\s*|\s+and\s+))*(?:maximum\s+)?Energy\s+Shield\b/i
     if (/\bincreased\b|%\s*$/i.test(labelLower) || /_\+%$/i.test(priority.id)) {
       const r = sumRegexValues(allMods, esPctRe)
-      return meetsMin(r.matched, r.total, priority.min)
+      return measured(r.matched, r.total)
     }
     const flat = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+maximum\s+Energy\s+Shield\b/i)
-    if (flat.matched) return meetsMin(true, flat.total, priority.min)
+    if (flat.matched) return measured(true, flat.total)
     const pct = sumRegexValues(allMods, esPctRe)
-    if (pct.matched && !/\bmaximum\b/i.test(labelLower)) return meetsMin(true, pct.total, priority.min)
-    return false
+    if (pct.matched && !/\bmaximum\b/i.test(labelLower)) return measured(true, pct.total)
+    return measured(false)
   }
 
-  // 6. Armour & Evasion
+  // Flat and percentage rolls are distinct even when a build has a minimum.
   if (/\barmour\b/i.test(combined) && !/\bbreak\b/i.test(combined)) {
     const flat = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+Armour\b/i)
     const pct = sumRegexValues(
       allMods,
       /(\d+(?:\.\d+)?)%\s+increased\s+Armour(?:\s*(?:,|and)\s*(?:Evasion|Energy\s+Shield))*\b/i
     )
-    if (/\bincreased\b|%/i.test(labelLower)) return meetsMin(pct.matched, pct.total, priority.min)
-    if (flat.matched) return meetsMin(true, flat.total, priority.min)
-    return meetsMin(pct.matched, pct.total, priority.min)
+    if (/\bincreased\b|%/i.test(labelLower)) return measured(pct.matched, pct.total)
+    return measured(flat.matched, flat.total)
   }
   if (/\bevasion\b/i.test(combined)) {
     const flat = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+Evasion\s+Rating\b/i)
@@ -464,40 +284,27 @@ function matchesPriorityStat(
       allMods,
       /(\d+(?:\.\d+)?)%\s+increased\s+(?:Armour(?:\s*,\s*|\s+and\s+))?Evasion(?:\s+Rating)?(?:\s+and\s+Energy\s+Shield)?\b/i
     )
-    if (/\bincreased\b|%/i.test(labelLower)) return meetsMin(pct.matched, pct.total, priority.min)
-    if (flat.matched) return meetsMin(true, flat.total, priority.min)
-    return meetsMin(pct.matched, pct.total, priority.min)
+    if (/\bincreased\b|%/i.test(labelLower)) return measured(pct.matched, pct.total)
+    return measured(flat.matched, flat.total)
   }
 
-  // 7. Speeds
-  if (/\bmovement\s+(?:speed|velocity)\b|movement_velocity/i.test(combined)) {
-    const r = sumRegexValues(allMods, /(\d+(?:\.\d+)?)%\s+increased\s+Movement\s+Speed\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
-  }
-  if (/\bcast\s+speed\b|cast_speed/i.test(combined)) {
-    const r = sumRegexValues(allMods, /(\d+(?:\.\d+)?)%\s+increased\s+Cast\s+Speed\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
-  }
-  if (/\battack\s+speed\b|attack_speed/i.test(combined)) {
-    const r = sumRegexValues(allMods, /(\d+(?:\.\d+)?)%\s+increased\s+Attack\s+Speed\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
-  }
+  // Speeds
+  if (/\bmovement\s+(?:speed|velocity)\b|movement_velocity/i.test(combined)) return positive(values.movement)
+  if (/\bcast\s+speed\b|cast_speed/i.test(combined)) return positive(values.cast)
+  if (/\battack\s+speed\b|attack_speed/i.test(combined)) return positive(values.attack)
 
-  // 8. Mana / Life regeneration
+  // Mana / Life regeneration
   if (/\bmana\s+regeneration\b|mana_regeneration/i.test(combined)) {
     const r = sumRegexValues(allMods, /(\d+(?:\.\d+)?)%\s+increased\s+Mana\s+Regeneration\s+Rate\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
+    return measured(r.matched, r.total)
   }
   if (/\blife\s+regeneration\b|life_regeneration/i.test(combined)) {
     const r = sumRegexValues(allMods, /Regenerate\s+(\d+(?:\.\d+)?)\s+Life\s+per\s+second\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
+    return measured(r.matched, r.total)
   }
 
-  // 9. Spell / Elemental / Physical / Chaos Damage & Crit
-  if (/\bspell\s+damage\b|spell_damage/i.test(combined)) {
-    const r = sumRegexValues(allMods, /(\d+(?:\.\d+)?)%\s+increased\s+Spell\s+Damage\b/i)
-    return meetsMin(r.matched, r.total, priority.min)
-  }
+  // Spell / Elemental / Physical / Chaos Damage & Crit
+  if (/\bspell\s+damage\b|spell_damage/i.test(combined)) return positive(values.spell)
   if (/\b(lightning|fire|cold|physical|chaos|elemental)\s+damage\b/i.test(combined)) {
     const typeMatch = /\b(lightning|fire|cold|physical|chaos|elemental)\s+damage\b/i.exec(combined)
     const dmgType = typeMatch![1]
@@ -506,53 +313,53 @@ function matchesPriorityStat(
         allMods,
         new RegExp(`Gain\\s+(\\d+(?:\\.\\d+)?)%\\s+of\\s+Damage\\s+as\\s+Extra\\s+${dmgType}\\s+Damage`, 'i')
       )
-      return meetsMin(r.matched, r.total, priority.min)
+      return measured(r.matched, r.total)
     }
     if (/\badds\b|\bflat\b/i.test(combined)) {
       const r = sumRangeDamageAverages(
         allMods,
         new RegExp(`Adds\\s+(\\d+(?:\\.\\d+)?)\\s+to\\s+(\\d+(?:\\.\\d+)?)\\s+${dmgType}\\s+Damage`, 'i')
       )
-      return meetsMin(r.matched, r.total, priority.min)
+      return measured(r.matched, r.total)
     }
     const r = sumRegexValues(
       allMods,
       new RegExp(`(\\d+(?:\\.\\d+)?)%\\s+increased\\s+${dmgType}\\s+Damage\\b`, 'i')
     )
-    return meetsMin(r.matched, r.total, priority.min)
+    return measured(r.matched, r.total)
   }
   if (/\bcritical\s+(?:hit|strike)\s+chance\b|critical_strike_chance/i.test(combined)) {
     const r = sumRegexValues(
       allMods,
       /([+-]?\d+(?:\.\d+)?)%\s+(?:increased\s+)?Critical\s+(?:Hit|Strike)\s+Chance/i
     )
-    return meetsMin(r.matched, r.total, priority.min)
+    return measured(r.matched, r.total)
   }
   if (/\bcritical\s+(?:damage\s+bonus|strike\s+multiplier)\b/i.test(combined)) {
     const r = sumRegexValues(
       allMods,
       /([+-]?\d+(?:\.\d+)?)%\s+(?:to\s+|increased\s+)?Critical\s+(?:Damage\s+Bonus|Strike\s+Multiplier)/i
     )
-    return meetsMin(r.matched, r.total, priority.min)
+    return measured(r.matched, r.total)
   }
 
-  // 10. Item Rarity
+  // Item Rarity
   if (/\brarity\b/i.test(combined)) {
     const r = sumRegexValues(
       allMods,
       /(\d+(?:\.\d+)?)%\s+increased\s+(?:Rarity\s+of\s+Items\s+found|Item\s+Rarity)/i
     )
-    return meetsMin(r.matched, r.total, priority.min)
+    return measured(r.matched, r.total)
   }
 
-  // 11. Generic template & keyword fallbacks
+  // Generic template & keyword fallbacks
   const templateRes = matchTemplatePriority(priority.label, allMods)
   if (templateRes.matched) {
-    return meetsMin(true, templateRes.total, priority.min)
+    return measured(true, templateRes.total)
   }
 
   const keywordRes = matchKeywordFallback(priority, allMods)
-  return meetsMin(keywordRes.matched, keywordRes.total, priority.min)
+  return measured(keywordRes.matched, keywordRes.total)
 }
 
 /* ------------------------------------------------------------------ */
@@ -560,6 +367,7 @@ function matchesPriorityStat(
 /* ------------------------------------------------------------------ */
 
 interface SlotScoreBreakdown {
+  values: Map<PriorityStat, PriorityValue>
   score: number
   isTargetUnique: boolean
   targetName?: string
@@ -582,9 +390,10 @@ function computeRankWeights(stats: PriorityStat[]): number[] {
 
 function scoreItemForSlot(
   item: ParsedEquipment,
-  buildSlot: Poe2GearItem | undefined
+  buildSlot: Poe2GearItem | undefined,
+  measures: GearMeasures
 ): SlotScoreBreakdown {
-  const allMods = collectAllMods(item)
+  const values = new Map<PriorityStat, PriorityValue>()
   const targetUnique = isTargetUniqueMatch(item, buildSlot)
   const targetName = buildSlot?.name?.trim() || buildSlot?.baseType?.trim() || undefined
 
@@ -593,6 +402,7 @@ function scoreItemForSlot(
 
   if (item.unidentified) {
     return {
+      values,
       score: targetUnique ? 85 : 0,
       isTargetUnique: targetUnique,
       targetName,
@@ -605,18 +415,23 @@ function scoreItemForSlot(
   const matchedRequired: PriorityStat[] = []
   const missingRequired: PriorityStat[] = []
   for (const stat of required) {
-    if (matchesPriorityStat(stat, item, allMods)) matchedRequired.push(stat)
+    const value = measurePriority(stat, item, measures)
+    values.set(stat, value)
+    if (value.met) matchedRequired.push(stat)
     else missingRequired.push(stat)
   }
 
   const matchedOptional: PriorityStat[] = []
   for (const stat of optional) {
-    if (matchesPriorityStat(stat, item, allMods)) matchedOptional.push(stat)
+    const value = measurePriority(stat, item, measures)
+    values.set(stat, value)
+    if (value.met) matchedOptional.push(stat)
   }
 
   if (targetUnique) {
     const bonus = Math.min(5, matchedOptional.length * 2 + (item.sockets > 0 ? 2 : 0))
     return {
+      values,
       score: Math.min(100, 95 + bonus),
       isTargetUnique: true,
       targetName,
@@ -676,22 +491,15 @@ function scoreItemForSlot(
           required: false,
           rank: 1
         }
-        if (matchesPriorityStat(fakeStat, item, allMods)) overlap++
+        if (measurePriority(fakeStat, item, measures).met) overlap++
       }
       heuristic += (overlap / buildSlot.explicits.length) * 65
-    } else {
-      const res = getEffectiveResistances(item, allMods)
-      const resSum = (res.fire ?? 0) + (res.cold ?? 0) + (res.lightning ?? 0) + (res.chaos ?? 0)
-      heuristic += Math.min(30, resSum / 3)
-      if (item.weaponDps && item.weaponDps.total > 0) heuristic += Math.min(35, item.weaponDps.total / 15)
-      if (item.defences?.energyShield) heuristic += Math.min(25, item.defences.energyShield / 20)
-      if (item.defences?.armour) heuristic += Math.min(25, item.defences.armour / 40)
-      if (item.defences?.evasion) heuristic += Math.min(25, item.defences.evasion / 40)
     }
     rawScore = heuristic
   }
 
   return {
+    values,
     score: Math.round(Math.max(0, Math.min(100, rawScore))),
     isTargetUnique: false,
     targetName,
@@ -711,17 +519,14 @@ function round1(value: number): number {
 
 function computeDeltas(
   item: ParsedEquipment,
-  equipped: ParsedEquipment | undefined
+  equipped: ParsedEquipment | undefined,
+  current: GearMeasures,
+  old?: GearMeasures
 ): ItemVerdict['deltas'] | undefined {
-  if (!equipped) return undefined
+  if (!equipped || !old || equipped.unidentified || item.unidentified) return undefined
 
-  const itemMods = collectAllMods(item)
-  const eqMods = collectAllMods(equipped)
-  const itemRes = getEffectiveResistances(item, itemMods)
-  const eqRes = getEffectiveResistances(equipped, eqMods)
-  const itemAttr = getEffectiveAttributes(item, itemMods)
-  const eqAttr = getEffectiveAttributes(equipped, eqMods)
-
+  const { res: itemRes, attr: itemAttr } = current
+  const { res: eqRes, attr: eqAttr } = old
   const deltas: NonNullable<ItemVerdict['deltas']> = {}
 
   if (itemRes.fire !== undefined || eqRes.fire !== undefined) {
@@ -836,145 +641,131 @@ function buildCraftingHint(
   return `${counts} — ${openParts.join(' & ')}${lookFor}; ${action}`
 }
 
+type Equipped = NonNullable<ItemVerdictOptions['equipped']>
+
+function weaponSet(slot: string): 1 | 2 | undefined {
+  if (slot === 'Weapon' || slot === 'Offhand') return 1
+  if (slot === 'Weapon2' || slot === 'Offhand2') return 2
+  return undefined
+}
+
+function handConflict(item: ParsedEquipment, slot: GearSlotKey | undefined, equipped: Equipped) {
+  const set = slot && weaponSet(slot)
+  if (!set) return
+  const mainSlot = set === 1 ? 'Weapon' : 'Weapon2'
+  const offSlot = set === 1 ? 'Offhand' : 'Offhand2'
+  const main = slot === mainSlot ? item : equipped[mainSlot]
+  const off = slot === offSlot ? item : equipped[offSlot]
+  if (!main || !off) return
+  if (/^sceptres?$/i.test(main.itemClass) && /^sceptres?$/i.test(off.itemClass))
+    return 'Cannot equip two sceptres in the same weapon set.'
+  const claw = /^claws?$/i
+  if (claw.test(main.itemClass) !== claw.test(off.itemClass))
+    return 'A claw can only be paired with another claw.'
+  if (/^(?:wands?|spears?|flails?)$/i.test(main.itemClass) &&
+      off.slotCandidates.includes('Weapon') && !/^sceptres?$/i.test(off.itemClass))
+    return main.itemClass + ' cannot be dual wielded.'
+  const bow = /^bows?$/i.test(main.itemClass)
+  const quiver = /^quivers?$/i.test(off.itemClass)
+  const twoHanded = /^(?:two[- ]hand|staff|staves|quartersta|warsta|crossbow|talisman)/i.test(main.itemClass)
+  if (!twoHanded && bow === quiver) return
+  const other = slot === mainSlot ? off : main
+  return 'Check ' + (other.name || other.baseType) +
+    (bow || quiver ? ' — a quiver pairs with a bow.' : ' — two-handed weapons normally use both hands.') +
+    ' Only the selected slot is compared.'
+}
+
+function gearTotals(equipped: Equipped, set: 1 | 2) {
+  const attributes = { str: 0, dex: 0, int: 0 }
+  const resistances = { fire: 0, cold: 0, lightning: 0, chaos: 0 }
+  const maxRes = { ...resistances }
+  for (const [slot, item] of Object.entries(equipped)) {
+    if (!item || (weaponSet(slot) ?? set) !== set) continue
+    const values = measureGear(item)
+    for (const key of ['str', 'dex', 'int'] as const) attributes[key] += values.attr[key] ?? 0
+    for (const key of ['fire', 'cold', 'lightning', 'chaos'] as const) {
+      resistances[key] += values.res[key] ?? 0
+      maxRes[key] += values.maxRes[key] ?? 0
+    }
+  }
+  return { attributes, resistances, maxRes }
+}
+
 function evaluateWarningsAndEquip(
   item: ParsedEquipment,
   slot: GearSlotKey | undefined,
-  equipped: ParsedEquipment | undefined,
-  deltas: ItemVerdict['deltas'] | undefined,
-  opts?: ItemVerdictOptions
+  equipped: Equipped,
+  character: Character | undefined,
+  current: GearMeasures,
+  old?: GearMeasures
 ): { warnings: string[]; canEquip: boolean } {
   const warnings: string[] = []
   let canEquip = true
-
   if (item.unidentified) {
     canEquip = false
-    warnings.push('Unidentified — identify item to evaluate affixes.')
+    warnings.push('Unidentified item. Identify it to compare its modifiers.')
   }
-  if (item.corrupted) {
-    warnings.push('Corrupted — cannot be crafted or modified further.')
-  }
-  if (item.mirrored) {
-    warnings.push('Mirrored — cannot be modified further.')
-  }
+  if (item.corrupted) warnings.push('Corrupted — crafting options are limited.')
+  if (item.mirrored) warnings.push('Mirrored — cannot be modified.')
+  const conflict = handConflict(item, slot, equipped)
+  if (conflict) warnings.push(conflict)
+  if (!character || item.unidentified) return { warnings, canEquip }
 
-  const character = opts?.character
-  if (!character) return { warnings, canEquip }
-
-  // Level requirement check
-  if (
-    item.requirements.level !== undefined &&
-    character.level > 0 &&
-    item.requirements.level > character.level
-  ) {
-    canEquip = false
-    warnings.push(`Requires Level ${item.requirements.level} (character is Level ${character.level}).`)
-  }
-
-  // Attribute requirements check (item's own attributes don't count toward equipping itself)
-  const hasCharacterAttrs =
-    character.attributes.str > 0 || character.attributes.dex > 0 || character.attributes.int > 0
-  if (hasCharacterAttrs) {
-    const eqMods = equipped ? collectAllMods(equipped) : []
-    const eqAttr = equipped ? getEffectiveAttributes(equipped, eqMods) : {}
-    const availStr = character.attributes.str - (eqAttr.str ?? 0)
-    const availDex = character.attributes.dex - (eqAttr.dex ?? 0)
-    const availInt = character.attributes.int - (eqAttr.int ?? 0)
-
-    if (item.requirements.str !== undefined && availStr < item.requirements.str) {
+  const { level } = item.requirements
+  if (level && character.level > 0 && level > character.level) {
+    if (character.level === 1 && !character.className && !character.name)
+      warnings.push('Requires level ' + level + '. Set your character level to check.')
+    else {
       canEquip = false
-      warnings.push(`Requires ${item.requirements.str} Strength (have ${availStr}).`)
+      warnings.push('Requires Level ' + level + ' (character is Level ' + character.level + ').')
     }
-    if (item.requirements.dex !== undefined && availDex < item.requirements.dex) {
-      canEquip = false
-      warnings.push(`Requires ${item.requirements.dex} Dexterity (have ${availDex}).`)
-    }
-    if (item.requirements.int !== undefined && availInt < item.requirements.int) {
-      canEquip = false
-      warnings.push(`Requires ${item.requirements.int} Intelligence (have ${availInt}).`)
-    }
+  }
+  if (!slot || conflict || equipped[slot]?.unidentified) return { warnings, canEquip }
 
-    // Check if losing attributes on swap breaks other equipped items' requirements
-    const postStr = character.attributes.str + (deltas?.str ?? 0)
-    const postDex = character.attributes.dex + (deltas?.dex ?? 0)
-    const postInt = character.attributes.int + (deltas?.int ?? 0)
-    const allEquipped: Partial<Record<GearSlotKey, ParsedEquipment>> = {
-      ...character.equipped,
-      ...opts?.equipped
-    }
-
-    const attrDefs: Array<{
-      key: 'str' | 'dex' | 'int'
-      label: string
-      delta: number
-      post: number
-    }> = [
-      { key: 'str', label: 'Strength', delta: deltas?.str ?? 0, post: postStr },
-      { key: 'dex', label: 'Dexterity', delta: deltas?.dex ?? 0, post: postDex },
-      { key: 'int', label: 'Intelligence', delta: deltas?.int ?? 0, post: postInt }
-    ]
-
-    for (const def of attrDefs) {
-      if (def.delta >= 0) continue
-      let maxOtherReq = 0
-      let blockerName = ''
-      for (const [otherSlot, otherItem] of Object.entries(allEquipped) as Array<
-        [GearSlotKey, ParsedEquipment | undefined]
-      >) {
-        if (!otherItem || otherSlot === slot) continue
-        const req = otherItem.requirements[def.key]
-        if (req !== undefined && req > maxOtherReq) {
-          maxOtherReq = req
-          blockerName = otherItem.name || GEAR_SLOT_LABELS[otherSlot]
+  // The app stores set I, and recomputes from saved items on Equip. These are usually
+  // gear subtotals, so only use independent character values as a requirement check.
+  const saved = gearTotals(equipped, 1)
+  const attrs = { str: 'Strength', dex: 'Dexterity', int: 'Intelligence' }
+  const target = weaponSet(slot)
+  const sets: (1 | 2)[] = target ? [target] : equipped.Weapon2 || equipped.Offhand2 ? [1, 2] : [1]
+  for (const set of sets) {
+    const base = set === 1 ? saved : gearTotals(equipped, 2)
+    const prefix = sets.length > 1 || set === 2 ? 'Set ' + (set === 1 ? 'I' : 'II') + ' · ' : ''
+    for (const key of ['str', 'dex', 'int'] as const) {
+      const attrKnown = character.attributes[key] !== 0 && character.attributes[key] !== saved.attributes[key]
+      const before = base.attributes[key] + (attrKnown ? character.attributes[key] - saved.attributes[key] : 0)
+      const available = before - (old?.attr[key] ?? 0)
+      const after = available + (current.attr[key] ?? 0)
+      const req = item.requirements[key]
+      if (req && req > available) {
+        const need = 'Requires ' + req + ' ' + attrs[key]
+        if (attrKnown) {
+          canEquip = false
+          warnings.push(prefix + need + ' (have ' + available + ' before equipping).')
+        } else {
+          warnings.push(prefix + need + '. Check your character total before swapping.')
         }
       }
-      if (maxOtherReq > 0 && def.post < maxOtherReq) {
-        warnings.push(
-          `Swapping drops ${def.label} to ${def.post} (below ${maxOtherReq} required by ${blockerName}).`
-        )
+      if (after >= before) continue
+      for (const [name, other] of Object.entries(equipped)) {
+        if (!other || name === slot || (weaponSet(name) ?? set) !== set) continue
+        const needed = other.requirements[key]
+        if (!needed || after >= needed || before < needed) continue
+        warnings.push(prefix + (attrKnown ? 'Swapping drops ' : 'Saved gear drops ') +
+          attrs[key] + ' to ' + after + ' (' + (other.name || name) + ' needs ' + needed + ').')
       }
+    }
+    for (const key of ['fire', 'cold', 'lightning', 'chaos'] as const) {
+      if (character.resistances[key] === 0 || character.resistances[key] === saved.resistances[key]) continue
+      const before = character.resistances[key] - saved.resistances[key] + base.resistances[key]
+      const after = before - (old?.res[key] ?? 0) + (current.res[key] ?? 0)
+      const cap = Math.min(90, ELE_RES_CAP + base.maxRes[key] - (old?.maxRes[key] ?? 0) + (current.maxRes[key] ?? 0))
+      if (after >= before || after >= cap || (key === 'chaos' && before < cap && (before < 0 || after >= 0))) continue
+      const label = key.charAt(0).toUpperCase() + key.slice(1) + ' Resistance'
+      warnings.push(prefix + label + ' would drop to ' + after + '% (below estimated ' + cap + '% cap).')
     }
   }
-
-  // Resistance cap checks (75% elemental cap)
-  const hasCharacterRes =
-    character.resistances.fire !== 0 ||
-    character.resistances.cold !== 0 ||
-    character.resistances.lightning !== 0 ||
-    character.resistances.chaos !== 0
-
-  if (hasCharacterRes && deltas) {
-    const eleChecks: Array<{ label: string; current: number; delta: number | undefined }> = [
-      { label: 'Fire Resistance', current: character.resistances.fire, delta: deltas.fireRes },
-      { label: 'Cold Resistance', current: character.resistances.cold, delta: deltas.coldRes },
-      {
-        label: 'Lightning Resistance',
-        current: character.resistances.lightning,
-        delta: deltas.lightningRes
-      }
-    ]
-    for (const check of eleChecks) {
-      if (check.delta !== undefined && check.delta < 0) {
-        const after = check.current + check.delta
-        if (after < ELE_RES_CAP) {
-          warnings.push(
-            `Equipping drops ${check.label} to ${after}% (below ${ELE_RES_CAP}% cap).`
-          )
-        }
-      }
-    }
-    if (deltas.chaosRes !== undefined && deltas.chaosRes < 0) {
-      const afterChaos = character.resistances.chaos + deltas.chaosRes
-      if (character.resistances.chaos >= ELE_RES_CAP && afterChaos < ELE_RES_CAP) {
-        warnings.push(
-          `Equipping drops Chaos Resistance to ${afterChaos}% (below ${ELE_RES_CAP}% cap).`
-        )
-      } else if (character.resistances.chaos >= 0 && afterChaos < 0) {
-        warnings.push(`Equipping drops Chaos Resistance to ${afterChaos}%.`)
-      }
-    }
-  }
-
-  return { warnings, canEquip }
+  return { warnings: [...new Set(warnings)], canEquip }
 }
 
 /* ------------------------------------------------------------------ */
@@ -997,120 +788,6 @@ function isNonWeaponOffhandTarget(buildSlot: Poe2GearItem | undefined): boolean 
   return NON_WEAPON_OFFHAND_MOD_RE.test(mods)
 }
 
-function pickBestSlot(
-  item: ParsedEquipment,
-  sheet: Poe2BuildSheet,
-  getEquipped: (slot: GearSlotKey) => ParsedEquipment | undefined
-): {
-  slot?: GearSlotKey
-  buildSlot?: Poe2GearItem
-  equipped?: ParsedEquipment
-  breakdown: SlotScoreBreakdown
-  equippedBreakdown?: SlotScoreBreakdown
-} {
-  if (item.slotCandidates.length === 0) {
-    // Check if it matches a target unique Jewel in the build
-    const jewelMatch =
-      item.rarity === 'unique'
-        ? sheet.jewels.find(
-            (j) => j.rarity === 'unique' && normalizeName(j.name) === normalizeName(item.name)
-          )
-        : undefined
-    return {
-      breakdown: {
-        score: jewelMatch ? 95 : 0,
-        isTargetUnique: Boolean(jewelMatch),
-        targetName: jewelMatch?.name,
-        matchedRequired: [],
-        missingRequired: [],
-        matchedOptional: []
-      }
-    }
-  }
-
-  interface CandidateEval {
-    slot: GearSlotKey
-    buildSlot?: Poe2GearItem
-    equipped?: ParsedEquipment
-    hasBuildTarget: boolean
-    breakdown: SlotScoreBreakdown
-    equippedBreakdown?: SlotScoreBreakdown
-    upgradeDelta: number
-    order: number
-  }
-
-  // For 1H weapons, skip Offhand/Offhand2 slots whose build target is a Shield/Focus/Buckler/Quiver.
-  const isWeaponCandidate =
-    item.slotCandidates.includes('Weapon') || item.slotCandidates.includes('Weapon2')
-  const eligibleCandidates = isWeaponCandidate
-    ? item.slotCandidates.filter((slot) => {
-        if (slot !== 'Offhand' && slot !== 'Offhand2') return true
-        const buildSlot = sheet.gear.find((g) => g.slot === slot)
-        return !isNonWeaponOffhandTarget(buildSlot)
-      })
-    : item.slotCandidates
-  const candidateSlots = eligibleCandidates.length > 0 ? eligibleCandidates : item.slotCandidates
-
-  const evals: CandidateEval[] = candidateSlots.map((slot, order) => {
-    const buildSlot = sheet.gear.find((g) => g.slot === slot)
-    const equipped = getEquipped(slot)
-    const breakdown = scoreItemForSlot(item, buildSlot)
-    const equippedBreakdown = equipped ? scoreItemForSlot(equipped, buildSlot) : undefined
-    const hasBuildTarget = Boolean(
-      buildSlot &&
-        (buildSlot.name.trim() !== '' ||
-          Boolean(buildSlot.baseType?.trim()) ||
-          buildSlot.priority.required.length > 0 ||
-          buildSlot.priority.optional.length > 0)
-    )
-    const upgradeDelta =
-      equippedBreakdown !== undefined
-        ? breakdown.score - equippedBreakdown.score
-        : breakdown.score + 15
-
-    return {
-      slot,
-      buildSlot,
-      equipped,
-      hasBuildTarget,
-      breakdown,
-      equippedBreakdown,
-      upgradeDelta,
-      order
-    }
-  })
-
-  evals.sort((a, b) => {
-    // 1. Exact target unique match always wins
-    if (a.breakdown.isTargetUnique !== b.breakdown.isTargetUnique) {
-      return a.breakdown.isTargetUnique ? -1 : 1
-    }
-    // 2. Prefer slots where the build specifies a target item or priority stats
-    if (a.hasBuildTarget !== b.hasBuildTarget) {
-      return a.hasBuildTarget ? -1 : 1
-    }
-    // 3. Pick the slot with the highest upgrade delta (weaker equipped piece / empty slot)
-    if (a.upgradeDelta !== b.upgradeDelta) {
-      return b.upgradeDelta - a.upgradeDelta
-    }
-    // 4. Tie-break: weaker currently equipped piece, then higher item score, then slot order
-    const aEq = a.equippedBreakdown?.score ?? -1
-    const bEq = b.equippedBreakdown?.score ?? -1
-    if (aEq !== bEq) return aEq - bEq
-    if (a.breakdown.score !== b.breakdown.score) return b.breakdown.score - a.breakdown.score
-    return a.order - b.order
-  })
-
-  const best = evals[0]
-  return {
-    slot: best.slot,
-    buildSlot: best.buildSlot,
-    equipped: best.equipped,
-    breakdown: best.breakdown,
-    equippedBreakdown: best.equippedBreakdown
-  }
-}
-
 function assignVerdict(params: {
   item: ParsedEquipment
   breakdown: SlotScoreBreakdown
@@ -1119,6 +796,7 @@ function assignVerdict(params: {
   requiredCount: number
   optionalCount: number
   hasOpenAffix: boolean
+  improved: boolean
   deltas?: ItemVerdict['deltas']
 }): VerdictKind {
   const {
@@ -1164,7 +842,8 @@ function assignVerdict(params: {
     !hasEquipped ||
     scoreDiff >= 5 ||
     (breakdown.score >= equippedBreakdown.score &&
-      ((deltas?.dpsDeltaPct ?? 0) >= 10 ||
+      (params.improved ||
+        (deltas?.dpsDeltaPct ?? 0) >= 10 ||
         (deltas?.esDelta ?? 0) >= 30 ||
         (deltas?.armourDelta ?? 0) >= 80 ||
         (deltas?.evasionDelta ?? 0) >= 80)) ||
@@ -1205,38 +884,173 @@ function assignVerdict(params: {
   return 'sell'
 }
 
+function comparePriority(
+  priority: PriorityStat,
+  current: SlotScoreBreakdown,
+  old: SlotScoreBreakdown | undefined
+): GearPriority {
+  const next = current.values.get(priority)
+  const previous = old?.values.get(priority)
+  return {
+    label: priority.label,
+    required: priority.required,
+    min: priority.min,
+    met: next?.met ?? false,
+    wasMet: previous?.met,
+    after: next?.value,
+    before: previous?.value
+  }
+}
+
+/** Only use positive, measured, comparable rolls to break a tie in build coverage. */
+function improvedRolls(priorities: GearPriority[]): boolean {
+  let improved = false
+  for (const stat of priorities) {
+    if (stat.wasMet && !stat.met) return false
+    if (stat.before === undefined || stat.after === undefined || !stat.met || !stat.wasMet) continue
+    if (stat.after < stat.before) return false
+    if (stat.before > 0 && stat.after >= stat.before * 1.1 && !/\breduced|less\b/i.test(stat.label)) improved = true
+  }
+  return improved
+}
+
+/** Compare rolls only within matching priorities. Different units never get summed. */
+function weakerSavedRolls(a: GearPriority[], b: GearPriority[]) {
+  if (a.length !== b.length) return false
+  let weaker = false
+  for (const [index, left] of a.entries()) {
+    const right = b[index]
+    if (left.label !== right.label || left.min !== right.min || left.required !== right.required) return false
+    if (left.before === undefined || right.before === undefined || /\b(?:reduced|less)\b/i.test(left.label)) continue
+    if (left.before > right.before) return false
+    if (left.before < right.before) weaker = true
+  }
+  return weaker
+}
+
+function chooseBest(results: GearVerdict[], equipped: Equipped): GearVerdict {
+  const order = (value: GearVerdict) => [
+    Number(!handConflict(value.item, value.slot, equipped)),
+    Number(Boolean(value.isTargetUnique)),
+    Number(value.comparison.scored),
+    Number(value.canEquip),
+    value.comparison.scored ? value.score - (value.comparison.equippedScore ?? -15) : 0,
+    Number(value.verdict === 'upgrade'),
+    Number(Boolean(value.comparison.equippedName)),
+    value.score
+  ]
+  return results.reduce((best, next) => {
+    const bestOrder = order(best)
+    for (const [index, rank] of order(next).entries()) {
+      if (rank !== bestOrder[index]) return rank > bestOrder[index] ? next : best
+    }
+    return weakerSavedRolls(next.comparison.priorities, best.comparison.priorities) ? next : best
+  })
+}
+
 export function evaluateItemVerdict(
   item: ParsedEquipment,
-  sheet: Poe2BuildSheet,
+  sheet?: Poe2BuildSheet,
   opts?: ItemVerdictOptions
-): ItemVerdict {
-  const getEquipped = (slot: GearSlotKey): ParsedEquipment | undefined =>
-    opts?.equipped?.[slot] ?? opts?.character?.equipped?.[slot]
+): GearVerdict {
+  const equipped = { ...opts?.character?.equipped, ...opts?.equipped }
+  const weapon = item.slotCandidates.includes('Weapon') || item.slotCandidates.includes('Weapon2')
+  const slots = [...new Set(item.slotCandidates)].filter(slot => {
+    if (!weapon || (slot !== 'Offhand' && slot !== 'Offhand2')) return true
+    // Older recorded checks can contain the pre-correction slot candidates.
+    if (/^(?:spears?|flails?|wands?)$/i.test(item.itemClass)) return false
+    return !isNonWeaponOffhandTarget(sheet?.gear.find(g => g.slot === slot))
+  })
+  const current = measureGear(item)
+  if (!slots.length) return evaluateSlot(item, current, sheet, undefined, equipped, opts?.character)
+  const results = slots.map(slot => evaluateSlot(item, current, sheet, slot, equipped, opts?.character))
+  const best = chooseBest(results, equipped)
+  if (results.length > 1) {
+    best.alternatives = results.filter(v => v !== best).map(({ item: _item, ...option }) => option)
+  }
+  return best
+}
 
-  const chosen = pickBestSlot(item, sheet, getEquipped)
-  const { slot, buildSlot, equipped, breakdown, equippedBreakdown } = chosen
+/** A physical attack plan can lose its desired damage even if the added elemental
+ * damage increases total DPS. Spell-only goals don't use weapon DPS as a tie-break. */
+function attackFit(
+  priorities: GearPriority[],
+  weapon?: ParsedEquipment['weaponDps'],
+  old?: ParsedEquipment['weaponDps']
+) {
+  if (!weapon || !old) return
+  const goals = priorities.map(p => p.label)
+  if (!goals.some(label => /\b(?:[pe]?dps|attack speed|physical damage|attack damage|damage with attacks)\b/i.test(label))) return
+  const goal = goals.find(label => /\b[pe]?dps\b/i.test(label)) ??
+    goals.find(label => /\b(?:physical|elemental|chaos) damage\b/i.test(label)) ?? ''
+  const key = /physical|pdps/i.test(goal) ? 'physical'
+    : /elemental|edps/i.test(goal) ? 'elemental'
+    : /chaos/i.test(goal) ? 'chaos' : 'total'
+  if (!old[key]) return
+  const pct = round1(100 * (weapon[key] - old[key]) / old[key])
+  return { key, pct }
+}
+
+function evaluateSlot(
+  item: ParsedEquipment,
+  current: GearMeasures,
+  sheet: Poe2BuildSheet | undefined,
+  slot: GearSlotKey | undefined,
+  allEquipped: Equipped,
+  character?: Character
+): GearVerdict {
+  const buildSlot = sheet?.gear.find(gear => gear.slot === slot)
+  const equipped = slot && allEquipped[slot]
+  const old = equipped && measureGear(equipped)
+  const breakdown = scoreItemForSlot(item, buildSlot, current)
+  const equippedBreakdown = equipped && old && !equipped.unidentified ? scoreItemForSlot(equipped, buildSlot, old) : undefined
+  if (!slot && item.rarity === 'unique' &&
+      sheet?.jewels.some(j => j.rarity === 'unique' && normalizeName(j.name) === normalizeName(item.name))) {
+    breakdown.isTargetUnique = true
+    breakdown.targetName = item.name
+    breakdown.score = 95
+  }
   const slotLabel = slot ? GEAR_SLOT_LABELS[slot] : undefined
-
   const required = buildSlot?.priority.required ?? []
   const optional = buildSlot?.priority.optional ?? []
-  const unmatchedOptional = optional.filter((s) => !breakdown.matchedOptional.includes(s))
-
-  const deltas = computeDeltas(item, equipped)
+  const unmatchedOptional = optional.filter(s => !breakdown.matchedOptional.includes(s))
+  const basis = breakdown.isTargetUnique || buildSlot?.rarity === 'unique' ? 'unique'
+    : required.length || optional.length ? 'priorities'
+    : buildSlot?.explicits.length ? 'example' : undefined
+  const comparison: GearComparisonData = {
+    basis,
+    scored: Boolean(basis) && !item.unidentified,
+    rows: gearChanges(item, current, equipped, old),
+    priorities: [...required, ...optional].map(p => comparePriority(p, breakdown, equippedBreakdown))
+  }
+  if (equipped) comparison.equippedName = equipped.name || equipped.baseType
+  if (comparison.scored && equippedBreakdown) comparison.equippedScore = equippedBreakdown.score
+  const deltas = computeDeltas(item, equipped, current, old)
   const craftingHint = buildCraftingHint(item, breakdown.missingRequired, unmatchedOptional)
-  const hasOpenAffix = craftingHint !== undefined
-
-  const { warnings, canEquip } = evaluateWarningsAndEquip(item, slot, equipped, deltas, opts)
-
-  const verdict = assignVerdict({
-    item,
-    breakdown,
-    equipped,
-    equippedBreakdown,
-    requiredCount: required.length,
-    optionalCount: optional.length,
-    hasOpenAffix,
-    deltas
-  })
+  const { warnings, canEquip } = evaluateWarningsAndEquip(item, slot, allEquipped, character, current, old)
+  const attack = attackFit(comparison.priorities, item.weaponDps, equipped?.weaponDps)
+  if (attack && attack.pct < 0 && (deltas?.dpsDeltaPct ?? 0) >= 0) {
+    warnings.push('The build prioritizes ' + attack.key + ' DPS, down ' + Math.abs(attack.pct) + '%.')
+  }
+  const lostRequired = comparison.priorities.some(p => p.required && p.wasMet && !p.met)
+  let verdict: VerdictKind = 'sidegrade'
+  if (comparison.scored && !equipped?.unidentified && !handConflict(item, slot, allEquipped)) {
+    verdict = assignVerdict({
+      item,
+      breakdown,
+      equipped,
+      equippedBreakdown,
+      requiredCount: required.length,
+      optionalCount: optional.length,
+      hasOpenAffix: Boolean(craftingHint),
+      deltas: { ...deltas, dpsDeltaPct: attack?.pct },
+      improved: improvedRolls(comparison.priorities)
+    })
+    const missingUnique = basis === 'unique' && !breakdown.isTargetUnique
+    if (verdict === 'upgrade' && (!canEquip || lostRequired || missingUnique || (attack?.pct ?? 0) < 0)) {
+      verdict = 'sidegrade'
+    }
+  }
 
   const reasons: string[] = []
   if (breakdown.isTargetUnique) {
@@ -1259,7 +1073,7 @@ export function evaluateItemVerdict(
       `Matches optional: ${breakdown.matchedOptional.map((s) => cleanStatName(s.label)).join(', ')}`
     )
   }
-  if (equipped && equippedBreakdown) {
+  if (comparison.scored && equippedBreakdown) {
     const diff = breakdown.score - equippedBreakdown.score
     const sign = diff >= 0 ? '+' : ''
     reasons.push(`Score ${breakdown.score} vs equipped ${equippedBreakdown.score} (${sign}${diff})`)
@@ -1270,7 +1084,9 @@ export function evaluateItemVerdict(
   }
 
   let headline: string
-  if (breakdown.isTargetUnique && verdict === 'upgrade') {
+  if (!comparison.scored && !item.unidentified) {
+    headline = slotLabel ? 'Compare ' + slotLabel + ' with My Gear' : 'No build target'
+  } else if (breakdown.isTargetUnique && verdict === 'upgrade') {
     headline = `Target Unique — ${item.name}${slotLabel ? ` (${slotLabel})` : ''}`
   } else if (verdict === 'upgrade') {
     headline = `Upgrade for ${slotLabel ?? 'Build'} (${breakdown.score}/100)`
@@ -1284,7 +1100,8 @@ export function evaluateItemVerdict(
     headline = `Skip / Sell${slotLabel ? ` (${slotLabel})` : ''} (${breakdown.score}/100)`
   }
 
-  const result: ItemVerdict = {
+  const result: GearVerdict = {
+    comparison,
     verdict,
     headline,
     score: breakdown.score,

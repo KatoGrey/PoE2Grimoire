@@ -657,11 +657,15 @@ describe('PoE 2 clipboard parser — line endings & standard equipment', () => {
       ['Two Hand Maces', ['Weapon', 'Weapon2']],
       ['Two Hand Swords', ['Weapon', 'Weapon2']],
       ['Two Hand Axes', ['Weapon', 'Weapon2']],
+      ['Two-Handed Maces', ['Weapon', 'Weapon2']],
+      ['One-Handed Swords', ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']],
       ['Wands', ['Weapon', 'Weapon2']],
       ['Wand', ['Weapon', 'Weapon2']],
       ['One Hand Maces', ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']],
-      ['Spears', ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']],
-      ['Flails', ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']],
+      ['Spears', ['Weapon', 'Weapon2']],
+      ['Flails', ['Weapon', 'Weapon2']],
+      ['Talismans', ['Weapon', 'Weapon2']],
+      ['Talisman', ['Weapon', 'Weapon2']],
       ['Daggers', ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']],
       ['Claws', ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']],
       ['One Hand Swords', ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']],
@@ -690,6 +694,11 @@ describe('PoE 2 clipboard parser — line endings & standard equipment', () => {
       expect(parsed.kind).toBe('equipment')
       expect(parsed.slotCandidates).toEqual(expectedSlots)
     }
+  })
+
+  it('infers a main-hand talisman from older item copies', () => {
+    const result = parsePoe2Clipboard('Rarity: Normal\nWolf Talisman\n--------\nItem Level: 32')
+    expect(result).toMatchObject({ kind: 'equipment', slotCandidates: ['Weapon', 'Weapon2'] })
   })
 
   it('parses belts, jewels, unidentified items, and legacy Rarity-first items without leaking boilerplate', () => {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { evaluateItemVerdict } from '../src/main/poe2/item-verdict'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { GearComparison } from '@r/hud/GearComparison'
+import { evaluateItemVerdict, matchesPriorityStat } from '../src/main/poe2/item-verdict'
+import { verdictForSlot } from '@shared/gear-comparison'
 import { parsePoe2Clipboard } from '../src/main/poe2/clipboard-parser'
 import {
   GEAR_SLOT_LABELS,
@@ -118,6 +122,280 @@ function makeCharacter(overrides?: Partial<Character>): Character {
 }
 
 describe('Item Verdict Engine (evaluateItemVerdict)', () => {
+  it('shares the same measured matcher with hypothetical modifier lists', () => {
+    const stat = makePriority('fire', '+#% to Fire Resistance', true, 1, 30)
+    const item = makeEquipment({ explicits: ['+20% to Fire Resistance'], resistances: { fire: 20 } })
+    expect(matchesPriorityStat(stat, item, item.explicits)).toBe(false)
+    expect(matchesPriorityStat(stat, item, [...item.explicits, '+10% to all Elemental Resistances'])).toBe(true)
+    const spirit = makePriority('spirit', '+# to Spirit', true, 1, 120)
+    const sceptre = makeEquipment({ spirit: 110, explicits: ['+10 to Spirit'] })
+    expect(matchesPriorityStat(spirit, sceptre, ['+10 to Spirit', '+15 to Spirit'])).toBe(true)
+    expect(matchesPriorityStat(spirit, sceptre, ['+10 to Spirit', '+5 to Spirit'])).toBe(false)
+  })
+
+  it('distinguishes total defences, flat affixes, percentage rolls and sockets', () => {
+    const required = [
+      makePriority('flat_armour', '+# to Armour', true, 1, 30),
+      makePriority('flat_evasion', '+# to Evasion Rating', true, 2, 30),
+      makePriority('armour_total', 'Total Armour', true, 3, 400),
+      makePriority('es_total', 'Total Energy Shield', true, 4, 100),
+      makePriority('armour_pct', '#% increased Armour', true, 5, 50),
+      makePriority('sockets', 'Sockets', true, 6, 2)
+    ]
+    const sheet = makeSheet([makeBuildGear('BodyArmour', { priority: { required, optional: [] } })])
+    const item = makeEquipment({
+      slotCandidates: ['BodyArmour'], sockets: 2, defences: { armour: 450, energyShield: 120 },
+      explicits: ['65% increased Armour and Evasion']
+    })
+    const result = evaluateItemVerdict(item, sheet)
+    expect(result.matchedRequired.map(stat => stat.id)).toEqual(['armour_total', 'es_total', 'armour_pct', 'sockets'])
+    expect(result.comparison.priorities[2]).toMatchObject({ after: 450, met: true })
+  })
+  it('renders the selected comparison with labeled controls, exact build minima and no raw clipboard text', () => {
+    const sheet = makeSheet([makeBuildGear('Ring', { priority: {
+      required: [makePriority('life', '+# to maximum Life', true, 1, 45)], optional: []
+    } })])
+    const verdict = evaluateItemVerdict(makeEquipment({ raw: 'private clipboard', explicits: ['+39 to maximum Life'] }), sheet, {
+      equipped: { Ring: makeEquipment({ name: 'Amber Band', raw: 'private equipment', explicits: ['+60 to maximum Life'] }) }
+    })
+    const html = renderToStaticMarkup(createElement(GearComparison, { verdict, slot: 'Ring', onSlotChange: () => {} }))
+    expect(html).toContain('Ring 1')
+    expect(html).toContain('Ring 2')
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain('Amber Band')
+    expect(html).toContain('Maximum life')
+    expect(html).toContain('45')
+    expect(html).toContain('39')
+    expect(html).toContain('60')
+    expect(html).toContain('Would lose · +45 to maximum Life')
+    expect(html).toContain('90 points')
+    expect(html).not.toContain('private')
+    const empty = renderToStaticMarkup(createElement(GearComparison, { verdict, slot: 'Ring2', onSlotChange: () => {} }))
+    // The other slot's hover title still advertises its saved item.
+    expect(empty).not.toContain('>Amber Band<')
+    expect(empty).toMatch(/no saved item/i)
+    expect(empty).not.toContain('/100')
+  })
+
+  it('keeps non-unique substitutes distinct from a mandatory unique', () => {
+    const sheet = makeSheet([makeBuildGear('Ring', {
+      rarity: 'unique', name: 'Target Ring', baseType: 'Sapphire Ring',
+      explicits: ['+45 to maximum Life']
+    })])
+    const result = evaluateItemVerdict(makeEquipment({ explicits: ['+70 to maximum Life'] }), sheet)
+    expect(result.comparison.basis).toBe('unique')
+    expect(result.verdict).not.toBe('upgrade')
+    expect(result.targetName).toBe('Target Ring')
+  })
+
+  it('compares both saved rings independently and keeps the copied item out of alternate payloads', () => {
+    const stat = makePriority('life', '+# to maximum Life', true, 1, 40)
+    const sheet = makeSheet(['Ring', 'Ring2'].map(slot =>
+      makeBuildGear(slot as GearSlotKey, { priority: { required: [stat], optional: [] } })
+    ))
+    const ring = (life: number) => makeEquipment({ name: 'Band ' + life, explicits: ['+' + life + ' to maximum Life'] })
+    const result = evaluateItemVerdict(ring(80), sheet, { equipped: { Ring: ring(110), Ring2: ring(45) } })
+    expect(result.slot).toBe('Ring2')
+    expect(result.verdict).toBe('upgrade')
+    expect(result.comparison).toMatchObject({ scored: true, equippedName: 'Band 45', equippedScore: result.score })
+    expect(result.comparison.rows).toContainEqual(
+      expect.objectContaining({ label: 'Maximum life', before: 45, after: 80, delta: 35 })
+    )
+    const alternate = verdictForSlot(structuredClone(result), 'Ring')
+    expect(alternate).toMatchObject({ slot: 'Ring', verdict: 'sidegrade', comparison: { equippedName: 'Band 110' } })
+    expect(alternate.comparison?.rows[0].delta).toBe(-30)
+    expect(verdictForSlot(result, 'Offhand')).toBe(result)
+    expect(result.alternatives?.[0]).not.toHaveProperty('item')
+    expect(result.slot).toBe('Ring2')
+  })
+
+  it('compares gear without a build, including tagged stats once, partial resistances, sockets and spirit', () => {
+    const item = parsePoe2Clipboard([
+      'Item Class: Helmets', 'Rarity: Rare', 'Frost Guard', 'Iron Crown', '--------',
+      'Energy Shield: 120 (augmented)', 'Sockets: S S', '--------', 'Item Level: 32', '--------',
+      '+7% to all Elemental Resistances (implicit)', '+5 to all Attributes (implicit)',
+      '+12% to Fire Resistance (rune)', '+3 to maximum Life (rune)', '--------',
+      '+12 to Strength and Dexterity', '+20% to Fire and Cold Resistances',
+      '+45 to maximum Life', '+55 to maximum Energy Shield', '+22 to Spirit', '+27 to maximum Mana'
+    ].join('\n')) as ParsedEquipment
+    const equipped = makeEquipment({
+      name: 'Old helm', resistances: { cold: 12 }, attributes: { dex: 8 }, spirit: 26,
+      defences: { energyShield: 70 }, sockets: 1, explicits: ['+15 to maximum Life']
+    })
+    const result = evaluateItemVerdict(item, undefined, { equipped: { Helm: equipped } })
+    expect(result.comparison.scored).toBe(false)
+    expect(result.verdict).toBe('sidegrade')
+    expect(result.headline).not.toMatch(/sell|upgrade|\/100/i)
+    expect(result.deltas).toMatchObject({ fireRes: 39, coldRes: 15, lightningRes: 7, str: 17, dex: 9, int: 5, esDelta: 50 })
+    const deltas = Object.fromEntries(result.comparison.rows.map(row => [row.label, row.delta]))
+    expect(deltas).toMatchObject({ 'Energy shield': 50, 'Maximum life': 33, 'Maximum mana': 27, Spirit: -4, Sockets: 1 })
+  })
+
+  it('prefers replacing the weaker roll when both saved rings already meet the same minimum', () => {
+    const required = [makePriority('life', '+# to maximum Life', true, 1, 40)]
+    const sheet = makeSheet([makeBuildGear('Ring', { priority: { required, optional: [] } }),
+      makeBuildGear('Ring2', { priority: { required, optional: [] } })])
+    const ring = (life: number) => makeEquipment({ explicits: ['+' + life + ' to maximum Life'] })
+    const candidate = ring(120)
+    const old = { Ring: ring(85), Ring2: ring(45) }
+    expect(evaluateItemVerdict(candidate, sheet, { equipped: old }).slot).toBe('Ring2')
+    expect(evaluateItemVerdict(candidate, sheet, { equipped: { Ring: old.Ring2, Ring2: old.Ring } }).slot).toBe('Ring')
+  })
+
+  it('only credits physical attack DPS to a physical priority, even with faster elemental damage', () => {
+    const required = [makePriority('physical', '#% increased Physical Damage', true, 1)]
+    const sheet = makeSheet([makeBuildGear('Weapon', { priority: { required, optional: [] } })])
+    const main = makeEquipment({
+      slotCandidates: ['Weapon'], itemClass: 'Bows', explicits: ['100% increased Physical Damage'],
+      weaponDps: { physical: 150, elemental: 0, chaos: 0, total: 150, aps: 1 }
+    })
+    const next = makeEquipment({
+      ...main, explicits: ['125% increased Physical Damage'],
+      weaponDps: { physical: 100, elemental: 140, chaos: 0, total: 240, aps: 1 }
+    })
+    const result = evaluateItemVerdict(next, sheet, { equipped: { Weapon: main } })
+    expect(result.deltas?.dpsDeltaPct).toBe(60)
+    expect(result.verdict).toBe('sidegrade')
+    expect(result.comparison.rows).toContainEqual(expect.objectContaining({ label: 'Physical DPS', delta: -50 }))
+    expect(result.warnings.join(' ')).toMatch(/physical DPS/i)
+  })
+
+  it('avoids off-hand recommendations for spears and flails and warns on two sceptres', () => {
+    const slots: GearSlotKey[] = ['Weapon', 'Offhand', 'Weapon2', 'Offhand2']
+    for (const itemClass of ['Spears', 'Flails', 'Wands']) {
+      const item = makeEquipment({ slotCandidates: slots, itemClass })
+      const result = evaluateItemVerdict(item)
+      expect([result.slot, ...result.alternatives!.map(v => v.slot)]).toEqual(['Weapon', 'Weapon2'])
+    }
+    const s = makeEquipment({ slotCandidates: slots, itemClass: 'Sceptres' })
+    const result = verdictForSlot(evaluateItemVerdict(s, undefined, { equipped: { Weapon: s } }), 'Offhand')
+    expect(result.warnings.join(' ')).toMatch(/two sceptres/i)
+  })
+
+  it('treats a partial character snapshot as unknown for missing attributes and resistances', () => {
+    const character = makeCharacter({
+      attributes: { str: 48, dex: 0, int: 0 },
+      resistances: { fire: 0, cold: 42, lightning: 0, chaos: 0 },
+      equipped: { Helm: makeEquipment({ resistances: { fire: 30 } }) }
+    })
+    const result = evaluateItemVerdict(makeEquipment({ slotCandidates: ['Helm'], requirements: { int: 20 } }), undefined, { character })
+    expect(result.canEquip).toBe(true)
+    expect(result.warnings.join(' ')).not.toMatch(/−30%|-30%|have 0/i)
+  })
+
+  it('will not award an upgrade for losing a required priority in exchange for a higher optional score', () => {
+    const required = ['Life', 'Mana', 'Strength', 'Intelligence'].map((key, index) =>
+      makePriority(key, (index < 2 ? '+# to maximum ' : '+# to ') + key, true, index))
+    const optional = [makePriority('cold', '+#% to Cold Resistance', false, 1)]
+    const sheet = makeSheet([makeBuildGear('Ring', { priority: { required, optional } })])
+    const mods = ['+100 to maximum Life', '+40 to maximum Mana', '+16 to Strength']
+    const old = makeEquipment({ explicits: [...mods, '+15 to Intelligence'] })
+    const candidate = makeEquipment({ explicits: [...mods, '+15% to Cold Resistance'] })
+    const result = evaluateItemVerdict(candidate, sheet, { equipped: { Ring: old } })
+    expect(result.score).toBeGreaterThan(result.comparison.equippedScore!)
+    expect(result.verdict).toBe('sidegrade')
+    expect(result.comparison.priorities[3]).toMatchObject({ required: true, wasMet: true, met: false })
+  })
+
+  it('does not treat conditional or percentage affixes as an unconditional flat priority', () => {
+    const sheet = makeSheet([makeBuildGear('Boots', { priority: { required: [
+      makePriority('max', '+# to maximum Life', true, 1),
+      makePriority('inc', '#% increased maximum Life', true, 2),
+      makePriority('speed', '#% increased Movement Speed', true, 3),
+      makePriority('es', '+# to Maximum Energy Shield', true, 4),
+      makePriority('rarity', '#% increased Rarity of Items found', true, 5)
+    ], optional: [] } })])
+    const result = evaluateItemVerdict(makeEquipment({ slotCandidates: ['Boots'], explicits: [
+      '12% increased maximum Life', '20% increased Movement Speed while stationary',
+      '+10 to Maximum Energy Shield per Level', '12% increased Rarity of Items found while Chilled'
+    ] }), sheet)
+    expect(result.matchedRequired.map(stat => stat.id)).toEqual(['inc'])
+  })
+
+  it('compares against a saved slot by default and never treats an empty alternate as a zero-value item', () => {
+    const candidate = makeEquipment({ explicits: ['+39 to maximum Life'] })
+    const result = evaluateItemVerdict(candidate, undefined, { equipped: { Ring2: makeEquipment() } })
+    expect(result.slot).toBe('Ring2')
+    const empty = verdictForSlot(result, 'Ring')
+    expect(empty.comparison?.equippedName).toBeUndefined()
+    expect(empty.comparison?.rows[0]).toMatchObject({ label: 'Maximum life', after: 39 })
+    expect(empty.comparison?.rows[0].delta).toBeUndefined()
+    expect(empty.deltas).toBeUndefined()
+  })
+
+  it('keeps skill tags directional and maximum, ordinary and conditional stats separate', () => {
+    const sheet = makeSheet([makeBuildGear('Amulet', { priority: { required: [
+      makePriority('all_spell', '+# to Level of all Spell Skills', true, 1, 2),
+      makePriority('lightning_spell', '+# to Level of all Lightning Spell Skills', true, 2, 3),
+      makePriority('maximum_fire', '+#% to Maximum Fire Resistance', true, 3, 2),
+      makePriority('dual', '+#% to Fire and Cold Resistances', true, 4, 18),
+      makePriority('mana', '+# to maximum Mana', true, 5, 20),
+      makePriority('pctlife', '#% increased maximum Life', true, 6)
+    ], optional: [] } })])
+    const result = evaluateItemVerdict(makeEquipment({ slotCandidates: ['Amulet'], explicits: [
+      '+1 to Level of all Skills', '+2 to Level of all Lightning Spell Skills', '+2% to all Maximum Elemental Resistances',
+      '+34% to Fire Resistance', '+10% to Cold Resistance', '+21 to maximum Mana per Power Charge', '+45 to maximum Life'
+    ] }), sheet)
+    expect(result.matchedRequired.map(s => s.id)).toEqual(['lightning_spell', 'maximum_fire'])
+    expect(result.comparison.rows).toContainEqual(expect.objectContaining({ label: 'Max fire res.', after: 2 }))
+    expect(result.comparison.rows.find(row => row.label === 'Fire res.')?.after).toBe(34)
+    expect(result.comparison.rows.find(row => row.label === 'Maximum mana')).toBeUndefined()
+    expect(result.comparison.priorities[1]).toMatchObject({ after: 3, met: true, min: 3 })
+  })
+
+  it('distinguishes weapon attack DPS from spell fit and never adds local damage twice', () => {
+    const weapon = (damage: number) => parsePoe2Clipboard([
+      'Item Class: One Hand Maces', 'Rarity: Rare', 'Cinder', 'Stone Mace', '--------',
+      'Physical Damage: 20-30 (augmented)', 'Elemental Damage: 10-' + damage + ', 5-15', 'Chaos Damage: 2-8',
+      'Attacks per Second: 2.00 (augmented)', 'Critical Hit Chance: 7.5%', '--------', 'Item Level: 70',
+      '--------', 'Adds 2 to 8 Chaos Damage', '50% increased Spell Damage'
+    ].join('\n')) as ParsedEquipment
+    const sheet = makeSheet([makeBuildGear('Weapon', { priority: {
+      required: [makePriority('spell', '#% increased Spell Damage', true, 1)], optional: []
+    } })])
+    const result = evaluateItemVerdict(weapon(50), sheet, { equipped: { Weapon: weapon(20) } })
+    expect(result.verdict).toBe('sidegrade')
+    expect(result.comparison.rows).toContainEqual(expect.objectContaining({ label: 'Weapon DPS', before: 110, after: 140, delta: 30 }))
+    expect(result.deltas?.dpsDeltaPct).toBe(27.3)
+    expect(result.comparison.rows).toContainEqual(expect.objectContaining({ label: 'Elemental DPS', before: 50, after: 80 }))
+  })
+
+  it('keeps saved gear estimates from blocking equips or claiming a resistance cap', () => {
+    const character = makeCharacter({
+      equipped: { Helm: makeEquipment({ attributes: { str: 22 }, resistances: { fire: 48 } }) },
+      attributes: { str: 22, int: 0, dex: 0 }, resistances: { fire: 48, cold: 0, lightning: 0, chaos: 0 }
+    })
+    const result = evaluateItemVerdict(makeEquipment({ slotCandidates: ['Helm'], requirements: { str: 40 } }), undefined, { character })
+    expect(result.canEquip).toBe(true)
+    expect(result.warnings.join(' ')).toMatch(/40 Strength/i)
+    expect(result.warnings.join(' ')).not.toMatch(/below .*cap|have 0/i)
+  })
+
+  it('evaluates weapon II using its own stats and ignores inactive off-hand requirements', () => {
+    const character = makeCharacter({
+      equipped: {
+        Weapon: makeEquipment({ attributes: { str: 10 }, resistances: { fire: 10 } }),
+        Offhand: makeEquipment({ name: 'Inactive shield', requirements: { str: 85 } }),
+        Weapon2: makeEquipment({ attributes: { str: 45 }, resistances: { fire: 55 } })
+      },
+      attributes: { str: 90, int: 25, dex: 40 },
+      resistances: { fire: 85, cold: 70, lightning: 73, chaos: 5 }
+    })
+    const item = makeEquipment({ itemClass: 'Wands', slotCandidates: ['Weapon', 'Weapon2'], requirements: { str: 80 } })
+    const result = verdictForSlot(evaluateItemVerdict(item, undefined, { character }), 'Weapon2')
+    expect(result.canEquip).toBe(true)
+    expect(result.warnings.join(' ')).not.toMatch(/Inactive shield|fire resistance|requires 80/i)
+    expect(result.deltas).toMatchObject({ str: -45, fireRes: -55 })
+  })
+
+  it('flags a two-handed swap that would also displace a saved shield but permits bow with quiver', () => {
+    const candidate = makeEquipment({ itemClass: 'Bows', slotCandidates: ['Weapon'] })
+    const conflict = evaluateItemVerdict(candidate, undefined, { equipped: { Offhand: makeEquipment({ itemClass: 'Shields', name: 'Oak Guard' }) } })
+    expect(conflict.warnings.join(' ')).toMatch(/Oak Guard/)
+    const ok = evaluateItemVerdict(candidate, undefined, { equipped: { Offhand: makeEquipment({ itemClass: 'Quivers' }) } })
+    expect(ok.warnings).toEqual([])
+  })
+
   it('detects a target Unique match and assigns upgrade with isTargetUnique: true', () => {
     const sheet = makeSheet([
       makeBuildGear('Amulet', {
