@@ -1,5 +1,13 @@
 import { screen } from 'electron'
-import type { BubblePayload, CompanionState, InlayHint, Poe2GearItem } from '@shared/poe2-types'
+import type {
+  BubblePayload,
+  CompanionState,
+  Ee2MapStat,
+  InlayHint,
+  PassiveTreeViewModel,
+  Poe2BuildSheet,
+  Poe2GearItem
+} from '@shared/poe2-types'
 import type { Settings } from '@shared/types'
 import type { GameDataStore } from '../gamedata/store'
 import { resolveSlotCandidates } from '../poe2/clipboard-parser'
@@ -16,25 +24,53 @@ import {
   type Point,
   type TextLine
 } from './hover'
+import {
+  buildOcrUncutGemHint,
+  collectTooltipBodyLines,
+  evaluateOcrGearMods,
+  matchOcrPassiveNode,
+  parseOcrUncutGem,
+  parseOcrWaystone
+} from './ocr-intelligence'
 import { HoverReader } from './reader'
+
+export interface InlayBuildContext {
+  state: CompanionState
+  gear: Poe2GearItem[]
+  sheet?: Poe2BuildSheet
+  tree?: PassiveTreeViewModel | null
+  markerOrder?: number
+  anointPassiveName?: string
+  characterLevel?: number
+  stepIndex?: number
+  checkedGems?: Record<string, boolean>
+  ee2Rules?: Ee2MapStat[]
+}
 
 interface InlayPort {
   game: () => Box | undefined
   available: () => boolean
   inspectHeld: () => boolean
+  busy?: () => boolean
   cloud: () => boolean
+  cloudBrowser?: () => boolean
   hwnd: () => bigint
   keys: import('./snapshot').SnapshotPort['keys']
   avoid: () => Box[]
   current: () => BubblePayload | null
-  build: () => { state: CompanionState; gear: Poe2GearItem[] }
+  build: () => InlayBuildContext
   show: (cursor: Point, bounds: Box, hint: InlayHint, type?: Category, stack?: number) => void
   hide: () => void
   changed: () => void
 }
 
 type Target = { name: string; icon?: string; type?: Category; itemClass?: string }
-type Advice = { hints: Map<string, InlayHint>; gear: Poe2GearItem[] }
+type Advice = {
+  hints: Map<string, InlayHint>
+  ctx: InlayBuildContext
+  gemKeys: Set<string>
+  treeKeys: Set<string>
+}
 
 function slotTarget(base: Target | undefined, gear: Poe2GearItem[]) {
   if (!base?.itemClass || base.type) return
@@ -54,8 +90,26 @@ export class Inlays {
   private buildAdvice(): Advice {
     // The same captured frame can contain hundreds of labels.
     if (!this.advice) {
-      const { state, gear } = this.port.build()
-      this.advice = { hints: buildHints(state, gear, this.port.cloud()), gear }
+      const ctx = this.port.build()
+      const { state, gear } = ctx
+      const gemKeys = new Set<string>()
+      for (const group of state.skillStep?.groups ?? []) {
+        if (group.enabled === false) continue
+        gemKeys.add(marketKey(group.active.name))
+        for (const sup of group.supports) gemKeys.add(marketKey(sup.name))
+      }
+      const treeKeys = new Set<string>()
+      for (const node of ctx.tree?.nodes ?? []) {
+        if (node.taken && (node.kind === 'notable' || node.kind === 'keystone' || node.kind === 'ascendancy')) {
+          const k = marketKey(node.name)
+          if (k.length >= 4) treeKeys.add(k)
+        }
+      }
+      if (ctx.anointPassiveName) {
+        const ak = marketKey(ctx.anointPassiveName)
+        if (ak.length >= 4) treeKeys.add(ak)
+      }
+      this.advice = { hints: buildHints(state, gear, this.port.cloud()), ctx, gemKeys, treeKeys }
       queueMicrotask(() => {
         this.advice = undefined
       })
@@ -71,9 +125,9 @@ export class Inlays {
       if (base?.type || price) return 'other'
     }
     if (!this.options?.guide) return
-    const { hints, gear } = this.buildAdvice()
-    if (base?.itemClass && !base.type && (hints.has(key) || slotTarget(base, gear))) return 'base'
-    if (hints.has(key)) return 'other'
+    const { hints, ctx, treeKeys } = this.buildAdvice()
+    if (base?.itemClass && !base.type && (hints.has(key) || slotTarget(base, ctx.gear))) return 'base'
+    if (hints.has(key) || treeKeys.has(key)) return 'other'
   }
 
   private known(text: string) {
@@ -127,13 +181,19 @@ export class Inlays {
         game: () => (this.port.available() ? this.port.game() : undefined),
         keys: this.port.keys,
         cloud: this.port.cloud,
+        cloudBrowser: this.port.cloudBrowser,
         hwnd: this.port.hwnd,
         delay: options.delay,
         avoid: () => this.port.avoid(),
         known: (text) => this.known(text),
         toDip: (r) => screen.screenToDipRect(null, r),
         toPhysical: (r) => screen.dipToScreenRect(null, r)
-      }
+      },
+      () => ({
+        enabled: this.options?.autoHover === true,
+        dwellMs: this.options?.dwellMs ?? 260,
+        busy: this.port.busy?.() ?? false
+      })
     )
     this.reader.start()
   }
@@ -195,12 +255,34 @@ export class Inlays {
     }
   }
 
+  private presentHint(
+    cursor: Point,
+    area: Box,
+    lines: TextLine[],
+    title: TextLine,
+    hint: InlayHint,
+    type?: Category,
+    stack?: number
+  ) {
+    const current = this.port.current()
+    if (
+      current?.kind === 'inlay' &&
+      current.source === 'hover' &&
+      current.hint.name === hint.name &&
+      current.hint.caption === hint.caption &&
+      current.hint.detail === hint.detail &&
+      current.hint.tone === hint.tone &&
+      (current.price?.status !== 'quoted' || current.price.stack === stack)
+    )
+      return
+    this.port.show(cursor, tooltipBounds(title, area, lines), hint, type, stack)
+  }
+
   private recognize(cursor: Point, raw: TextLine[]) {
     const area = this.port.game()
     if (!area || !this.options) return
     this.index()
     const avoid = this.port.avoid()
-    const current = this.port.current()
     const lines = raw
       .map((l) => ({
         ...screen.screenToDipRect(null, { x: l.x, y: l.y, width: l.width, height: l.height }),
@@ -209,21 +291,69 @@ export class Inlays {
       .filter(
         (l) => l.height >= 6 && !avoid.some((b) => inside({ x: l.x + l.width / 2, y: l.y + l.height / 2 }, b))
       )
+
+    const advice = this.options.guide ? this.buildAdvice() : undefined
+
+    // 1. Specialized OCR intelligence: Uncut Gems & Waystones
+    if (advice?.ctx.sheet) {
+      const uncut = parseOcrUncutGem(lines, cursor)
+      if (uncut) {
+        const hint = buildOcrUncutGemHint(uncut, advice.ctx.sheet, {
+          characterLevel: advice.ctx.characterLevel,
+          stepIndex: advice.ctx.stepIndex,
+          variantIndex: advice.ctx.sheet.variantIndex,
+          checkedGems: advice.ctx.checkedGems,
+          lookup: this.data.lookup()
+        })
+        this.presentHint(cursor, area, lines, uncut.title, hint)
+        return
+      }
+
+      const waystone = parseOcrWaystone(lines, cursor, advice.ctx.sheet, advice.ctx.ee2Rules)
+      if (waystone) {
+        this.presentHint(cursor, area, lines, waystone.title, waystone.hint)
+        return
+      }
+    }
+
     const match = nearestTitle(
       cursor,
       lines.filter((l) => readableTitle(area, l)),
       (key) => this.classify(key)
     )
+    const passive = advice?.ctx.tree
+      ? matchOcrPassiveNode(
+          lines,
+          cursor,
+          advice.ctx.tree,
+          advice.ctx.markerOrder ?? 0,
+          advice.ctx.anointPassiveName
+        )
+      : null
+
     if (!match) {
+      if (passive) {
+        this.presentHint(cursor, area, lines, passive.title, passive.hint)
+        return
+      }
       this.port.hide()
       return
     }
+
     const { key, line: title } = match
     const base = this.bases.get(key)
     const price = this.prices.get(key)
     const type = this.options.prices ? (price?.type ?? base?.type) : undefined
-    const advice = this.options.guide ? this.buildAdvice() : undefined
+
+    // Upgrade passive notable/keystone matches to full route-aware passive intelligence.
+    if (passive && !type && !base?.itemClass && !advice?.gemKeys.has(key)) {
+      this.presentHint(cursor, area, lines, passive.title, passive.hint)
+      return
+    }
+
     let hint = advice?.hints.get(key)
+    let matchedTarget: Poe2GearItem | undefined
+
     if (!hint && type) {
       hint = {
         name: price?.name ?? base!.name,
@@ -231,32 +361,50 @@ export class Inlays {
         icon: base?.icon ?? price?.icon
       }
     } else if (!hint && base?.itemClass && advice) {
-      const target = slotTarget(base, advice.gear)
-      if (target) {
-        const priorities = [...target.priority.required, ...target.priority.optional]
+      matchedTarget = slotTarget(base, advice.ctx.gear)
+      if (matchedTarget) {
+        const priorities = [...matchedTarget.priority.required, ...matchedTarget.priority.optional]
           .slice(0, 3)
           .map((x) => x.label)
           .join(' · ')
         hint = {
           name: base.name,
           icon: base.icon,
-          caption: target.slotLabel + ' · Aim for ' + target.name,
-          detail: target.notes || priorities || gearTip(this.port.cloud())
+          caption: matchedTarget.slotLabel + ' · Aim for ' + matchedTarget.name,
+          detail: matchedTarget.notes || priorities || gearTip(this.port.cloud())
+        }
+      }
+    } else if (hint && base?.itemClass && !type && advice) {
+      matchedTarget =
+        advice.ctx.gear.find(
+          (g) => marketKey(g.name) === key || (g.baseType && marketKey(g.baseType) === key)
+        ) ?? slotTarget(base, advice.ctx.gear)
+    }
+
+    // 2. Rare/Magic Equipment OCR mod priority matching
+    if (hint && base?.itemClass && !type && matchedTarget) {
+      const bodyTexts = collectTooltipBodyLines(title, lines).map((l) => l.text)
+      const evalRes = evaluateOcrGearMods(base.name, matchedTarget, bodyTexts)
+      if (evalRes) {
+        const detail = matchedTarget.notes ? `${matchedTarget.notes} · ${evalRes.summary}` : evalRes.summary
+        hint = {
+          ...hint,
+          detail,
+          ...(evalRes.tone ? { tone: evalRes.tone } : {})
         }
       }
     }
+
     if (!hint) {
+      if (passive) {
+        this.presentHint(cursor, area, lines, passive.title, passive.hint)
+        return
+      }
       this.port.hide()
       return
     }
+
     const stack = type && !type.startsWith('Unique') ? (match.stack ?? tooltipStack(title, lines)) : undefined
-    if (
-      current?.kind === 'inlay' &&
-      current.source === 'hover' &&
-      current.hint.name === hint.name &&
-      (current.price?.status !== 'quoted' || current.price.stack === stack)
-    )
-      return
-    this.port.show(cursor, tooltipBounds(title, area, lines), hint, type, stack)
+    this.presentHint(cursor, area, lines, title, hint, type, stack)
   }
 }

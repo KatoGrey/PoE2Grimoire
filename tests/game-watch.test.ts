@@ -303,3 +303,105 @@ describe('Generic GeForce NOW session binding', () => {
     expect(watcher.status().cloud).toBeUndefined()
   })
 })
+
+describe('Opt-in Browser GeForce NOW targeting', () => {
+  function browserDesktop(geForceNow = true, geForceNowBrowser = true) {
+    const d = desktop(geForceNow)
+    d.state.image = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+    d.state.title = 'Path of Exile 2 on GeForce NOW - Google Chrome'
+    const watcher = new GameWatcher(d.api, { ownPid, geForceNow, geForceNowBrowser })
+    return { ...d, watcher }
+  }
+
+  it('rejects browser GeForce NOW windows when geForceNowBrowser is false', () => {
+    const { watcher, api } = browserDesktop(true, false)
+    watcher.poll()
+    expect(watcher.status().cloud).toBeUndefined()
+    expect(watcher.status().running).toBe(false)
+    expect(watcher.bindGeForceNow()).toBe(false)
+    expect(api.windowTitle).not.toHaveBeenCalled()
+    expect(api.clientRect).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'Path of Exile 2 on GeForce NOW - Google Chrome'],
+    ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'GeForce NOW - Microsoft Edge'],
+    ['C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe', 'NVIDIA GeForce NOW — Brave'],
+    ['C:\\Users\\me\\AppData\\Local\\Programs\\Opera\\opera.exe', 'Path of Exile 2 (Steam) on GeForce NOW - Opera'],
+    ['C:\\Program Files\\Mozilla Firefox\\firefox.exe', 'NVIDIA GeForce NOW - Mozilla Firefox']
+  ])('detects %s (%s) strictly as candidate and requires explicit per-HWND bind', (image, title) => {
+    const { watcher, state } = browserDesktop(true, true)
+    state.image = image
+    state.title = title
+    watcher.poll()
+    // Browser tabs MUST NEVER auto-activate without explicit per-HWND confirmation
+    expect(watcher.status()).toMatchObject({ running: false, foreground: false, cloud: 'candidate' })
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.streamHandle()).toBe(0n)
+    expect(watcher.isBrowserStream()).toBe(false)
+
+    // User switches to Grimoire and confirms bind
+    state.fg = own
+    watcher.poll()
+    expect(watcher.bindGeForceNow()).toBe(true)
+    expect(watcher.status()).toMatchObject({ running: true, foreground: false, cloud: 'bound' })
+
+    // User returns to the confirmed browser GeForce NOW window
+    state.fg = stream
+    watcher.poll()
+    expect(watcher.isGameForeground()).toBe(true)
+    expect(watcher.streamHandle()).toBe(stream)
+    expect(watcher.isBrowserStream()).toBe(true)
+    expect(watcher.isClipboardTargetActive()).toBe(false)
+  })
+
+  it.each([
+    'Path of Exile 2 - YouTube - Google Chrome',
+    'Maxroll Path of Exile 2 Build Guide - Google Chrome',
+    'GeForce NOW Review - YouTube - Google Chrome',
+    'Path of Exile 2 on GeForce NOW - Reddit - Google Chrome',
+    'Path of Exile 2 - Google Chrome',
+    'Another Game on GeForce NOW - Google Chrome',
+    'Google - Google Chrome'
+  ])('rejects non-GeForce-NOW browser tab %s even when geForceNowBrowser is enabled', (title) => {
+    const { watcher, state } = browserDesktop(true, true)
+    state.title = title
+    watcher.poll()
+    expect(watcher.status().cloud).toBeUndefined()
+    expect(watcher.status().running).toBe(false)
+    expect(watcher.bindGeForceNow()).toBe(false)
+  })
+
+  it('revokes a bound browser session immediately when user switches tabs or disables browser opt-in', () => {
+    const { watcher, state } = browserDesktop(true, true)
+    watcher.poll()
+    state.fg = own
+    expect(watcher.bindGeForceNow()).toBe(true)
+    state.fg = stream
+    watcher.poll()
+    expect(watcher.isGameForeground()).toBe(true)
+    expect(watcher.isBrowserStream()).toBe(true)
+
+    // Switching browser tab changes window title -> immediately revokes
+    state.title = 'Maxroll PoE 2 Builds - Google Chrome'
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.streamHandle()).toBe(0n)
+    watcher.poll()
+    expect(watcher.status().running).toBe(false)
+    expect(watcher.status().cloud).toBeUndefined()
+
+    // Re-bind, then toggle geForceNowBrowser off -> detaches browser while keeping desktop GFN enabled
+    state.title = 'Path of Exile 2 on GeForce NOW - Google Chrome'
+    watcher.poll()
+    state.fg = own
+    expect(watcher.bindGeForceNow()).toBe(true)
+    state.fg = stream
+    watcher.poll()
+    expect(watcher.isBrowserStream()).toBe(true)
+
+    watcher.setGeForceNowBrowser(false)
+    expect(watcher.status().running).toBe(false)
+    expect(watcher.status().cloud).toBeUndefined()
+    expect(watcher.isBrowserStream()).toBe(false)
+  })
+})

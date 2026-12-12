@@ -19,6 +19,7 @@ export interface GameWatcherOptions {
   ownPid: number
   intervalMs?: number
   geForceNow?: boolean
+  geForceNowBrowser?: boolean
 }
 
 const DEFAULT_INTERVAL_MS = 250
@@ -70,6 +71,7 @@ export class GameWatcher extends EventEmitter {
   private readonly win32: Win32
   private readonly ownPid: number
   private stream?: StreamTarget
+  private geForceNowBrowser = false
   private readonly intervalMs: number
   private timer: ReturnType<typeof setInterval> | null = null
   private current: WatchStatus = {
@@ -88,7 +90,8 @@ export class GameWatcher extends EventEmitter {
     super()
     this.win32 = win32
     this.ownPid = opts.ownPid
-    if (opts.geForceNow) this.stream = new StreamTarget(win32)
+    this.geForceNowBrowser = Boolean(opts.geForceNowBrowser)
+    if (opts.geForceNow) this.stream = new StreamTarget(win32, { allowBrowser: this.geForceNowBrowser })
     this.intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS
   }
 
@@ -112,9 +115,24 @@ export class GameWatcher extends EventEmitter {
     }
   }
 
-  setGeForceNow(enabled: boolean): void {
-    if (enabled === !!this.stream) return
-    this.stream = enabled ? new StreamTarget(this.win32) : undefined
+  setGeForceNow(enabled: boolean, allowBrowser = this.geForceNowBrowser): void {
+    const changed = enabled !== !!this.stream || allowBrowser !== this.geForceNowBrowser
+    this.geForceNowBrowser = allowBrowser
+    if (!changed) return
+    if (!enabled) {
+      this.stream = undefined
+    } else if (!this.stream) {
+      this.stream = new StreamTarget(this.win32, { allowBrowser })
+    } else {
+      this.stream.setAllowBrowser(allowBrowser)
+    }
+    this.poll()
+  }
+
+  setGeForceNowBrowser(allowBrowser: boolean): void {
+    if (allowBrowser === this.geForceNowBrowser) return
+    this.geForceNowBrowser = allowBrowser
+    this.stream?.setAllowBrowser(allowBrowser)
     this.poll()
   }
 
@@ -147,6 +165,18 @@ export class GameWatcher extends EventEmitter {
     } catch {
       this.stream?.clear()
       return 0n
+    }
+  }
+
+  /** True only when the confirmed active foreground stream is a linked browser GeForce NOW window. */
+  isBrowserStream(): boolean {
+    if (!this.geForceNowBrowser || !this.streaming || !this.current.foreground) return false
+    try {
+      const active = this.stream?.confirmed(true)
+      return Boolean(active?.browser && sameRect(active.rect, this.current.gameRect))
+    } catch {
+      this.stream?.clear()
+      return false
     }
   }
 

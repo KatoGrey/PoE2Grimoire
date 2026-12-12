@@ -901,6 +901,55 @@ html.overlay-page #root {
   border-right: 2px solid var(--accent);
 }
 
+/* Tone accents for OCR Smart Hover inlay cards (Waystone AVOID/SAFE, Passives, Uncut Gems, Gear) */
+.bubble-frame.kind-inlay.tone-good {
+  border-color: rgba(82, 196, 104, 0.78);
+  box-shadow:
+    inset 0 0 0 1px rgba(132, 232, 152, 0.16),
+    inset 0 0 0 2px rgba(6, 10, 8, 0.92),
+    0 14px 36px rgba(0, 0, 0, 0.92);
+}
+
+.bubble-frame.kind-inlay.tone-good.side-right {
+  border-left: 3px solid var(--verdict-good);
+}
+
+.bubble-frame.kind-inlay.tone-good.side-left {
+  border-right: 3px solid var(--verdict-good);
+}
+
+.bubble-frame.kind-inlay.tone-warn {
+  border-color: rgba(227, 182, 92, 0.8);
+  box-shadow:
+    inset 0 0 0 1px rgba(242, 206, 128, 0.18),
+    inset 0 0 0 2px rgba(10, 9, 6, 0.92),
+    0 14px 36px rgba(0, 0, 0, 0.92);
+}
+
+.bubble-frame.kind-inlay.tone-warn.side-right {
+  border-left: 3px solid var(--verdict-warn);
+}
+
+.bubble-frame.kind-inlay.tone-warn.side-left {
+  border-right: 3px solid var(--verdict-warn);
+}
+
+.bubble-frame.kind-inlay.tone-bad {
+  border-color: rgba(228, 72, 72, 0.88);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 118, 118, 0.2),
+    inset 0 0 0 2px rgba(14, 6, 7, 0.94),
+    0 14px 36px rgba(0, 0, 0, 0.94);
+}
+
+.bubble-frame.kind-inlay.tone-bad.side-right {
+  border-left: 3px solid #e64c4c;
+}
+
+.bubble-frame.kind-inlay.tone-bad.side-left {
+  border-right: 3px solid #e64c4c;
+}
+
 .bubble-topbar {
   display: flex;
   align-items: center;

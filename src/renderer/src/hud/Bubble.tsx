@@ -230,9 +230,10 @@ export function Bubble() {
 
   const sourceTag =
     payload.source === 'hover' ? 'Smart hover' : payload.source === 'ee2-ctrl-d' ? 'EE2 Sidecar · Ctrl+D' : 'Inspect · Ctrl+C'
+  const inlayTone = payload.kind === 'inlay' ? payload.hint.tone : undefined
 
   return (
-    <div ref={frameRef} key={payload.id} className={`bubble-frame side-${payload.side} kind-${payload.kind}`}
+    <div ref={frameRef} key={payload.id} className={`bubble-frame side-${payload.side} kind-${payload.kind}${inlayTone ? ` tone-${inlayTone}` : ''}`}
       onMouseEnter={()=>{if(payload.source!=='hover')void poe2.invoke('checks:hold',payload.id,true)}}
       onMouseLeave={()=>{if(payload.source!=='hover')void poe2.invoke('checks:hold',payload.id,false)}}>
       {/* Subtle Top Source Tag + Close */}
@@ -255,10 +256,13 @@ export function Bubble() {
         </button>}
       </div>
 
-      {payload.kind==='inlay' && <div className="glance">
+      {payload.kind==='inlay' && <div className={`glance${inlayTone ? ` tone-${inlayTone}` : ''}`}>
         <div className="art-heading">
           <Art icon={payload.hint.icon} name={payload.hint.name} size={39} gear={!!payload.price}/>
-          <div><small>{payload.hint.caption}</small><strong>{payload.hint.name}</strong></div>
+          <div>
+            <small className={inlayTone ? `glance-badge tone-${inlayTone}` : undefined}>{payload.hint.caption}</small>
+            <strong>{payload.hint.name}</strong>
+          </div>
         </div>
         {payload.hint.links?.map((link,i)=><div className="glance-link" key={i}>
           <span className="num">{link.socket}</span><Art icon={link.icon} name={link.name} size={24}/>{link.name}

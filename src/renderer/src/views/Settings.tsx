@@ -192,14 +192,20 @@ export function Settings({ state, onClose }: SettingsProps) {
           {tab==='inlay' && <>
             <section className="settings-section">
               <div className="setting-row">
-                <div className="settings-section-title">Inspect tooltip · Shift+F8</div>
-                <Toggle label="Inspect tooltip" checked={inlay.hover} onChange={hover=>updateInlay({hover})}/>
+                <div className="settings-section-title">Smart Hover · OCR Tooltip Reader</div>
+                <Toggle label="Smart Hover" checked={inlay.hover} onChange={hover=>updateInlay({hover})}/>
               </div>
-              <div className="setting-hint">Press Shift+F8 to inspect a tooltip and scan visible English labels once. Hover recognized names for instant hints. Press again after scrolling. Images stay in memory and OCR runs on this PC.</div>
+              <div className="setting-hint">Reads visible English tooltips locally in memory for currency, uniques, Uncut Gems, Waystones, rare gear priority stats, and Passive Tree nodes. Press Shift+F8 anytime for a manual full-viewport scan.</div>
               <div className="setting-row">
                 <span className="pill">{state.inlayStatus?.reader ?? 'Off'}</span>
                 <span className="setting-hint">{state.game.rect ? Math.round(state.game.rect.width)+' × '+Math.round(state.game.rect.height)+' UI pixels' : 'Waiting for PoE 2'}</span>
               </div>
+              <div className="setting-row">
+                <div className="setting-row-copy"><span className="setting-label">Hands-free Auto Hover</span>
+                <span className="setting-hint">Automatically read tooltips when your cursor rests on an item, gem, Waystone, or passive node. Hides immediately when you move away and pauses while clicking or holding modifiers.</span></div>
+                <Toggle label="Hands-free Auto Hover" checked={!!inlay.autoHover} onChange={autoHover=>updateInlay({autoHover,...(autoHover?{hover:true}:{})})}/>
+              </div>
+              {inlay.autoHover && <label className="setting-row"><span className="setting-label">Dwell delay · {inlay.dwellMs ?? 260} ms</span><input type="range" min="150" max="600" step="10" value={Math.min(600, Math.max(150, inlay.dwellMs ?? 260))} onChange={e=>updateInlay({dwellMs:Number(e.target.value)})}/></label>}
               <div className="setting-row">
                 <div className="setting-row-copy"><span className="setting-label">Smart hover · {settings.companion.skillsKey} / {settings.companion.passivesKey}</span>
                 <span className="setting-hint">Scan once when you open Skills or Passives with its key. Hover names to see linked supports or upcoming notables. Esc clears the scan.{!settings.companion.enabled?' Enable the panel companion first.':!inlay.hover?' Inspection is paused.':''}</span></div>
@@ -213,7 +219,7 @@ export function Settings({ state, onClose }: SettingsProps) {
               </div>
               <div className="setting-row">
                 <div className="setting-row-copy"><span className="setting-label">Build hints</span>
-                  <span className="setting-hint">Linked supports, socket order and guide notes for gear.</span></div>
+                  <span className="setting-hint">Linked supports, socket order, Uncut Gem cuts, Waystone danger, passive tracking, and gear priorities.</span></div>
                 <Toggle label="Build hints" checked={inlay.guide} onChange={guide=>updateInlay({guide})}/>
               </div>
               <div className="setting-row">
@@ -226,14 +232,21 @@ export function Settings({ state, onClose }: SettingsProps) {
               <div className="setting-row"><div className="settings-section-title">GeForce NOW · Windows</div>
                 <Toggle label="GeForce NOW" checked={!!settings.geForceNow} onChange={geForceNow=>{setBindError(false);patch({geForceNow})}}/>
               </div>
-              <div className="setting-hint">Track the desktop streaming window. Use Shift+F8 for prices, change level manually and use Planner → GeForce NOW to export. Local game logs pause in this mode.</div>
+              <div className="setting-hint">Track the GeForce NOW streaming window for Smart Hover, OCR build intelligence, and prices. Change level manually and use Planner → GeForce NOW to export. Local game logs pause in this mode.</div>
+              <div className="setting-row">
+                <div className="setting-row-copy">
+                  <span className="setting-label">GeForce NOW in Browser (Chrome / Edge / Brave / Opera / Firefox)</span>
+                  <span className="setting-hint">Opt in to link a play.geforcenow.com browser tab. Requires clicking Link this PoE 2 session for that exact window — switching tabs revokes capture immediately.</span>
+                </div>
+                <Toggle label="GeForce NOW in Browser" checked={!!settings.geForceNowBrowser} onChange={geForceNowBrowser=>{setBindError(false);patch({geForceNowBrowser,...(geForceNowBrowser?{geForceNow:true}:{})})}}/>
+              </div>
               {settings.geForceNow&&<>
                 <div className="setting-row">
                   <span className="pill">{stream==='candidate'?'Confirm this stream':stream==='bound'?'Session linked':stream==='detected'?'PoE 2 detected':'Waiting for stream'}</span>
                   {(stream==='candidate'||stream==='bound')&&<button type="button" className="btn btn-sm" onClick={()=>void poe2.invoke('cloud:bind',stream==='candidate').then(ok=>setBindError(!ok))}>{stream==='candidate'?'Link this PoE 2 session':'Unlink session'}</button>}
                 </div>
-                {stream==='candidate'&&<div className="setting-hint">GeForce NOW didn’t name the game. Only link if your last stream was PoE 2. Unlink before changing games.</div>}
-                {(!stream||bindError)&&<div className="setting-hint">Focus the PoE 2 stream in the Windows app, then return here within a minute. Browser tabs cannot be linked.</div>}
+                {stream==='candidate'&&<div className="setting-hint">Confirm only if the window you just focused is your active PoE 2 GeForce NOW session. Unlink before switching games.</div>}
+                {(!stream||bindError)&&<div className="setting-hint">Focus the PoE 2 stream in the GeForce NOW Windows app{settings.geForceNowBrowser?' or your play.geforcenow.com browser tab':''}, then return here within a minute.</div>}
               </>}
             </section>
             <section className="settings-section">

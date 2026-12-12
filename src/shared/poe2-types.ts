@@ -884,6 +884,7 @@ export interface InlayHint {
   caption: string
   icon?: string
   detail?: string
+  tone?: 'good' | 'warn' | 'bad'
   links?: Array<{ name: string; icon?: string; socket?: number }>
 }
 

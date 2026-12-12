@@ -60,9 +60,12 @@ export function normalizeSettings(raw: unknown): Settings {
   const out: Settings = {
     journey:{ enabled:s.journey?.enabled===true,path:nonEmptyStr(s.journey?.path)??'' },
     geForceNow:s.geForceNow===true,
+    geForceNowBrowser:s.geForceNowBrowser===true,
     inlay: {
       smartHover:inlay?.smartHover===true,
       altInspect:inlay?.altInspect===true,
+      autoHover:inlay?.autoHover===true,
+      dwellMs: Math.round(clamp(inlay?.dwellMs, 150, 800, d.inlay.dwellMs ?? 260)),
       hover: inlay?.hover === true,
       prices: inlay?.prices !== false,
       guide: inlay?.guide !== false,

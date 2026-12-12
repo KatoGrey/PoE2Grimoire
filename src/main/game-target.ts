@@ -2,8 +2,17 @@ import type { Rect, Win32 } from './win32'
 
 const CANDIDATE_MS = 60_000
 const nativeClient = /^(?:.*[\\/])?GeForceNOW(?:Streamer)?\.exe$/i
+const browserClient = /^(?:.*[\\/])?(?:chrome|msedge|brave|opera|firefox)\.exe$/i
+const browserSuffix =
+  /(?: and \d+ more pages?)?(?: [-|–—] (?:Personal|Work|Profile \d+|InPrivate|Guest))? [-|–—] (?:Google Chrome(?: (?:Beta|Dev|Canary))?|Microsoft Edge(?: (?:Beta|Dev|Canary))?|Brave|Opera(?: GX)?|Mozilla Firefox|Firefox)$/i
 const brand = /^(?:nvidia )?geforce ?now(?: streaming)?$/i
+const brandMention = /geforce ?now/i
 const game = /^path of exile 2(?: \((?:steam|epic games|grinding gear games)\))?$/i
+
+/** Strip a trailing browser window suffix (e.g. " - Google Chrome", " — Brave"). */
+function stripBrowserSuffix(title: string): string {
+  return title.replace(browserSuffix, '').trim()
+}
 
 /** Match entire captions so another title, a chat, or a store page cannot qualify by substring. */
 function captionKind(title: string) {
@@ -15,23 +24,39 @@ function captionKind(title: string) {
   return (game.test(a) && brand.test(b)) || (brand.test(a) && game.test(b)) ? 'poe2' : null
 }
 
+export interface StreamTargetOptions {
+  allowBrowser?: boolean
+}
+
 interface Session {
   hwnd: bigint
   pid: number
   title: string
   kind: 'candidate' | 'bound' | 'detected'
+  browser: boolean
   seenAt: number
   rect?: Rect
 }
 
 /**
- * Follow only a foreground native GeForce NOW window, then the same HWND while
- * the player interacts with Grimoire. Raw titles never leave the watcher.
+ * Follow a foreground native GeForce NOW window (or an explicitly opted-in and
+ * per-HWND-confirmed browser GeForce NOW tab), then the same HWND while the
+ * player interacts with Grimoire. Raw titles never leave the watcher.
  */
 export class StreamTarget {
   private session?: Session
+  private allowBrowser: boolean
 
-  constructor(private readonly windows: Win32) {}
+  constructor(private readonly windows: Win32, opts?: StreamTargetOptions) {
+    this.allowBrowser = Boolean(opts?.allowBrowser)
+  }
+
+  setAllowBrowser(allow: boolean): void {
+    this.allowBrowser = allow
+    if (!allow && this.session?.browser) {
+      this.session = undefined
+    }
+  }
 
   clear(): void {
     this.session = undefined
@@ -41,30 +66,54 @@ export class StreamTarget {
   observe(fg = 0n, pid = 0): Session | undefined {
     const w = this.windows
     const prior = this.session
-    const native = pid !== 0 && nativeClient.test(w.processImage(pid) ?? '')
-    const hwnd = native ? fg : prior?.hwnd
-    const owner = native ? pid : prior?.pid
+    const fgImage = pid !== 0 ? (w.processImage(pid) ?? '') : ''
+    const isNative = pid !== 0 && nativeClient.test(fgImage)
+    const isBrowser = !isNative && this.allowBrowser && pid !== 0 && browserClient.test(fgImage)
+    const matchedFg = isNative || isBrowser
+    const hwnd = matchedFg ? fg : prior?.hwnd
+    const owner = matchedFg ? pid : prior?.pid
+    const browser = matchedFg ? isBrowser : (prior?.browser ?? false)
     if (!hwnd || !owner) return
+    if (browser && !this.allowBrowser) {
+      this.session = undefined
+      return
+    }
     // A replaced or closed HWND cannot inherit a binding.
     this.session = undefined
-    if (w.windowPid(hwnd) !== owner || (!native && !nativeClient.test(w.processImage(owner) ?? ''))) return
+    if (w.windowPid(hwnd) !== owner) return
+    if (!matchedFg) {
+      const ownerImg = w.processImage(owner) ?? ''
+      if (browser ? !browserClient.test(ownerImg) : !nativeClient.test(ownerImg)) return
+    }
     const title = (w.windowTitle?.(hwnd) ?? '')
-      .replace(/[™®]/g, '')
+      .replace(/[™®\u200b]/g, '')
       .trim()
       .replace(/\s+/g, ' ')
-    const kind = captionKind(title)
+    const checkTitle = browser ? stripBrowserSuffix(title) : title
+    if (browser && !brandMention.test(checkTitle)) return
+    const kind = captionKind(checkTitle)
     if (!kind) return
-    const same = prior && prior.hwnd === hwnd && prior.pid === owner && prior.title === title
-    if (!native && !same) return
+    const same =
+      prior && prior.hwnd === hwnd && prior.pid === owner && prior.title === title && prior.browser === browser
+    if (!matchedFg && !same) return
     const minimized = w.isIconic(hwnd)
     const rect = minimized ? undefined : (w.clientRect?.(hwnd) ?? undefined)
     if (minimized ? !same : !rect || rect.width < 480 || rect.height < 270) return
     const approved = same && prior.kind === 'bound'
-    const state = kind === 'poe2' ? 'detected' : approved ? 'bound' : 'candidate'
+    // Browser tabs always require explicit per-HWND confirmation before becoming active.
+    const state = browser
+      ? approved
+        ? 'bound'
+        : 'candidate'
+      : kind === 'poe2'
+        ? 'detected'
+        : approved
+          ? 'bound'
+          : 'candidate'
     const now = Date.now()
-    const seenAt = native && rect ? now : (prior?.seenAt ?? 0)
+    const seenAt = matchedFg && rect ? now : (prior?.seenAt ?? 0)
     if (state === 'candidate' && now - seenAt > CANDIDATE_MS) return
-    this.session = { hwnd, pid: owner, title, kind: state, seenAt, rect }
+    this.session = { hwnd, pid: owner, title, kind: state, browser, seenAt, rect }
     return this.session
   }
 

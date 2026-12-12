@@ -3,8 +3,10 @@ import { inside, intersection, stackLabel, readableTitle, type Box, type Point, 
 export interface SnapshotPort {
   /** Foreground game bounds in DIPs. Undefined while unavailable. */
   game: () => Box | undefined
-  /** Only true for a confirmed active or explicitly bound native stream. */
+  /** Only true for a confirmed active or explicitly bound stream. */
   cloud?: () => boolean
+  /** Only true when the confirmed stream is an explicitly linked browser GeForce NOW window. */
+  cloudBrowser?: () => boolean
   hwnd?: () => bigint
   keys: () => {
     skills: boolean
