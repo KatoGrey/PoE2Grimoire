@@ -179,6 +179,7 @@ export interface HudUpdatePayload {
   hud: Settings['hud']
   accent: Poe2Accent
   activeKey?: string
+  builds?: import('./hud-pins').HudBuildSheet[]
   sheet?: Poe2BuildSheet | null
 }
 

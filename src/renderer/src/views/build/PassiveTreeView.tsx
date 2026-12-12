@@ -35,6 +35,10 @@ export function PassiveTreeView(props: Props) {
   const [tree, setTree] = useState<PassiveTreeViewModel | null>()
   const [atlas, setAtlas] = useState(false)
   const [busy, setBusy] = useState(false)
+  useBuildFocus('node',entry.key,sheet.variantIndex,()=>{
+    if(atlas)setAtlas(false)
+    return false
+  })
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     let alive = true
@@ -326,7 +330,7 @@ function TreeMap({
   const step = tree.steps[route.step]
   const regionName = region === 'ascendancy' ? selectedAsc : atlas ? 'Atlas' : 'Passives'
   useBuildFocus('node',entry.key,sheet.variantIndex,({name})=>{
-    if(atlas){onAtlas();return false}
+    if(atlas)return false
     const live=tree.nodes.filter(n=>n.name?.toLowerCase()===name.toLowerCase()&&(!asc(n)||n.ascendancyName===tree.ascendancyName))
     const p=live.find(n=>n.taken)??live[0]
     setSearch(name)

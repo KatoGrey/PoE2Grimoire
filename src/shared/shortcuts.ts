@@ -190,6 +190,14 @@ export function validateAccelerator(raw: string, label = 'This hotkey'): Acceler
   let fixed = FIXED.get(keyIdentity(acc)) ?? EE2_RESERVED_HOTKEYS[acc]
   if (navigation && /^(?:num)?[1-9]$/.test(key) && !mods.includes('Shift')) fixed = 'Grimoire tab navigation'
   if (navigation && key === 'K') fixed = 'Quick Search'
+  if (
+    (!mods.length || mods.every((m) => m === 'Shift' || m === 'Ctrl')) &&
+    /^(Tab|Left|Right|Up|Down|PageUp|PageDown|Home|End|Enter|Insert|Delete|Backspace)$/.test(key)
+  )
+    fixed = 'navigation and editing'
+  if (navigation && /^[AVXYZ]$/.test(key)) fixed = 'text editing'
+  if (!mods.some((m) => m !== 'Shift') && /^num(?:[0-9]|dec|add|sub|mult|div)$/.test(key))
+    fixed = 'number entry'
   if (fixed) return { ok: false, error: display(acc) + ' is reserved for ' + fixed + '.' }
   const typingSafe =
     mods.some((m) => m !== 'Shift') || (mods.length > 0 && !/^[A-Z0-9]$/.test(key) && key !== 'Space')
@@ -296,6 +304,11 @@ export function shortcutIssues(values: ShortcutBindings, config?: Ee2ConfigSumma
       key = normalizeAccelerator(panel) ?? panel
     } else {
       if (OPTIONAL.has(field) && !raw.trim()) continue
+      const normalized = normalizeAccelerator(raw)
+      if (normalized && ee2.has(keyIdentity(normalized))) {
+        issues[field] = display(normalized) + ' is used by Exiled Exchange 2.'
+        continue
+      }
       const result = validateAccelerator(raw, shortcutLabels[field])
       if (!result.ok) {
         issues[field] = result.error

@@ -722,11 +722,11 @@ describe('evaluateOcrGearMods', () => {
 })
 
 describe('v0.6.0 hover and cloud settings defaults & normalization', () => {
-  it('enables hover and autoHover on fresh installs while preserving existing user profiles and clamping dwellMs', () => {
+  it('defaults to key-triggered hover on fresh installs while preserving existing user profiles and clamping dwellMs', () => {
     // Fresh install passes DEFAULT_SETTINGS through normalizeSettings
     const fresh = normalizeSettings(DEFAULT_SETTINGS)
     expect(fresh.inlay.hover).toBe(true)
-    expect(fresh.inlay.autoHover).toBe(true)
+    expect(fresh.inlay.autoHover).toBe(false)
     expect(fresh.inlay.dwellMs).toBe(260)
     expect(fresh.geForceNowBrowser).toBe(false)
 

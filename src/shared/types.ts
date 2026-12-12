@@ -289,7 +289,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   journey: {enabled:false,path:''},
   geForceNowBrowser: false,
-  inlay: { hover: true, autoHover: true, dwellMs: 260, prices: true, guide: true, adaptive: true, delay: 480, league: '' },
+  inlay: { hover: true, autoHover: false, dwellMs: 260, prices: true, guide: true, adaptive: true, delay: 480, league: '' },
   hotkeys: {
     workspace: 'Ctrl+F6',
     toggleCodex: 'F6',

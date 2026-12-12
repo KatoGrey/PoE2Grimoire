@@ -173,13 +173,8 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
   })
 }
 
-/** Cycle Smart Hover cleanly: Off -> Auto -> Shift+F8 -> Off. */
+/** The in-game shortcut alternates between Off and manual inspection.
+ * Dwell reading requires an explicit choice in Settings. */
 export function cycleHoverInlay(inlay: Settings['inlay']): Settings['inlay'] {
-  if (!inlay.hover) {
-    return { ...inlay, hover: true, autoHover: true }
-  }
-  if (inlay.autoHover === true) {
-    return { ...inlay, hover: true, autoHover: false }
-  }
-  return { ...inlay, hover: false }
+  return { ...inlay, hover: !inlay.hover || !!inlay.autoHover, autoHover: false }
 }

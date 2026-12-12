@@ -157,10 +157,10 @@ export function Settings({ state, onClose }: SettingsProps) {
               </div>
               <div className="setting-row">
                 <div className="setting-row-copy"><span className="setting-label">Hands-free Auto Hover</span>
-                <span className="setting-hint">Automatically read tooltips when your cursor rests on an item, gem, Waystone, or passive node. Hides immediately when you move away and pauses while clicking or holding modifiers.</span></div>
+                <span className="setting-hint">Experimental. Reads the screen when the pointer rests. GGG limits live screen reads to one per manual keypress. Leave this off for live play. Use Shift+F8 or the Skills and Passives snapshots instead.</span></div>
                 <Toggle label="Hands-free Auto Hover" checked={!!inlay.autoHover} onChange={autoHover=>updateInlay({autoHover,...(autoHover?{hover:true}:{})})}/>
               </div>
-              {inlay.autoHover && <label className="setting-row"><span className="setting-label">Dwell delay · {inlay.dwellMs ?? 260} ms</span><input type="range" min="150" max="600" step="10" value={Math.min(600, Math.max(150, inlay.dwellMs ?? 260))} onChange={e=>updateInlay({dwellMs:Number(e.target.value)})}/></label>}
+              {inlay.autoHover && <label className="setting-row"><span className="setting-label">Dwell delay · {inlay.dwellMs ?? 260} ms</span><input type="range" min="150" max="800" step="10" value={Math.min(800, Math.max(150, inlay.dwellMs ?? 260))} onChange={e=>updateInlay({dwellMs:Number(e.target.value)})}/></label>}
               <div className="setting-row">
                 <div className="setting-row-copy"><span className="setting-label">Smart hover · {settings.companion.skillsKey} / {settings.companion.passivesKey}</span>
                 <span className="setting-hint">Scan once when you open Skills or Passives with its key. Hover names to see linked supports or upcoming notables. Esc clears the scan.{!settings.companion.enabled?' Enable the panel companion first.':!inlay.hover?' Inspection is paused.':''}</span></div>

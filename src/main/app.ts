@@ -37,6 +37,7 @@ import type {
 } from '@shared/ipc'
 import { LAYOUT_PRESETS, fitLayout } from '@shared/layout'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
+import {pinnedBuildSheets,upsertPin} from '@shared/hud-pins'
 import {canEquip} from '@shared/gear-comparison'
 import {leftPlaySession,shouldShowHud} from '@shared/overlay-control'
 import { PEEK_VK, peekWindowState } from '@shared/peek'
@@ -1328,8 +1329,11 @@ export class PoE2GrimoireApp {
     if(on){
       this.dismissBubble()
       this.closeCompanion()
-      this.hideGen++
-      if(this.codex.isVisible()||this.hiding)this.finishHide()
+      const gen=++this.hideGen
+      this.pendingFocusReturn=this.codexFocused && this.game.ownForeground
+      this.hiding=true
+      this.command({type:'hide',gen})
+      this.finishHide(gen)
     }
     this.syncClipboardWatcher()
     this.configureInlays()
@@ -1475,24 +1479,22 @@ export class PoE2GrimoireApp {
   }
 
   private addPin(pin: Pin): void {
-    this.pinsStore.update((pins) => {
-      const next = [...pins.filter((p) => p.id !== pin.id), pin]
-      return next.slice(-MAX_PINS)
-    })
+    this.pinsStore.update((pins) => upsertPin(pins,pin).slice(-MAX_PINS))
     this.updateHud()
     this.pushState()
   }
 
   private pushHudUpdate(): void {
     if (!this.hud || this.hud.win.isDestroyed()) return
-    const ctx = this.currentBuildContext()
     const payload: HudUpdatePayload = {
       pins: this.pinsStore.value,
       hudOn: this.uiStore.value.hudOn,
       hud: this.settings.hud,
       accent: this.settings.accent,
       activeKey: this.uiStore.value.activeKey,
-      sheet: ctx?.sheet ?? null
+      builds: pinnedBuildSheets(this.pinsStore.value, (key,variant)=>
+        this.library.entry(key) ? this.sheet(key,variant) : null
+      )
     }
     this.hud.send('p:hud:update', payload)
   }
@@ -1792,7 +1794,10 @@ export class PoE2GrimoireApp {
     const ctx = this.currentBuildContext()
     if (ctx && q) {
       const { entry, sheet } = ctx
-      for (const step of sheet.skillSteps) {
+      const activeStep = entry.skillStep ?? selectSkillStepForLevel(sheet.skillSteps, this.characterStore.value.level)
+      const steps = sheet.skillSteps.slice()
+      if (activeStep>0 && steps[activeStep]) steps.unshift(...steps.splice(activeStep,1))
+      for (const step of steps) {
         for (const group of step.groups) {
           if (group.active.name.toLowerCase().includes(q)) {
             add({
@@ -2114,6 +2119,7 @@ export class PoE2GrimoireApp {
       if (!this.isAuthorizedSender(e.sender, name) || !isOwnRendererUrl(e.senderFrame?.url ?? '')) {
         throw new Error('forbidden')
       }
+      if(name==='state:get' && this.hud && e.sender===this.hud.win.webContents)this.pushHudUpdate()
       return fn(...(args as Parameters<Invokes[K]>))
     })
   }

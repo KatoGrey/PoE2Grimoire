@@ -65,21 +65,13 @@ describe('Maxroll art', () => {
 })
 
 describe('InlayControls and hover mode cycling', () => {
-  it('cycles hover cleanly Off -> Auto -> Shift+F8 -> Off so upgraders can reach Auto in one flow', () => {
+  it('keeps automatic dwell explicitly opt-in even when cycling hover', () => {
     const off = { ...DEFAULT_SETTINGS.inlay, hover: false, autoHover: false }
-    const s1 = cycleHoverInlay(off)
-    expect(s1).toMatchObject({ hover: true, autoHover: true })
-    const s2 = cycleHoverInlay(s1)
-    expect(s2).toMatchObject({ hover: true, autoHover: false })
-    const s3 = cycleHoverInlay(s2)
-    expect(s3).toMatchObject({ hover: false, autoHover: false })
-
-    // v0.5.0 upgrader (hover: true, autoHover: false) -> Off -> Auto
-    const upgrader = { ...DEFAULT_SETTINGS.inlay, hover: true, autoHover: false }
-    const next1 = cycleHoverInlay(upgrader)
-    expect(next1.hover).toBe(false)
-    const next2 = cycleHoverInlay(next1)
-    expect(next2).toMatchObject({ hover: true, autoHover: true })
+    const on = cycleHoverInlay(off)
+    expect(on).toMatchObject({ hover:true, autoHover:false })
+    expect(cycleHoverInlay(on)).toMatchObject({hover:false,autoHover:false})
+    expect(cycleHoverInlay({...on,autoHover:true})).toMatchObject({hover:true,autoHover:false})
+    expect(cycleHoverInlay({...off,autoHover:true})).toMatchObject({hover:true,autoHover:false})
   })
 
   it('aligns InlayControls display strictly with Boolean(settings.inlay.autoHover)', () => {

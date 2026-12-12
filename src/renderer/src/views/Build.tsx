@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
-import type { AppState, BuildSubTab, Pin } from '@shared/types'
+import type { AppState, BuildSubTab } from '@shared/types'
+import { buildPin, samePin } from '@shared/hud-pins'
+import { toggleHudPin } from '@r/lib/toggle-pin'
 import { ascendancyBgUrl, poe2 } from '@r/lib/bridge'
 import { Paperdoll } from './build/Paperdoll'
 import { PassiveTreeView } from './build/PassiveTreeView'
@@ -36,8 +38,10 @@ export function Build({ state }: BuildProps) {
     return library.find((e) => e.hasBuild) ?? library[0]
   }, [activeKey, following, library])
 
-  const [sheet, setSheet] = useState<Poe2BuildSheet | null>(null)
-  const [loading, setLoading] = useState(false)
+  const requestKey = JSON.stringify([entry?.key,entry?.variant,entry?.capturedAt,gameData.updatedAt,character.level])
+  const [loaded,setLoaded] = useState<{id:string;sheet:Poe2BuildSheet|null}>()
+  const loading = !!entry && loaded?.id !== requestKey
+  const sheet = loaded?.id === requestKey ? loaded.sheet : null
   const [pinMenuOpen, setPinMenuOpen] = useState(false)
   const [notesDraft, setNotesDraft] = useState('')
   const notesTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -58,27 +62,13 @@ export function Build({ state }: BuildProps) {
 
   // Fetch normalized Poe2BuildSheet whenever active build, variant, or game data changes
   useEffect(() => {
-    if (!entry) {
-      setSheet(null)
-      return
-    }
+    if (!entry) return
     let alive = true
-    setLoading(true)
-    void poe2
-      .invoke('build:get', entry.key, entry.variant)
-      .then((res) => {
-        if (alive) {
-          setSheet(res)
-          setLoading(false)
-        }
-      })
-      .catch(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [entry?.key, entry?.variant, entry?.capturedAt, gameData.updatedAt,character.level])
+    void poe2.invoke('build:get', entry.key, entry.variant)
+      .then((res) => { if (alive) setLoaded({id:requestKey,sheet:res}) })
+      .catch(() => { if (alive) setLoaded({id:requestKey,sheet:null}) })
+    return () => { alive = false }
+  }, [requestKey])
 
   // Sync personal notes input when switching builds and flush pending saves on switch or unmount
   useEffect(() => {
@@ -144,24 +134,23 @@ export function Build({ state }: BuildProps) {
   const bgUrl = ascendancyBgUrl(ascendancy, entry.heroImage)
   const variants = sheet?.variants?.length ? sheet.variants : entry.variants
 
-  const handlePin = (kind: 'skills' | 'gear' | 'quests' | 'mynotes'): void => {
-    setPinMenuOpen(false)
-    let pin: Pin
-    if (kind === 'skills') {
-      pin = {
-        id: `skills:${entry.key}:${entry.variant}`,
-        kind: 'skills',
-        guideKey: entry.key,
-        variant: entry.variant
-      }
-    } else if (kind === 'gear') {
-      pin = { id: `gear:${entry.key}:${entry.variant}`, kind: 'gear', guideKey: entry.key, variant: entry.variant }
-    } else if (kind === 'quests') {
-      pin = { id: `quests:${entry.key}:${entry.variant}`, kind: 'quests', guideKey: entry.key, variant: entry.variant }
-    } else {
-      pin = { id: `notes:${entry.key}`, kind: 'mynotes', guideKey: entry.key }
-    }
-    void poe2.invoke('pins:add', pin)
+  const pinAction = (kind: 'skills' | 'gear' | 'quests' | 'mynotes', glyph: string, label: string) => {
+    const card = buildPin(kind, entry.key, entry.variant)
+    const active = state.pins.some((p) => samePin(p, card))
+    return (
+      <button
+        type="button"
+        className="pin-menu-item"
+        role="menuitemcheckbox"
+        aria-checked={active}
+        onClick={() => {
+          setPinMenuOpen(false)
+          void toggleHudPin(state, card)
+        }}
+      >
+        {glyph} {active ? 'Unpin' : 'Pin'} {label}
+      </button>
+    )
   }
 
   const handleNotesChange = (text: string): void => {
@@ -242,18 +231,10 @@ export function Build({ state }: BuildProps) {
                 </button>
                 {pinMenuOpen && (
                   <div className="pin-menu" role="menu">
-                    <button type="button" className="pin-menu-item" onClick={() => handlePin('skills')}>
-                      ✦ Pin Active Skills
-                    </button>
-                    <button type="button" className="pin-menu-item" onClick={() => handlePin('gear')}>
-                      ◈ Pin Missing Gear
-                    </button>
-                    <button type="button" className="pin-menu-item" onClick={() => handlePin('quests')}>
-                      ⚑ Pin Campaign Quests
-                    </button>
-                    <button type="button" className="pin-menu-item" onClick={() => handlePin('mynotes')}>
-                      ✎ Pin My Build Notes
-                    </button>
+                    {pinAction('skills', '✦', 'Active Skills')}
+                    {pinAction('gear', '◈', 'Missing Gear')}
+                    {pinAction('quests', '⚑', 'Campaign Quests')}
+                    {pinAction('mynotes', '✎', 'My Build Notes')}
                   </div>
                 )}
               </div>
@@ -321,7 +302,7 @@ export function Build({ state }: BuildProps) {
           </div>
         </div>
       ) : buildSubTab === 'tree' ? (
-        <PassiveTreeView following={isFollowed} level={character.level} entry={entry} sheet={sheet} gameDataUpdatedAt={gameData.updatedAt} />
+        <PassiveTreeView key={requestKey} following={isFollowed} level={character.level} entry={entry} sheet={sheet} gameDataUpdatedAt={gameData.updatedAt} />
       ) : (
         <div className="codex-scroll">
           {buildSubTab === 'gear' && <Paperdoll entry={entry} sheet={sheet} character={character} />}

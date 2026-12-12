@@ -216,7 +216,8 @@ export function Palette({
 }) {
   const [query, setQuery] = useState('')
   const [lookup, setLookup] = useState<{ q: string; items: LookupResult[] }>()
-  const [selected, setSelected] = useState(0)
+  const [selected, setSelected] = useState<string>()
+  const identity = (row: Action) => [row.type, row.result?.guideKey, row.result?.id, row.name].join('|')
   const [info, setInfo] = useState<LookupResult>()
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -224,7 +225,19 @@ export function Palette({
   const q = query.trim()
   const seed = parseExchangeQuery(q)
   const options = choices(state, onSettings)
-  const local = lookup?.q === q ? lookup.items.map((item) => hit(item, state, setInfo)) : []
+  const currentGuide = state.following?.key ?? state.activeKey
+  const entry = state.library.find((e) => e.key === currentGuide)
+  const request = JSON.stringify([
+    q,
+    currentGuide,
+    state.following?.variant,
+    entry?.variant,
+    entry?.skillStep,
+    entry?.capturedAt,
+    state.character.level,
+    state.gameData.updatedAt
+  ])
+  const local = lookup?.q === request ? lookup.items.map((item) => hit(item, state, setInfo)) : []
   const matched = findCommands(options, q)
   const marketTerm = /^(?:market|price|find currency)\s+(.+)$/i.exec(q)?.[1]
   const direct = seed
@@ -254,7 +267,10 @@ export function Palette({
   const rows = q
     ? [...direct, ...exact, ...local, ...matched.filter((c) => !exact.includes(c))]
     : [...local.slice(0, 3), ...options]
-  const position = Math.min(selected, Math.max(0, rows.length - 1))
+  const position = Math.max(
+    0,
+    rows.findIndex((row) => identity(row) === selected)
+  )
   useEffect(() => {
     const focus = () => input.current?.focus()
     focus()
@@ -268,10 +284,10 @@ export function Palette({
         void poe2
           .invoke('lookup', q)
           .then((items) => {
-            if (active) setLookup({ q, items: items ?? [] })
+            if (active) setLookup({ q: request, items: items ?? [] })
           })
           .catch(() => {
-            if (active) setLookup({ q, items: [] })
+            if (active) setLookup({ q: request, items: [] })
           })
       },
       q ? 75 : 0
@@ -280,7 +296,7 @@ export function Palette({
       active = false
       clearTimeout(timer)
     }
-  }, [q])
+  }, [request])
   useEffect(() => {
     list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
   }, [position, q])
@@ -313,7 +329,11 @@ export function Palette({
       if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(e.key)) {
         e.preventDefault()
         const amount = e.key.startsWith('Page') ? 6 : 1
-        setSelected((position + (e.key.endsWith('Down') ? amount : -amount) + rows.length * 8) % rows.length)
+        setSelected(
+          identity(
+            rows[(position + (e.key.endsWith('Down') ? amount : -amount) + rows.length * 8) % rows.length]
+          )
+        )
       } else if (e.key === 'Enter' && !e.repeat) {
         e.preventDefault()
         void activate(rows[position])
@@ -358,7 +378,7 @@ export function Palette({
             onChange={(e) => {
               setInfo(undefined)
               setError('')
-              setSelected(0)
+              setSelected(undefined)
               setQuery(e.target.value)
             }}
             onKeyDown={keyDown}
@@ -389,7 +409,7 @@ export function Palette({
           <div id="commands" ref={list} className="palette-results" role="listbox" aria-label="Results">
             {!rows.length && (
               <div className="cmd-empty">
-                {lookup?.q === q
+                {lookup?.q === request
                   ? 'No match in this build. Try a shorter name or search for “settings”.'
                   : 'Searching…'}
               </div>
@@ -410,7 +430,7 @@ export function Palette({
                   tabIndex={-1}
                   className={'palette-row' + (i === position ? ' selected' : '')}
                   onMouseDown={(e) => e.preventDefault()}
-                  onPointerMove={() => setSelected(i)}
+                  onPointerMove={() => setSelected(identity(rows[i]))}
                   onClick={() => void activate(rows[i])}
                 >
                   <div className="cmd-mark">

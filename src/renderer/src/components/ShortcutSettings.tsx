@@ -108,8 +108,8 @@ export function ShortcutSettings({ settings, config }: ShortcutSettingsProps) {
               placeholder={optional ? 'Off' : undefined}
               onChange={(event) => stage({ ...edits, [field]: event.target.value })}
               onKeyDown={(event) => {
-                event.stopPropagation()
                 if (event.key === 'Escape') {
+                  event.stopPropagation()
                   event.preventDefault()
                   const next = { ...edits }
                   delete next[field]

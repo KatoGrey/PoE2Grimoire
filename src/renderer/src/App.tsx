@@ -306,7 +306,7 @@ export function App() {
 
         <div className="codex-actions">
           <button className="chrome-btn gr-pause" type="button" onClick={()=>void poe2.invoke('ui:pause')}
-            aria-label="Pause all overlays" title={'Pause overlays and item checks · Resume with '+settings.hotkeys.toggleCodex+' or the tray'}>
+            aria-label="Pause all overlays" title={'Pause overlays and item checks · Resume with '+(settings.hotkeys.toggleCodex?settings.hotkeys.toggleCodex+' or ':'')+'the tray'}>
             <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden>
               <path d="M3.5 2.5H6.5V13.5H3.5zM9.5 2.5H12.5V13.5H9.5z" />
             </svg>
@@ -319,7 +319,7 @@ export function App() {
             type="button"
             className={`chrome-btn ${companion.visible ? 'active' : ''}`}
             onClick={() => void poe2.invoke('companion:toggle', 'skills')}
-            title="Toggle Live Skills Companion (G)"
+            title={'Toggle Skills Companion ('+settings.companion.skillsKey+')'}
           >
             <span>Skills</span>
             <span className="kbd">{settings.companion.skillsKey}</span>
@@ -435,7 +435,7 @@ export function App() {
 
       {state.peek?.on && <div className="gr-peek-strip">
         <span>Peek · {state.peek.held?'Interactive':'Click-through'}</span>
-        <span>Hold <b>{PEEK_KEY_LABELS[settings.peekKey]}</b> to use · {settings.hotkeys.togglePeek} exits</span>
+        <span>Hold <b>{PEEK_KEY_LABELS[settings.peekKey]}</b> to use · {settings.hotkeys.togglePeek?settings.hotkeys.togglePeek+' exits':'Exit via tray'}</span>
       </div>}
       <InlayControls state={state} openSettings={() => setSettingsOpen(true)} />
 

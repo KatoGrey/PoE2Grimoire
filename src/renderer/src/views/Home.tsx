@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { AppState, Tab, BuildSubTab } from '@shared/types'
+import type { AppState, Tab, BuildSubTab, Pin } from '@shared/types'
+import { buildPin, samePin } from '@shared/hud-pins'
+import { toggleHudPin } from '@r/lib/toggle-pin'
 import type { Poe2BuildSheet } from '@shared/poe2-types'
 import { useRates } from '@r/lib/quotes'
 import { PlannerButton } from '@r/components/Planner'
@@ -15,19 +17,30 @@ export function useCurrentSheet(state: AppState) {
   const key = state.companion.guideKey ?? state.following?.key ?? state.activeKey
   const entry = state.library.find((e) => e.key === key)
   const variant = state.following?.key === key ? state.following?.variant : entry?.variant
-  const [doc, setDoc] = useState<Poe2BuildSheet | null>(null)
+  const id = JSON.stringify([key, variant, entry?.capturedAt, state.gameData.updatedAt, state.character.level])
+  const [current, setCurrent] = useState<{ id: string; doc: Poe2BuildSheet | null }>()
   useEffect(() => {
     let live = true
-    setDoc(null)
+    setCurrent(undefined)
     if (key)
-      void poe2.invoke('build:get', key, variant).then((s) => {
-        if (live) setDoc(s)
-      })
+      void poe2
+        .invoke('build:get', key, variant)
+        .then((s) => {
+          if (live) setCurrent({ id, doc: s })
+        })
+        .catch(() => {
+          if (live) setCurrent(undefined)
+        })
     return () => {
       live = false
     }
   }, [key, variant, entry?.capturedAt, state.gameData.updatedAt, state.character.level])
-  return { key, entry, variant: variant ?? 0, doc: doc?.key === key ? doc : null }
+  return {
+    key,
+    entry,
+    variant: variant ?? 0,
+    doc: current?.id === id && current.doc?.key === key ? current.doc : null
+  }
 }
 export function priceLeague(state: AppState) {
   return (
@@ -49,9 +62,7 @@ export function StreamPriceHelp({ state }: { state: AppState }) {
   const { hover, prices, altInspect } = state.settings.inlay
   if (cloud === 'candidate') return <p>If your GeForce NOW session is PoE 2, link it in Settings → Hover.</p>
   if (!cloud)
-    return (
-      <p>Focus PoE 2 in the GeForce NOW Windows app. If prompted, link the session in Settings → Hover.</p>
-    )
+    return <p>Focus PoE 2 in the GeForce NOW Windows app. If prompted, link the session in Settings → Hover.</p>
   if (!hover || !prices) {
     const missing = [!hover && 'Inspect tooltip', !prices && 'Built-in prices'].filter(Boolean)
     return <p>Turn on {missing.join(' and ')} in Settings → Hover for GeForce NOW price checks.</p>
@@ -69,8 +80,7 @@ export function StreamPriceHelp({ state }: { state: AppState }) {
         .
       </p>
       <small>
-        Get estimates for supported currency and uniques. Check rare gear and specific rolls on the trade
-        site.
+        Get estimates for supported currency and uniques. Check rare gear and specific rolls on the trade site.
       </small>
     </>
   )
@@ -95,27 +105,16 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   const open = (sub: BuildSubTab) =>
     key ? void poe2.invoke('library:open', key, { tab: 'build', subTab: sub }) : go('library')
   const pin = (kind: 'journey' | 'skills' | 'gear') => {
-    const id = kind === 'journey' ? 'live-journey' : kind + '-home-' + key
-    const active = state.pins.some((p) => p.id === id)
+    const card: Pin | undefined =
+      kind === 'journey' ? { id: 'live-journey', kind } : entry && buildPin(kind, entry.key, variant)
+    if (!card) return null
+    const active = state.pins.some((p) => samePin(p, card))
     return (
       <button
         className={'gr-pin' + (active ? ' pinned' : '')}
         title={active ? 'Remove HUD pin' : 'Pin to HUD'}
         aria-pressed={active}
-        onClick={async () => {
-          if (active)
-            await poe2.invoke(
-              'pins:set',
-              state.pins.filter((p) => p.id !== id)
-            )
-          else {
-            if (kind === 'journey') await poe2.invoke('pins:add', { id, kind })
-            else if (key) await poe2.invoke('pins:add', { id, kind, guideKey: key, variant })
-            if (!state.hudOn) await poe2.invoke('hud:toggle')
-            if (!state.settings.hud.enabled)
-              await poe2.invoke('settings:patch', { hud: { ...state.settings.hud, enabled: true } })
-          }
-        }}
+        onClick={() => void toggleHudPin(state, card)}
       >
         <Sigil name="pin" />
         {active ? 'Pinned' : 'Pin'}
@@ -148,10 +147,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
     .filter((r) => priorities.includes(r.name))
     .sort((a, b) => priorities.indexOf(a.name) - priorities.indexOf(b.name))
     .slice(0, 4)
-  const reward = useZoneTip(
-    j?.status === 'watching' && j.enteredAt ? j.zone : undefined,
-    state.following?.key
-  )
+  const reward = useZoneTip(j?.status === 'watching' && j.enteredAt ? j.zone : undefined, state.following?.key)
   return (
     <div className="gr-scroll gr-home">
       <div className="gr-limit">
@@ -161,9 +157,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
             {entry?.ascendancy && ' / ' + entry.ascendancy} <em /> Level {character.level}
           </div>
           <h1>{entry?.customName || c.buildTitle || entry?.title || 'Your journey through Wraeclast'}</h1>
-          <div className="gr-sub">
-            {[c.variantName, step?.name, league].filter(Boolean).join('    ·    ')}
-          </div>
+          <div className="gr-sub">{[c.variantName, step?.name, league].filter(Boolean).join('    ·    ')}</div>
           <div className="gr-hero-actions">
             <button className="gr-primary" onClick={() => open('skills')}>
               <Sigil name="build" />
@@ -465,9 +459,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                             {q &&
                               ' · ' +
                                 Number(q.totalLow.toPrecision(4)) +
-                                (q.totalLow === q.totalHigh
-                                  ? ''
-                                  : ' – ' + Number(q.totalHigh.toPrecision(4))) +
+                                (q.totalLow === q.totalHigh ? '' : ' – ' + Number(q.totalHigh.toPrecision(4))) +
                                 ' ' +
                                 q.unit}
                           </small>

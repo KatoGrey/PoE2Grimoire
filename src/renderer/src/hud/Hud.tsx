@@ -8,7 +8,7 @@ import { categories } from '@shared/economy'
 import type { HudUpdatePayload } from '@shared/ipc'
 import { formatElapsed, type JourneySnapshot } from '@shared/journey'
 import {useZoneTip} from '@r/lib/rewards'
-import type { Poe2BuildSheet } from '@shared/poe2-types'
+import { distinctPins, samePin, type HudBuildSheet } from '@shared/hud-pins'
 import type { LibraryEntry, Pin } from '@shared/types'
 import {
   isGemChecked,
@@ -39,11 +39,12 @@ export function Hud() {
     }
   }, [])
 
-  const pins = hudUpdate?.pins ?? appState?.pins ?? []
+  const savedPins = hudUpdate?.pins ?? appState?.pins ?? []
+  const pins = distinctPins(savedPins)
   const hudOn = hudUpdate?.hudOn ?? appState?.hudOn ?? true
   const hud = hudUpdate?.hud ?? appState?.settings.hud
   const accent = hudUpdate?.accent ?? appState?.settings.accent ?? 'exalted'
-  const sheet = hudUpdate?.sheet ?? null
+  const builds = hudUpdate?.builds ?? []
   const reduceMotion = appState?.settings.reduceMotion ?? false
   const library = appState?.library ?? []
   const charLevel = appState?.character.level ?? 1
@@ -102,11 +103,8 @@ export function Hud() {
 
   const unlocked = !hud.locked
 
-  const removePin = (id: string): void => {
-    void poe2.invoke(
-      'pins:set',
-      pins.filter((p) => p.id !== id)
-    )
+  const removePin = (pin: Pin): void => {
+    void poe2.invoke('pins:set', savedPins.filter((p) => !samePin(p, pin)))
   }
 
   const stackStyle: React.CSSProperties = {
@@ -135,19 +133,33 @@ export function Hud() {
           </div>
         )}
 
-        {pins.map((pin) => pin.kind==='market'?<MarketPin key={pin.id+pin.league} pin={pin} unpin={unlocked?()=>removePin(pin.id):undefined}/> : pin.kind === 'journey' ? <JourneyPin key={pin.id} build={appState?.following?.key} journey={appState?.journey} unpin={unlocked?()=>removePin(pin.id):undefined}/> : (
-          <HudPinCard
-            key={pin.id}
-            pin={pin}
-            entry={'guideKey' in pin && pin.guideKey ? entryMap.get(pin.guideKey) : undefined}
-            sheet={
-              sheet && 'guideKey' in pin && pin.guideKey === sheet.key ? sheet : null
-            }
-            charLevel={charLevel}
-            unlocked={unlocked}
-            onUnpin={() => removePin(pin.id)}
-          />
-        ))}
+        {pins.map((pin) => {
+          const remove = () => removePin(pin)
+          const unpin = unlocked ? remove : undefined
+          if (pin.kind === 'market') return <MarketPin key={pin.id + pin.league} pin={pin} unpin={unpin} />
+          if (pin.kind === 'journey') {
+            return (
+              <JourneyPin
+                key={pin.id}
+                build={appState?.following?.key}
+                journey={appState?.journey}
+                unpin={unpin}
+              />
+            )
+          }
+          return (
+            <HudPinCard
+              key={pin.id}
+              pin={pin}
+              entry={pin.guideKey ? entryMap.get(pin.guideKey) : undefined}
+              builds={builds}
+              loading={!appState || !hudUpdate}
+              charLevel={charLevel}
+              unlocked={unlocked}
+              onUnpin={remove}
+            />
+          )
+        })}
       </div>
     </div>
   )
@@ -202,31 +214,90 @@ function JourneyPin({journey,unpin,build}:{journey?:JourneySnapshot; unpin?:()=>
 }
 
 interface HudPinCardProps {
-  pin: Exclude<Pin,{kind:'journey'|'market'}>
+  pin: Exclude<Pin, { kind: 'journey' | 'market' }>
   entry?: LibraryEntry
-  sheet: Poe2BuildSheet | null
+  builds: HudBuildSheet[]
+  loading?: boolean
   charLevel: number
   unlocked: boolean
   onUnpin: () => void
 }
 
-function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinCardProps) {
+export function HudPinCard({ pin, entry, builds, loading, charLevel, unlocked, onUnpin }: HudPinCardProps) {
+  const sheet =
+    'variant' in pin
+      ? builds.find((s) => s.key === pin.guideKey && s.variantIndex === pin.variant)
+      : undefined
+  const guide = entry?.customName?.trim() || sheet?.title || entry?.title
+  if (pin.kind !== 'text' && (!entry || ('variant' in pin && !sheet))) {
+    const label =
+      pin.kind === 'skills'
+        ? 'Skills'
+        : pin.kind === 'gear'
+          ? 'Gear'
+          : pin.kind === 'quests'
+            ? 'Campaign rewards'
+            : 'My build notes'
+    return (
+      <section className="hud-card">
+        <header className="hud-card-head">
+          <span className="hud-card-title">
+            {label}
+            {guide ? ' · ' + guide : ''}
+          </span>
+          {unlocked && (
+            <button type="button" className="hud-unpin-btn" onClick={onUnpin} aria-label="Unpin card">
+              ×
+            </button>
+          )}
+        </header>
+        <div className="hud-card-body hud-muted">
+          {loading
+            ? 'Loading build…'
+            : !entry
+              ? 'This build is no longer in your Library.'
+              : 'This variant is unavailable. Pin a current variant from Build.'}
+        </div>
+      </section>
+    )
+  }
+
+  const buildLabel = [guide, sheet?.variantName].filter(Boolean).join(' · ')
+  const buildSource = sheet && (
+    <div
+      className="hud-muted"
+      title={buildLabel}
+      style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 5 }}
+    >
+      <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{guide}</span>
+      <span
+        style={{
+          color: 'var(--bronze-sheen)',
+          maxWidth: '55%',
+          flexShrink: 0,
+          overflow: 'hidden',
+          whiteSpace: 'nowrap',
+          textOverflow: 'ellipsis'
+        }}
+      >
+        {sheet.variantName}
+      </span>
+    </div>
+  )
+
   if (pin.kind === 'skills') {
-    const activeVariant = sheet ? sheet.variantIndex : pin.variant
+    const activeVariant = pin.variant
     const steps = sheet?.skillSteps ?? []
+    // Switching variants resets the guide's manual step. Never borrow the new
+    // variant's selection for a card saved against a different one.
+    const manual = entry?.variant === pin.variant ? entry.skillStep : undefined
     const stepIdx =
-      steps.length > 0
-        ? pin.stepIndex !== undefined && pin.stepIndex >= 0 && pin.stepIndex < steps.length
-          ? pin.stepIndex
-          : entry?.skillStep !== undefined && entry.skillStep >= 0 && entry.skillStep < steps.length
-            ? entry.skillStep
-            : selectSkillStepIndexForLevel(steps, charLevel)
-        : -1
-    const step = stepIdx >= 0 ? steps[stepIdx] : undefined
+      pin.stepIndex ??
+      (manual !== undefined && steps[manual] ? manual : selectSkillStepIndexForLevel(steps, charLevel))
+    const step = steps[stepIdx]
     const enabledGroups = (step?.groups ?? [])
       .map((group, groupIndex) => ({ group, groupIndex }))
       .filter(({ group }) => group.enabled !== false)
-    const buildLabel = entry?.customName?.trim() || sheet?.title || 'Active Skills'
 
     return (
       <section className="hud-card">
@@ -261,14 +332,19 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
         </header>
 
         <div className="hud-card-body">
+          {buildSource}
           {!step || enabledGroups.length === 0 ? (
-            <div className="hud-muted">Follow this build in PoE2Grimoire to display active skill links.</div>
+            <div className="hud-muted">
+              {!step && pin.stepIndex !== undefined
+                ? 'The pinned skill step is unavailable.'
+                : 'No skill links in this stage.'}
+            </div>
           ) : (
             <div className="hud-skill-rows">
               {enabledGroups.slice(0, 7).map(({ group, groupIndex }) => (
                 <div key={group.id} className="hud-skill-row">
                   <div className="hud-skill-top">
-                    <Art icon={group.active.icon} name={group.active.name} size={26}/>
+                    <Art icon={group.active.icon} name={group.active.name} size={26} />
                     <span className="hud-skill-name">{group.active.name}</span>
                     {group.weaponSet === 1 && <span className="comp-wset set-1">I</span>}
                     {group.weaponSet === 2 && <span className="comp-wset set-2">II</span>}
@@ -289,7 +365,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
                             className={`hud-sup-tag ${checked ? 'checked' : 'missing'}`}
                           >
                             {checked ? '✓ ' : ''}
-                            <Art icon={sup.icon} name={sup.name} size={17}/> {sup.name}
+                            <Art icon={sup.icon} name={sup.name} size={17} /> {sup.name}
                           </span>
                         )
                       })}
@@ -308,11 +384,9 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
   }
 
   if (pin.kind === 'gear') {
-    const activeVariant = sheet ? sheet.variantIndex : pin.variant
+    const activeVariant = pin.variant
     const allGear = sheet?.gear ?? []
-    const remaining = allGear.filter(
-      (item) => entry?.checkedGear?.[`${activeVariant}:${item.slot}`] !== true
-    )
+    const remaining = allGear.filter((item) => entry?.checkedGear?.[`${activeVariant}:${item.slot}`] !== true)
 
     return (
       <section className="hud-card">
@@ -321,7 +395,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
             type="button"
             className="hud-card-title-btn"
             onClick={() => void poe2.invoke('openBuildSection', pin.guideKey, 'gear', activeVariant)}
-            title="Open Build Gear"
+            title={`Open ${buildLabel} gear`}
           >
             <span className="hud-card-glyph" aria-hidden="true">
               ◈
@@ -349,17 +423,15 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
         </header>
 
         <div className="hud-card-body">
+          {buildSource}
           {allGear.length === 0 ? (
-            <div className="hud-muted">Follow this build to display remaining gear targets.</div>
+            <div className="hud-muted">No gear targets in this variant.</div>
           ) : remaining.length === 0 ? (
             <div className="hud-done">✓ All build gear slots acquired!</div>
           ) : (
             <div className="hud-gear-rows">
               {remaining.slice(0, 6).map((item) => {
-                const prios = item.priority.required
-                  .slice(0, 2)
-                  .map((p) => p.label)
-                  .join(' · ')
+                const prios = item.priorities.join(' · ')
                 return (
                   <div key={item.slot} className="hud-gear-row">
                     <div className="hud-gear-top">
@@ -393,7 +465,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
             type="button"
             className="hud-card-title-btn"
             onClick={() => void poe2.invoke('openBuildSection', pin.guideKey, 'plan', pin.variant)}
-            title="Open Campaign Quest Rewards"
+            title={`Open ${buildLabel} quest rewards`}
           >
             <span className="hud-card-glyph" aria-hidden="true">
               ⚑
@@ -401,11 +473,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
             <span className="hud-card-title">Campaign Rewards</span>
           </button>
           <span className="hud-card-right">
-            {allQuests.length > 0 && (
-              <span className="hud-mini-pill num">
-                {remaining.length} left
-              </span>
-            )}
+            {allQuests.length > 0 && <span className="hud-mini-pill num">{remaining.length} left</span>}
             {unlocked && (
               <button
                 type="button"
@@ -421,6 +489,7 @@ function HudPinCard({ pin, entry, sheet, charLevel, unlocked, onUnpin }: HudPinC
         </header>
 
         <div className="hud-card-body">
+          {buildSource}
           {allQuests.length === 0 ? (
             <div className="hud-muted">No permanent campaign quest rewards recorded for this build.</div>
           ) : remaining.length === 0 ? (
