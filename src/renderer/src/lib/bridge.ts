@@ -78,6 +78,7 @@ export function ascendancyBgUrl(ascendancy?: string, heroImage?: string): string
 const FALLBACK_STATE: AppState = {
   fullscreen:false,
   recentChecks:[],
+  sessionLoot:[],
   settings: DEFAULT_SETTINGS,
   library: [],
   tab: 'library',
@@ -146,6 +147,33 @@ function createFallbackBridge(): Poe2Bridge {
         state = { ...state, character: { ...state.character, ...patch } }
         emit('state', state)
         return state.character as ReturnType<Invokes[K]>
+      } else if (name === 'pob2:listLocal') {
+        return [] as unknown as ReturnType<Invokes[K]>
+      } else if (name === 'journey:logDrop') {
+        const dropName = String(args[0] ?? '').trim()
+        const count = typeof args[1] === 'number' && args[1] > 0 ? args[1] : 1
+        const unitPriceEx = typeof args[2] === 'number' && args[2] >= 0 ? args[2] : undefined
+        if (dropName) {
+          const drop = {
+            id: `drop-${Date.now()}`,
+            name: dropName,
+            count,
+            at: Date.now(),
+            ...(unitPriceEx !== undefined ? { unitPriceEx } : {})
+          }
+          state = { ...state, sessionLoot: [...(state.sessionLoot ?? []), drop] }
+          emit('state', state)
+        }
+        return (state.sessionLoot ?? []) as unknown as ReturnType<Invokes[K]>
+      } else if (name === 'journey:removeDrop') {
+        const id = String(args[0] ?? '')
+        state = { ...state, sessionLoot: (state.sessionLoot ?? []).filter((d) => d.id !== id) }
+        emit('state', state)
+        return (state.sessionLoot ?? []) as unknown as ReturnType<Invokes[K]>
+      } else if (name === 'journey:clearDrops') {
+        state = { ...state, sessionLoot: [] }
+        emit('state', state)
+        return [] as unknown as ReturnType<Invokes[K]>
       } else if (name === 'lookup') {
         return [] as unknown as ReturnType<Invokes[K]>
       } else if (name === 'reference:get') {

@@ -88,8 +88,86 @@ p.jr-note:last-child {
   color: var(--bronze-sheen);
   font-weight: 600;
 }
+.jr-left {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+}
 .jr-visits {
-  grid-row: 2;
+  grid-row: auto;
+}
+.jr-loot-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.jr-sub-dd {
+  display: block;
+  font-size: 0.62em;
+  color: var(--ink-dim);
+  font-weight: 500;
+}
+.jr-quick-loot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 9px;
+}
+.jr-loot-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  margin-bottom: 9px;
+}
+.jr-loot-form > input:first-child {
+  flex: 1 1 130px;
+  min-width: 110px;
+}
+.jr-loot-num {
+  width: 66px;
+}
+.jr-loot-tops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.jr-loot-log {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 170px;
+  overflow-y: auto;
+  border-top: 1px solid var(--bronze-dark);
+  padding-top: 6px;
+}
+.jr-loot-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(140, 114, 72, 0.16);
+  font-size: 0.9em;
+}
+.jr-loot-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-bright);
+}
+.jr-loot-name small {
+  color: var(--ink-muted);
+}
+.jr-loot-val {
+  color: var(--bronze-sheen);
+  font-weight: 600;
+}
+.jr-loot-del {
+  padding: 0 6px;
+  min-height: 20px;
+  line-height: 1;
 }
 .jr-visits summary {
   cursor: pointer;
@@ -171,15 +249,14 @@ p.jr-note:last-child {
 }
 @container (min-width: 770px) {
   .jr-layout {
-    grid-template-columns: clamp(322px, 33%, 440px) minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
+    grid-template-columns: clamp(340px, 36%, 460px) minmax(0, 1fr);
+    align-items: start;
+  }
+  .jr-left {
+    grid-column: 1;
   }
   .jr-rewards {
     grid-column: 2;
-    grid-row: 1 / 3;
-  }
-  .jr-visits {
-    grid-column: 1;
   }
 }
 @container (max-width: 769px) {

@@ -5,6 +5,7 @@ import type { LibraryEntry } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
 import { Art } from '@r/components/Art'
 import { passiveRoute, type PassiveMarker, type RoutePoint } from '@shared/passive-route'
+import { summarizePassiveTreeStats, type PassiveStatCategory } from '@shared/passive-stats-summary'
 import { drawMap, fit, locate, type Camera } from './PassiveMap'
 import '../../styles/cartography.css'
 
@@ -125,6 +126,7 @@ function TreeMap({
   const [hover, setHover] = useState<number>()
   const [expanded, setExpanded] = useState(false)
   const [detail, setDetail] = useState(false)
+  const [showStats, setShowStats] = useState(false)
   const [zoom, setZoom] = useState(0)
   const [compare, setCompare] = useState<PassiveTreeViewModel>()
   const [peer, setPeer] = useState('')
@@ -205,6 +207,12 @@ function TreeMap({
     () => (search ? new Set(matches.map((n) => n.id)) : (differences?.ids ?? new Set<number>())),
     [matches, differences, search]
   )
+  const statsSummary = useMemo(() => {
+    if (!showStats) return null
+    const plannedIds = new Set(nodes.filter((n) => n.taken).map((n) => n.id))
+    const takenIds = atlas ? plannedIds : route.done
+    return summarizePassiveTreeStats(nodes, takenIds, plannedIds)
+  }, [showStats, nodes, atlas, route.done])
   const focus = hover ?? pinned
   const point =
     hover !== undefined
@@ -364,6 +372,15 @@ function TreeMap({
           <button onClick={switchRegion}>{region === 'ascendancy' ? 'Passives' : tree.ascendancyName}</button>
         )}
         <button onClick={onAtlas}>{atlas ? '← Character' : 'Atlas'}</button>
+        <button
+          type="button"
+          className={showStats ? 'pa-gold' : ''}
+          aria-pressed={showStats}
+          title="Show allocated passive stat totals (Checkpoint vs Full Build)"
+          onClick={() => setShowStats((v) => !v)}
+        >
+          Stats
+        </button>
         <div className="pa-search">
           <input
             type="search"
@@ -526,6 +543,102 @@ function TreeMap({
             {!!tree.weaponSet1Ids.length && <span>● Set I</span>}
             {!!tree.weaponSet2Ids.length && <span>● Set II</span>}
           </div>
+          {showStats && statsSummary && (
+            <section
+              className="pa-stats-drawer"
+              aria-label="Allocated Passive Tree Stats"
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerMove={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <header className="pa-stats-head">
+                <div>
+                  <strong>Allocated Stats</strong>
+                  <small>
+                    {statsSummary.currentPoints} / {statsSummary.plannedPoints} pts
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close stats drawer"
+                  onClick={() => setShowStats(false)}
+                >
+                  ×
+                </button>
+              </header>
+              <div className="pa-stats-cols">
+                <span>Stat</span>
+                <span>Now</span>
+                <span>Full</span>
+              </div>
+              <div className="pa-stats-scroll">
+                {(
+                  [
+                    ['attributes', 'Attributes'],
+                    ['defences', 'Defences'],
+                    ['offence', 'Offence']
+                  ] as Array<[PassiveStatCategory, string]>
+                ).map(([cat, label]) => {
+                  const rows = statsSummary.byCategory[cat]
+                  if (rows.length === 0) return null
+                  const fmt = (v: number, unit: 'flat' | 'pct'): string => {
+                    const sign = v > 0 ? '+' : ''
+                    return unit === 'pct' ? `${sign}${v}%` : `${sign}${v}`
+                  }
+                  return (
+                    <div key={cat} className="pa-stats-group">
+                      <div className="pa-stats-cat">{label}</div>
+                      {rows.map((r) => (
+                        <div key={r.key} className="pa-stats-row">
+                          <span className="pa-stats-label">{r.label}</span>
+                          <span className="pa-stats-val now">{fmt(r.current, r.unit)}</span>
+                          <span className="pa-stats-val full">{fmt(r.planned, r.unit)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })}
+                {statsSummary.rows.length === 0 && (
+                  <div className="pa-stats-empty">No numeric passive stats in this view yet.</div>
+                )}
+                <div className="pa-stats-group">
+                  <div className="pa-stats-cat">Milestones</div>
+                  <div className="pa-stats-row">
+                    <span className="pa-stats-label">Notables</span>
+                    <span className="pa-stats-val now">{statsSummary.notables.current}</span>
+                    <span className="pa-stats-val full">{statsSummary.notables.planned}</span>
+                  </div>
+                  <div className="pa-stats-row">
+                    <span className="pa-stats-label">Jewel Sockets</span>
+                    <span className="pa-stats-val now">{statsSummary.jewelSockets.current}</span>
+                    <span className="pa-stats-val full">{statsSummary.jewelSockets.planned}</span>
+                  </div>
+                  {statsSummary.keystones.planned.length > 0 && (
+                    <div className="pa-stats-keystones">
+                      <div className="pa-stats-ks-title">
+                        Keystones ({statsSummary.keystones.current.length}/{statsSummary.keystones.planned.length})
+                      </div>
+                      <div className="pa-stats-ks-list">
+                        {statsSummary.keystones.planned.map((ks) => {
+                          const active = statsSummary.keystones.current.includes(ks)
+                          return (
+                            <span
+                              key={ks}
+                              className={`pa-stats-ks-pill ${active ? 'taken' : 'ahead'}`}
+                            >
+                              {active ? '◆ ' : '◇ '}
+                              {ks}
+                            </span>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
         </div>
         <aside className={'pa-rail' + (detail ? ' pa-inspecting' : '') + (expanded ? ' pa-expanded' : '')}>
           {!atlas && (

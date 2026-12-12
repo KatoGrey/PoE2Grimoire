@@ -9,8 +9,8 @@ import {
   shell,
   type Rectangle
 } from 'electron'
-import { existsSync, watch, type FSWatcher } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { Inlays } from './live/inlays'
 import { buildPassiveRouteProgress } from './live/ocr-intelligence'
 import { Market, type Category } from './live/market'
@@ -22,6 +22,20 @@ import {upcomingRefunds} from '@shared/route-card'
 import {focusCandidate} from '@shared/link-focus'
 import {listPlans,readPlan} from './build/planner-shelf'
 import {importNativePlan} from './build/native-import'
+import {
+  getDefaultPob2BuildDirs,
+  isAllowedPob2FilePath,
+  listLocalPob2Builds,
+  MAX_POB2_XML_BYTES,
+  parsePob2Xml
+} from './build/pob2-import'
+import { sanitizeSessionLoot, type SessionLootDrop } from '@shared/session-loot'
+import {
+  createFriendShareBundle,
+  MAX_SHARE_BUNDLE_BYTES,
+  parseFriendShareBundle,
+  shareBundleSlug
+} from '@shared/share-bundle'
 import { makeNativePlan, parseNativePlan,saveNativePlan } from './build/native-planner'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import type { ParsedClipboardEntry,PriceInfo } from '@shared/poe2-types'
@@ -342,6 +356,7 @@ export class PoE2GrimoireApp {
     hudOn: true
   })
   private characterStore = new JsonStore<Character>(dataPath('character.json'), DEFAULT_CHARACTER)
+  private sessionLootStore = new JsonStore<SessionLootDrop[]>(dataPath('session-loot.json'), [])
 
   readonly library = new Library()
   readonly gamedata = new GameDataStore(ensureDir('gamedata'))
@@ -355,6 +370,10 @@ export class PoE2GrimoireApp {
   private readonly exchange = new ExchangeHistory()
   private get plannerDirectory(){
     return isTest()||isShots() ? dataPath('BuildPlanner'):join(app.getPath('documents'),'My Games','Path of Exile 2','BuildPlanner')
+  }
+  private pob2Directories(): string[] {
+    if (isTest() || isShots()) return [dataPath('PoB2Builds')]
+    return getDefaultPob2BuildDirs({ documentsDir: app.getPath('documents') })
   }
   private readonly journey = new JourneyTracker(()=>this.pushState())
   private recentChecks: BubblePayload[] = []
@@ -430,6 +449,7 @@ export class PoE2GrimoireApp {
   async start(): Promise<void> {
     this.settingsStore.set(normalizeSettings(this.settingsStore.value))
     this.characterStore.set(normalizeCharacter(this.characterStore.value))
+    this.sessionLootStore.set(sanitizeSessionLoot(this.sessionLootStore.value))
     if (!this.uiStore.value.buildSubTab) {
       this.uiStore.update((u) => ({ ...u, buildSubTab: 'gear' }))
     }
@@ -1521,7 +1541,8 @@ export class PoE2GrimoireApp {
       activeKey: this.uiStore.value.activeKey,
       builds: pinnedBuildSheets(this.pinsStore.value, (key,variant)=>
         this.library.entry(key)?.hasBuild ? this.sheet(key,variant) : null
-      )
+      ),
+      sessionLoot: this.sessionLootStore.value
     }
     this.hud.send('p:hud:update', payload)
   }
@@ -1988,6 +2009,7 @@ export class PoE2GrimoireApp {
       fullscreen: this.codex?.fullscreen ?? false,
       recentChecks: this.recentChecks,
       journey: this.settings.geForceNow?undefined:this.journey.snapshot(),
+      sessionLoot: this.sessionLootStore.value,
       activeKey: ui.activeKey,
       tab: ui.tab,
       buildSubTab: ui.buildSubTab,
@@ -2150,7 +2172,8 @@ export class PoE2GrimoireApp {
         name === 'dismissBubble' ||
         name === 'equipCopiedItem' ||
         name === 'toggleGemChecked' ||
-        name === 'openBuildSection'
+        name === 'openBuildSection' ||
+        name === 'journey:logDrop'
       )
     }
     return false
@@ -2241,7 +2264,7 @@ export class PoE2GrimoireApp {
       const directory=this.plannerDirectory
       if('key' in source) {
         const key=source.key
-        if(!/^(?:guide|planner|native):[a-z0-9_-]+$/i.test(key))throw new Error('Invalid build reference.')
+        if(!/^(?:guide|planner|native|pob2):[a-z0-9_-]+$/i.test(key))throw new Error('Invalid build reference.')
         const doc=this.library.doc(key)
         if(!doc?.profile) return null
         const url=source.pageUrl?parseMaxrollPoe2Url(source.pageUrl):null
@@ -2277,7 +2300,71 @@ export class PoE2GrimoireApp {
       const result=await dialog.showOpenDialog(this.codex.win,{title:'Choose the Path of Exile 2 Client.txt log',properties:['openFile'],filters:[{name:'Game log',extensions:['txt']}]})
       return result.canceled ? null : result.filePaths[0] ?? null
     })
-    this.handle('journey:reset',()=>{this.journey.reset();this.pushState()})
+    this.handle('journey:reset',()=>{this.journey.reset();this.sessionLootStore.set([]);this.pushState()})
+    this.handle('journey:logDrop', (name, count, unitPriceEx) => {
+      const cleanName = typeof name === 'string' ? name.trim().slice(0, 120) : ''
+      if (!cleanName) return this.sessionLootStore.value
+      const qty =
+        typeof count === 'number' && Number.isFinite(count) && count > 0
+          ? Math.min(100_000, Math.round(count * 100) / 100)
+          : 1
+      const priceEx =
+        typeof unitPriceEx === 'number' && Number.isFinite(unitPriceEx) && unitPriceEx >= 0
+          ? unitPriceEx
+          : undefined
+      const snap = this.journey.snapshot()
+      const drop: SessionLootDrop = {
+        id: 'drop-' + crypto.randomUUID(),
+        name: cleanName,
+        count: qty,
+        at: Date.now(),
+        ...(priceEx !== undefined ? { unitPriceEx: priceEx } : {}),
+        ...(snap.status === 'watching' && snap.zone ? { zone: snap.zone } : {})
+      }
+      const next = this.sessionLootStore.update((list) => [...list, drop].slice(-500))
+      this.pushState()
+      return next
+    })
+    this.handle('journey:removeDrop', (id) => {
+      const next = this.sessionLootStore.update((list) => list.filter((d) => d.id !== id))
+      this.pushState()
+      return next
+    })
+    this.handle('journey:clearDrops', () => {
+      this.sessionLootStore.set([])
+      this.pushState()
+      return []
+    })
+    this.handle('pob2:listLocal', () => listLocalPob2Builds(this.pob2Directories()))
+    this.handle('pob2:import', (codeOrXml, name) => this.importPob2(codeOrXml, name))
+    this.handle('pob2:importFile', async (filePath) => {
+      let chosenPath: string
+      if (filePath !== undefined) {
+        if (!isAllowedPob2FilePath(filePath, this.pob2Directories())) {
+          throw new Error('Choose a .xml build inside your Path of Building (PoE2) Builds folder.')
+        }
+        chosenPath = filePath
+      } else {
+        const dirs = this.pob2Directories()
+        const defaultPath = dirs.find((d) => existsSync(d))
+        const choice = await dialog.showOpenDialog(this.codex.win, {
+          title: 'Import Path of Building (PoE2) build',
+          ...(defaultPath ? { defaultPath } : {}),
+          properties: ['openFile'],
+          filters: [{ name: 'Path of Building XML', extensions: ['xml'] }]
+        })
+        if (choice.canceled || !choice.filePaths[0]) return null
+        chosenPath = choice.filePaths[0]
+        if (!/\.xml$/i.test(chosenPath) || (await stat(chosenPath)).size > MAX_POB2_XML_BYTES) {
+          throw new Error('Choose a PoB2 .xml build file under 2 MiB.')
+        }
+      }
+      const rawXml = await readFile(chosenPath, 'utf8')
+      const fallbackName = basename(chosenPath).replace(/\.xml$/i, '')
+      return this.importPob2(rawXml, fallbackName)
+    })
+    this.handle('share:exportBuild', (key) => this.exportShareBundle(key))
+    this.handle('share:importBuild', () => this.importShareBundle())
     this.handle('ui:buildSubTab', (buildSubTab) => {
       this.uiStore.update((u) => ({ ...u, buildSubTab }))
       this.pushState()
@@ -2543,6 +2630,7 @@ export class PoE2GrimoireApp {
     })
     this.handle('library:refresh', async (key) => {
       if(key.startsWith('native:'))return {ok:false,error:'To update a local plan, choose its .build file again.'}
+      if(key.startsWith('pob2:'))return {ok:false,error:'Re-import the PoB2 share code or XML file to update this build.'}
       const entry = this.library.entry(key)
       if (!entry) return { ok: false, error: 'That build is no longer in your Grimoire.' }
       if (this.settings.importer) {
@@ -2777,6 +2865,157 @@ export class PoE2GrimoireApp {
         .catch(() => undefined)
     })
     this.handle('app:quit', () => app.quit())
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* PoB2 Import & Friend Share Bundles                                */
+  /* ---------------------------------------------------------------- */
+
+  private async importPob2(
+    codeOrXml: string,
+    name?: string
+  ): Promise<{ key: string; title: string; warnings: string[]; stats: { passives: number; skills: number; items: number } }> {
+    if (!this.gamedata.get('tree')) {
+      await this.refreshGameData().catch(() => undefined)
+    }
+    const { doc, warnings, stats } = parsePob2Xml(codeOrXml, {
+      titleFallback: name,
+      lookup: this.gamedata.lookup(),
+      treeData: this.gamedata.get('tree')
+    })
+    this.library.add(doc)
+    this.sheetCache.clear()
+    this.treeCache.clear()
+    this.openGuide(doc.key, 'build', stats.passives > 0 ? 'tree' : stats.skills > 0 ? 'skills' : 'gear')
+    this.toast({
+      id: `pob2-${doc.key}`,
+      text: `Imported ${doc.title} (${stats.passives} passives · ${stats.skills} skills · ${stats.items} items)`,
+      tone: warnings.length ? 'info' : 'good'
+    })
+    this.pushCompanionUpdate()
+    this.pushState()
+    return { key: doc.key, title: doc.title, warnings, stats }
+  }
+
+  private async exportShareBundle(key: string): Promise<AddResult> {
+    const entry = this.library.entry(key)
+    const doc = this.library.doc(key)
+    if (!entry || !doc) {
+      return { ok: false, error: 'That build is no longer in your Grimoire.' }
+    }
+    const slug = shareBundleSlug(entry.customName || entry.title)
+    const res = await dialog.showSaveDialog(this.codex.win, {
+      title: 'Export Friend Share Bundle',
+      defaultPath: `${slug}.poe2grimoire.json`,
+      filters: [{ name: 'PoE2Grimoire Share Bundle', extensions: ['poe2grimoire.json', 'json'] }]
+    })
+    if (res.canceled || !res.filePath) return { ok: false, error: '' }
+
+    try {
+      const bundle = createFriendShareBundle({
+        doc,
+        entry,
+        accent: this.settings.accent,
+        league: this.itemLeague(),
+        appVersion: app.getVersion()
+      })
+      writeFileSync(res.filePath, JSON.stringify(bundle, null, 2), 'utf8')
+      this.toast({
+        id: `share-export-${key}`,
+        text: `Exported share bundle for ${entry.customName || entry.title}.`,
+        tone: 'good'
+      })
+      return { ok: true, key: res.filePath }
+    } catch (err) {
+      const msg = `Couldn't export share bundle: ${(err as Error).message}`
+      this.toast({ id: 'share-export', text: msg, tone: 'bad' })
+      return { ok: false, error: msg }
+    }
+  }
+
+  private async importShareBundle(): Promise<AddResult> {
+    const res = await dialog.showOpenDialog(this.codex.win, {
+      title: 'Import Friend Share Bundle',
+      properties: ['openFile'],
+      filters: [{ name: 'PoE2Grimoire Share Bundle', extensions: ['json', 'poe2grimoire'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return { ok: false, error: '' }
+
+    try {
+      const chosen = res.filePaths[0]
+      if ((await stat(chosen)).size > MAX_SHARE_BUNDLE_BYTES) {
+        throw new Error('Share bundle exceeds the 4 MiB safety limit.')
+      }
+      const raw = await readFile(chosen, 'utf8')
+      const bundle = parseFriendShareBundle(raw)
+
+      let doc = bundle.doc
+      if (doc.nativeCode && !doc.profile) {
+        if (!this.gamedata.get('tree')) await this.refreshGameData().catch(() => undefined)
+        doc = importNativePlan(doc.nativeCode, this.gamedata.get('tree')).doc
+      }
+
+      this.library.add(doc)
+      const p = bundle.progress
+      this.library.patch(doc.key, {
+        ...(p.customName !== undefined ? { customName: p.customName } : {}),
+        notes: p.notes,
+        variant: p.variant,
+        ...(p.passiveBonus !== undefined ? { passiveBonus: p.passiveBonus } : {}),
+        ...(p.passiveMarkers ? { passiveMarkers: sanitizeMarkers(p.passiveMarkers) } : {}),
+        ...(p.ascendancyMarkers ? { ascendancyMarkers: sanitizeMarkers(p.ascendancyMarkers) } : {}),
+        ...(p.skillStepsByVariant ? { skillStepsByVariant: p.skillStepsByVariant } : {}),
+        ...(p.skillStep !== undefined ? { skillStep: p.skillStep } : {})
+      })
+
+      for (const [ck, val] of Object.entries(p.checkedGear)) {
+        if (!val) continue
+        const sep = ck.indexOf(':')
+        if (sep > 0) {
+          const v = Number(ck.slice(0, sep))
+          const slot = ck.slice(sep + 1) as GearSlotKey
+          if (Number.isFinite(v)) this.library.toggleGear(doc.key, v, slot, true)
+        }
+      }
+      for (const [gk, val] of Object.entries(p.checkedGems)) {
+        if (val) this.library.toggleGemChecked(doc.key, gk, true)
+      }
+      if (p.checkedQuests) {
+        for (const [qk, val] of Object.entries(p.checkedQuests)) {
+          if (val) this.library.toggleQuest(doc.key, qk, true)
+        }
+      }
+
+      if (bundle.league && !this.characterStore.value.league) {
+        this.characterStore.update((c) => ({ ...c, league: bundle.league }))
+      }
+
+      this.sheetCache.clear()
+      this.treeCache.clear()
+      this.openGuide(doc.key, doc.profile ? 'build' : 'guide')
+      this.toast({
+        id: `share-import-${doc.key}`,
+        text: `Imported ${p.customName || doc.title} from friend share bundle.`,
+        tone: 'good',
+        ...(bundle.accent && bundle.accent !== this.settings.accent
+          ? {
+              action: {
+                label: 'Apply theme',
+                invoke: 'settings:patch',
+                args: [{ accent: bundle.accent }]
+              },
+              ttlMs: 7000
+            }
+          : {})
+      })
+      this.pushCompanionUpdate()
+      this.pushState()
+      return { ok: true, key: doc.key }
+    } catch (err) {
+      const msg = (err as Error).message || "Couldn't read that friend share bundle."
+      this.toast({ id: 'share-import', text: msg, tone: 'bad' })
+      return { ok: false, error: msg }
+    }
   }
 
   /* ---------------------------------------------------------------- */
@@ -3018,6 +3257,7 @@ export class PoE2GrimoireApp {
 
     this.settingsStore.flush()
     this.characterStore.flush()
+    this.sessionLootStore.flush()
     this.pinsStore.flush()
     this.uiStore.flush()
     this.library.flush()

@@ -79,10 +79,13 @@ export function sanitizeImportedDoc(raw: unknown): GuideDoc | null {
   const key = typeof r.key === 'string' ? r.key.trim() : ''
   const title = typeof r.title === 'string' ? r.title.trim() : ''
   const url = typeof r.url === 'string' ? r.url.trim() : ''
-  if (!key || !title || !url) return null
+  const isPob2Key = /^pob2:[a-z0-9_-]+$/i.test(key)
+  if (!key || !title || (!url && !isPob2Key)) return null
 
-  const parsedUrl = parseMaxrollPoe2Url(url)
-  if (!parsedUrl || parsedUrl.kind === 'other') return null
+  if (url) {
+    const parsedUrl = parseMaxrollPoe2Url(url)
+    if (!parsedUrl || parsedUrl.kind === 'other') return null
+  }
 
   const doc: StoredGuideDoc = {
     key,

@@ -10,6 +10,7 @@ import {
 } from '@r/lib/bridge'
 
 import {PlannerButton} from '@r/components/Planner'
+import { Pob2ImportButton } from '@r/components/Pob2ImportModal'
 interface LibraryProps {
   state: AppState
 }
@@ -296,6 +297,15 @@ export function Library({ state }: LibraryProps) {
             Browse Maxroll
           </button>
           <PlannerButton label="Build code / file" level={character.level}/>
+          <Pob2ImportButton />
+          <button
+            type="button"
+            className="btn btn-sm"
+            title="Import a friend's .poe2grimoire.json shared build bundle"
+            onClick={() => void poe2.invoke('share:importBuild')}
+          >
+            Import Friend Share
+          </button>
         </form>
 
         {addError && (
@@ -493,13 +503,22 @@ export function Library({ state }: LibraryProps) {
 
                       <button
                         type="button"
+                        className="btn btn-sm"
+                        title="Export this build, notes, and checklist as a privacy-safe .poe2grimoire.json file for a friend"
+                        onClick={() => void poe2.invoke('share:exportBuild', entry.key)}
+                      >
+                        Share
+                      </button>
+
+                      <button
+                        type="button"
                         className="btn btn-sm btn-ghost"
                         onClick={() => startRename(entry)}
                       >
                         Rename
                       </button>
 
-                      {!entry.key.startsWith('native:')&&<button
+                      {!entry.key.startsWith('native:')&&!entry.key.startsWith('pob2:')&&<button
                         type="button"
                         className="btn btn-sm btn-ghost"
                         disabled={refreshingKey === entry.key}

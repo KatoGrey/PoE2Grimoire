@@ -395,6 +395,7 @@ export interface WebState {
 export interface AppState {
   fullscreen: boolean
   journey?: import('./journey').JourneySnapshot
+  sessionLoot?: import('./session-loot').SessionLootDrop[]
   recentChecks: BubblePayload[]
   settings: Settings
   library: LibraryEntry[]

@@ -11,6 +11,12 @@ import { watchQuotes } from '@shared/workspace'
 import { categories } from '@shared/economy'
 import type { HudUpdatePayload } from '@shared/ipc'
 import { formatElapsed, type JourneySnapshot } from '@shared/journey'
+import {
+  buildExaltedRatesMap,
+  formatLootPace,
+  summarizeSessionLoot,
+  type SessionLootDrop
+} from '@shared/session-loot'
 import {useZoneTip} from '@r/lib/rewards'
 import { distinctPins, samePin, type HudBuildSheet } from '@shared/hud-pins'
 import type { LibraryEntry, Pin } from '@shared/types'
@@ -155,11 +161,18 @@ export function Hud() {
           }
           if (pin.kind === 'market') return <MarketPin key={pin.id + pin.league} pin={pin} unpin={unpin} />
           if (pin.kind === 'journey') {
+            const league =
+              appState?.settings.inlay.league ||
+              appState?.ee2.config?.leagueId ||
+              appState?.character.league ||
+              'Standard'
             return (
               <JourneyPin
                 key={pin.id}
                 build={appState?.following?.key}
                 journey={appState?.journey}
+                sessionLoot={hudUpdate?.sessionLoot ?? appState?.sessionLoot}
+                league={league}
                 unpin={unpin}
               />
             )
@@ -211,13 +224,41 @@ function MarketPin({pin,unpin}:{pin:Extract<Pin,{kind:'market'}>; unpin?:()=>voi
   </section>
 }
 
-function JourneyPin({journey,unpin,build}:{journey?:JourneySnapshot; unpin?:()=>void;build?:string}){
-  const [now,setNow]=useState(Date.now)
-  useEffect(()=>{
-    if(!journey?.enteredAt) return
-    const timer=setInterval(()=>setNow(Date.now()),1000)
-    return ()=>clearInterval(timer)
-  },[journey?.enteredAt])
+function JourneyPin({
+  journey,
+  sessionLoot,
+  league,
+  unpin,
+  build
+}: {
+  journey?: JourneySnapshot
+  sessionLoot?: SessionLootDrop[]
+  league: string
+  unpin?: () => void
+  build?: string
+}) {
+  const hasLoot = Boolean(sessionLoot && sessionLoot.length > 0)
+  const [now, setNow] = useState(Date.now)
+  const { data: economy } = useRates(league, hasLoot, 'Currency')
+  const rates = useMemo(() => buildExaltedRatesMap(economy), [economy])
+
+  useEffect(() => {
+    if (!journey?.enteredAt && !hasLoot) return
+    const timer = setInterval(() => setNow(Date.now()), journey?.enteredAt ? 1000 : 5000)
+    return () => clearInterval(timer)
+  }, [journey?.enteredAt, hasLoot])
+
+  const lootPace = useMemo(() => {
+    if (!sessionLoot || sessionLoot.length === 0) return null
+    let startedAt = journey?.startedAt
+    if (startedAt === undefined) {
+      startedAt = sessionLoot[0].at
+      for (const d of sessionLoot) if (d.at < startedAt) startedAt = d.at
+    }
+    const summary = summarizeSessionLoot(sessionLoot, startedAt, now, journey?.visits ?? 0, rates)
+    return formatLootPace(summary)
+  }, [sessionLoot, journey?.startedAt, journey?.visits, now, rates])
+
   const reward=useZoneTip(journey?.status==='watching'&&journey.enteredAt?journey.zone:undefined,build)
   return <section className="hud-card">
     <header className="hud-card-head"><span className="hud-card-title">{journey?.status==='watching'&&journey.zone?(journey.enteredAt?'':'Last recorded · ')+journey.zone:'Journey'}</span>
@@ -225,8 +266,11 @@ function JourneyPin({journey,unpin,build}:{journey?:JourneySnapshot; unpin?:()=>
     {unpin && <button className="hud-unpin-btn" onClick={unpin} title="Unpin journey">×</button>}</span></header>
     <div className="hud-card-body">{journey?.status==='watching'?<>
       <div className="hud-muted">{journey.areaLevel ? 'Area '+journey.areaLevel+' · ':''}{journey.visits} {journey.visits===1?'visit':'visits'} · {journey.deaths} {journey.deaths===1?'death':'deaths'}</div>
+      {lootPace && <div className="hud-loot-pace num">{lootPace}</div>}
       {reward && <div className="hud-note-body">{reward.tip} <b>{reward.reward}</b></div>}
-    </>:'Open Journey to connect Client.txt'}</div>
+    </>:<>
+      {lootPace ? <div className="hud-loot-pace num">{lootPace}</div> : 'Open Journey to connect Client.txt'}
+    </>}</div>
   </section>
 }
 

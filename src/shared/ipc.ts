@@ -84,6 +84,14 @@ export interface Invokes {
   'library:points': (key:string,bonus:number)=>void
   'journey:pick': ()=>string|null
   'journey:reset': ()=>void
+  'journey:logDrop': (name: string, count?: number, unitPriceEx?: number) => import('./session-loot').SessionLootDrop[]
+  'journey:removeDrop': (id: string) => import('./session-loot').SessionLootDrop[]
+  'journey:clearDrops': () => import('./session-loot').SessionLootDrop[]
+  'pob2:import': (codeOrXml: string, name?: string) => { key: string; title: string; warnings: string[]; stats: { passives: number; skills: number; items: number } }
+  'pob2:listLocal': () => Array<{ name: string; path: string; modifiedAt: number }>
+  'pob2:importFile': (filePath?: string) => { key: string; title: string; warnings: string[]; stats: { passives: number; skills: number; items: number } } | null
+  'share:exportBuild': (key: string) => AddResult
+  'share:importBuild': () => AddResult
   'state:get': () => AppState
   'ui:tab': (tab: Tab) => void
   'ui:buildSubTab': (subTab: BuildSubTab) => void
@@ -185,6 +193,7 @@ export interface HudUpdatePayload {
   activeKey?: string
   builds?: import('./hud-pins').HudBuildSheet[]
   sheet?: Poe2BuildSheet | null
+  sessionLoot?: import('./session-loot').SessionLootDrop[]
 }
 
 /** Push channels main -> renderers. */

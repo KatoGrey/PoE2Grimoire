@@ -878,6 +878,14 @@ export function Settings({ state, onClose }: SettingsProps) {
                   <button
                     type="button"
                     className="btn"
+                    title="Import a single-build .poe2grimoire.json friend share bundle (export from any build card in Library)"
+                    onClick={() => void poe2.invoke('share:importBuild')}
+                  >
+                    Import Friend Share (.poe2grimoire.json)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
                     onClick={() => void poe2.invoke('app:checkUpdates')}
                   >
                     Check for Updates

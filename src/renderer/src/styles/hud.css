@@ -2077,3 +2077,19 @@ html.overlay-page #root {
 .companion-frame[data-short='false'] .comp-body {min-height:86px}
 .companion-frame[data-short='false'] {overflow-y:auto}
 .trail>div {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;background:#121218c2}
+.bubble-price-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 10px 7px;
+  border-top: 1px solid rgba(140, 114, 72, 0.28);
+  background: rgba(12, 12, 17, 0.92);
+}
+.hud-loot-pace {
+  margin-top: 3px;
+  font-size: 0.8em;
+  font-weight: 700;
+  color: var(--bronze-sheen);
+  letter-spacing: 0.02em;
+}
