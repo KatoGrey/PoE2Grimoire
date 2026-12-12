@@ -6,6 +6,30 @@
 
 ## Features
 
+### Copy an item and compare prices
+
+With **Prices** and clipboard checks enabled, hover an item in PoE 2 and use **Ctrl+C**. **Ctrl+D** keeps the Exiled Exchange 2 price check alongside Grimoire. Moving the pointer onto a price card pauses the dismissal timer. Choose **Compare player listings** to open the same item in Trade.
+
+- The [poe.ninja overview](https://poe.ninja/docs/api) provides league estimates, trends, activity and equivalents where available. The card separates one item from the copied stack. It checks base type, corruption and supported variants before quoting a unique. A range can span multiple variants. Old or ambiguous data can leave an item unpriced.
+- For supported direct pairs, a separate line shows [GGG’s public Currency Exchange history](https://www.pathofexile.com/developer/docs/reference#currencyexchange). The average divides the amount received by the quantity traded over the last completed hour. The range includes extremes and can contain outliers. Neither source guarantees a live order or a sale. Only league/category requests and the hourly digest timestamp are needed for market data.
+- A copied stash note such as `~price 3/10 divine` means 3 Divine Orbs for 10 items. The card shows the asking price separately from the index and completed trades. Build fit measures stat priorities, independently of price.
+- **Player asks** lets you combine prices from other checks with amounts you enter. For example, enter `8 ex`, `18 ex / 2` and `0.5 div` on separate lines. Mixed prices require conversion rates for that league. Save your sample, notes and an optional official search link to recall them when checking those rolls again. Clearing session checks leaves saved comparisons intact.
+- **Item filters** shows the base, properties and suggested ranges. For rares, use [Shift+Alt+click in the game](https://www.pathofexile.com/forum/view-thread/3932540) to populate the Market from your item. Review the actual modifiers and select comparable listings. Grimoire does not retrieve live seller offers or send whispers. See the [comparison notes](docs/review-comparables.md).
+
+### Send a Maxroll build to PoE 2
+
+1. Open a PoE 2 guide or planner in **Maxroll** or **Guide**. Choose **PoE 2 Planner**, select the desired profile and check its passive, skill and gear counts. The same button appears in Home, Library and Build.
+2. Choose **Save to PoE 2** to write a new [native build file](https://www.pathofexile.com/developer/docs/game#build-planner) in your Windows Documents folder under `My Games\Path of Exile 2\BuildPlanner`. Select it in the game. Name collisions produce numbered files. **Copy code** copies the validated JSON. Review any missing node or gem warnings before saving.
+3. **Follow in Grimoire** from the page also sets the overlay's followed build. Saving a native file alone leaves your followed build unchanged. The Library accepts a guide URL or a short planner ID such as `5b9x6007`. Use **Build code / file** to paste native JSON or review a local `.build` file.
+
+### Match the build to your character
+
+Set your level in **Home** or **Build** and choose **Match my level** if you previously picked a step manually. **By level** follows the saved level. Journey level notices require confirmation because party members may appear in the log. A level button in Guide jumps to a matching heading when one is available.
+
+Expand **Next** or **Progression** to preview added skills, changed supports and suggested profiles. Explicit author levels take priority over estimates from act names. Gear and tree sets with clear level ranges switch at their own milestones. You can manually select different quest steps at the same level. The native export places the earlier setup in the skill notes for shared quest levels.
+
+The tree starts with a point budget of level minus one. Adjust it for quest points and refunds in **Progression**. The **P** companion and passive preview use that budget, including the shared cost of weapon sets. **Full tree** restores the complete plan. This estimates the planned path without inspecting your actual allocations.
+
 ### Fullscreen companion and in-game tools
 
 Press **Ctrl+F6** to open Home on the game display. Press it again to hide the companion. **F6** opens your usual dock or window. Use the expand and restore controls to keep the current tab when changing layouts.
