@@ -6,6 +6,21 @@ import { isShots } from '../paths'
 import { isQuitting, loadRenderer, lockNavigation, preloadPath, targetDisplay } from './codex'
 
 /**
+ * Apply click-through state to an Electron BrowserWindow without ever passing an explicit
+ * `undefined` options object (which can fail Electron native gin argument conversion).
+ */
+export function applyHudIgnoreMouseEvents(
+  win: Pick<BrowserWindow, 'setIgnoreMouseEvents'>,
+  ignore: boolean
+): void {
+  if (ignore) {
+    win.setIgnoreMouseEvents(true, { forward: false })
+  } else {
+    win.setIgnoreMouseEvents(false)
+  }
+}
+
+/**
  * Glance HUD window: pins drawn over Path of Exile 2. Click-through while locked; holding the
  * peek key (or unlocking in Settings) makes it draggable/clickable without stealing game focus.
  */
@@ -109,7 +124,7 @@ export class HudWindow {
   private applyMouse(): void {
     if (this.win.isDestroyed()) return
     const ignore = this.locked && !this.interactive
-    this.win.setIgnoreMouseEvents(ignore, ignore ? { forward: false } : undefined)
+    applyHudIgnoreMouseEvents(this.win, ignore)
   }
 
   private get windowHeight(): number {

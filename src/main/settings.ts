@@ -127,12 +127,29 @@ export function normalizeSettings(raw: unknown): Settings {
 
 /** Deep-merge a partial settings patch from the renderer onto current settings and normalize. */
 export function patchSettings(current: Settings, patch: Partial<Settings>): Settings {
+  const companionMerged: Partial<Settings['companion']> = {
+    ...current.companion,
+    ...(patch.companion ?? {})
+  }
+  const nextSide = patch.companion?.side
+  if ((nextSide === 'left' || nextSide === 'right') && nextSide !== current.companion.side) {
+    // Clearing dragged x/y on a side toggle ensures companionBounds snaps to the new side
+    // even when typed callers spread `...current.companion`, unless explicit new coords were passed.
+    const explicitNewCoords =
+      (patch.companion?.x !== undefined && patch.companion.x !== current.companion.x) ||
+      (patch.companion?.y !== undefined && patch.companion.y !== current.companion.y)
+    if (!explicitNewCoords) {
+      delete companionMerged.x
+      delete companionMerged.y
+    }
+  }
+
   return normalizeSettings({
     ...current,
     ...patch,
     hotkeys: { ...current.hotkeys, ...(patch.hotkeys ?? {}) },
     hud: { ...current.hud, ...(patch.hud ?? {}) },
-    companion: { ...current.companion, ...(patch.companion ?? {}) },
+    companion: companionMerged,
     ee2: { ...current.ee2, ...(patch.ee2 ?? {}) }
   })
 }

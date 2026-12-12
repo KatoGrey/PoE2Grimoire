@@ -4,7 +4,7 @@
 
 import type { Ee2ConfigSummary, HotkeyConflict } from '@shared/poe2-types'
 import type { Hotkeys } from '@shared/types'
-import { findHotkeyConflicts } from './ee2/config-reader'
+import { findHotkeyConflicts, normalizeHotkey } from './ee2/config-reader'
 
 /** Minimal Electron globalShortcut interface (injected so tests never register real keys). */
 export interface GlobalShortcutLike {
@@ -166,6 +166,54 @@ export function validateAccelerator(raw: string, label = 'This hotkey'): Acceler
   return warning ? { ok: true, accelerator: acc, warning } : { ok: true, accelerator: acc }
 }
 
+/**
+ * Exiled Exchange 2 default hotkeys that PoE2Grimoire must NEVER register, even when
+ * EE2's config.json is absent, portable, or omits unmodified defaults.
+ */
+export const EE2_RESERVED_HOTKEYS: Readonly<Record<string, string>> = {
+  'Ctrl+D': 'Exiled Exchange 2 default price check',
+  'Alt+D': 'Exiled Exchange 2 default locked price check',
+  'Shift+Space': 'Exiled Exchange 2 default overlay',
+  F5: 'Exiled Exchange 2 default hideout shortcut',
+  F9: 'Exiled Exchange 2 default shortcut'
+}
+
+/**
+ * Merge dynamic conflicts from Exiled Exchange 2's config.json with the 5 always-reserved
+ * EE2 default hotkeys (`Ctrl+D`, `Alt+D`, `Shift+Space`, `F5`, `F9`).
+ */
+export function findAllEe2Conflicts(
+  hotkeys: Hotkeys | Record<string, string>,
+  ee2Config?: Ee2ConfigSummary | null
+): HotkeyConflict[] {
+  const record: Record<string, string> = { ...hotkeys }
+  const configConflicts = findHotkeyConflicts(record, ee2Config ?? null)
+  const byAction = new Map<string, HotkeyConflict>()
+  for (const conflict of configConflicts) {
+    byAction.set(conflict.grimoireAction, conflict)
+  }
+
+  const merged: HotkeyConflict[] = []
+  for (const [grimoireAction, rawHotkey] of Object.entries(record)) {
+    const fromConfig = byAction.get(grimoireAction)
+    if (fromConfig) {
+      merged.push(fromConfig)
+      continue
+    }
+    const normalized = normalizeHotkey(rawHotkey)
+    if (!normalized) continue
+    const reservedLabel = EE2_RESERVED_HOTKEYS[normalized]
+    if (reservedLabel) {
+      merged.push({
+        grimoireAction,
+        hotkey: normalized,
+        ee2Label: reservedLabel
+      })
+    }
+  }
+  return merged
+}
+
 export class HotkeyManager {
   private readonly registered = new Map<HotkeyAction, string>()
   private readonly failed = new Map<HotkeyAction, { acc: string; threw: boolean }>()
@@ -177,11 +225,11 @@ export class HotkeyManager {
 
   /**
    * Reconcile Electron globalShortcut registrations with `hotkeys`, active focus state, and any
-   * detected Exiled Exchange 2 config. Any action colliding with EE2 is never registered.
+   * detected Exiled Exchange 2 config. Reserved EE2 defaults and custom EE2 keys are NEVER registered.
    */
   apply(hotkeys: Hotkeys, active: boolean, ee2Config?: Ee2ConfigSummary | null): HotkeyApplyResult {
     const errors: string[] = []
-    const conflicts = findHotkeyConflicts(
+    const conflicts = findAllEe2Conflicts(
       {
         toggleCodex: hotkeys.toggleCodex,
         toggleHud: hotkeys.toggleHud,

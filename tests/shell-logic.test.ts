@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type GuideDoc } from '@shared/types'
-import type { Ee2ConfigSummary, ParsedEquipment } from '@shared/poe2-types'
+import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type GuideDoc, type Settings } from '@shared/types'
+import type { Ee2ConfigSummary, ParsedEquipment, PassiveTreeViewModel } from '@shared/poe2-types'
 
 vi.mock('electron', () => ({
   app: { getPath: () => tmpdir(), getVersion: () => '0.1.0', isPackaged: false },
@@ -23,14 +23,15 @@ vi.mock('electron', () => ({
 
 import { bubblePlacement } from '../src/main/windows/bubble'
 import { companionBounds } from '../src/main/windows/companion'
+import { applyHudIgnoreMouseEvents } from '../src/main/windows/hud'
 import { normalizeSettings, patchSettings } from '../src/main/settings'
 import { Library } from '../src/main/library'
 import { isAllowedPoe2Url, matchGameDataKind } from '../src/main/web/pane'
 import { shouldBlock } from '../src/main/web/blocker'
-import { HotkeyManager, type GlobalShortcutLike } from '../src/main/hotkeys'
+import { HotkeyManager, findAllEe2Conflicts, type GlobalShortcutLike } from '../src/main/hotkeys'
 import { GameWatcher, isEe2Image, isGameImage } from '../src/main/game-watch'
 import type { Win32 } from '../src/main/win32'
-import { recomputeCharacterFromEquipped } from '../src/main/app'
+import { computePassiveCompanionSteps, recomputeCharacterFromEquipped } from '../src/main/app'
 
 function makeGuideDoc(overrides: Partial<GuideDoc> = {}): GuideDoc {
   return {
@@ -215,6 +216,52 @@ describe('normalizeSettings & patchSettings', () => {
     expect(next.ee2.showItemVerdicts).toBe(true)
     expect(next.ee2.bubbleDurationMs).toBe(15000)
   })
+
+  it('clears dragged companion x/y when toggling companion.side unless explicit new coords are supplied', () => {
+    const dragged = patchSettings(normalizeSettings({}), {
+      companion: { ...DEFAULT_SETTINGS.companion, side: 'right', x: 1120, y: 420 }
+    })
+    expect(dragged.companion.x).toBe(1120)
+    expect(dragged.companion.y).toBe(420)
+
+    // Partial patch toggling side without x/y clears custom coordinates
+    const toggledPartial = patchSettings(dragged, {
+      companion: { side: 'left' } as Settings['companion']
+    })
+    expect(toggledPartial.companion.side).toBe('left')
+    expect(toggledPartial.companion.x).toBeUndefined()
+    expect(toggledPartial.companion.y).toBeUndefined()
+    expect(
+      companionBounds({ x: 0, y: 0, width: 1920, height: 1080 }, { width: 360, height: 520 }, {
+        side: toggledPartial.companion.side,
+        x: toggledPartial.companion.x,
+        y: toggledPartial.companion.y
+      }).x
+    ).toBe(24)
+
+    // Typed spread patch toggling side clears carried-over stale coordinates
+    const toggledSpread = patchSettings(dragged, {
+      companion: { ...dragged.companion, side: 'left' }
+    })
+    expect(toggledSpread.companion.side).toBe('left')
+    expect(toggledSpread.companion.x).toBeUndefined()
+    expect(toggledSpread.companion.y).toBeUndefined()
+
+    // Explicit new coordinates passed alongside a side change are respected
+    const explicitCoords = patchSettings(dragged, {
+      companion: { ...dragged.companion, side: 'left', x: 180, y: 260 }
+    })
+    expect(explicitCoords.companion.side).toBe('left')
+    expect(explicitCoords.companion.x).toBe(180)
+    expect(explicitCoords.companion.y).toBe(260)
+
+    // Updating another companion field on the same side preserves dragged coordinates
+    const scaled = patchSettings(dragged, {
+      companion: { ...dragged.companion, scale: 1.2 }
+    })
+    expect(scaled.companion.x).toBe(1120)
+    expect(scaled.companion.y).toBe(420)
+  })
 })
 
 describe('Library CRUD, gem progress, gear checklist, and undoRemove', () => {
@@ -278,6 +325,37 @@ describe('Library CRUD, gem progress, gear checklist, and undoRemove', () => {
     lib.restore(removed!)
     expect(lib.list().map((e) => e.key)).toEqual(['guide:second', 'guide:first'])
     expect(lib.doc('guide:second')?.title).toBe('Second Build')
+  })
+
+  it('preserves an existing planner profile in Library.add() when a refreshed doc lacks profile', () => {
+    const lib = new Library(tempDir)
+    const full = makeGuideDoc({ title: 'Spark Stormweaver Guide v1', capturedAt: 1_700_000_000_000 })
+    const initial = lib.add(full)
+    expect(initial.hasBuild).toBe(true)
+    expect(initial.variants).toHaveLength(2)
+    lib.flush()
+
+    // Reload with cold in-memory doc cache to ensure disk-backed profile is also preserved
+    const reloaded = new Library(tempDir)
+    const { profile: _dropped, ...withoutProfile } = full
+    const downgraded: GuideDoc = {
+      ...withoutProfile,
+      title: 'Spark Stormweaver Guide v2',
+      capturedAt: 1_700_000_050_000,
+      source: 'import'
+    }
+
+    const updated = reloaded.add(downgraded)
+    expect(updated.hasBuild).toBe(true)
+    expect(updated.title).toBe('Spark Stormweaver Guide v2')
+    expect(updated.variants.map((v) => v.name)).toEqual(['Campaign', 'Endgame'])
+    expect(reloaded.doc(full.key)?.profile?.id).toBe('abc123')
+    expect(reloaded.doc(full.key)?.plannerId).toBe('abc123')
+    reloaded.flush()
+
+    const verified = new Library(tempDir)
+    expect(verified.entry(full.key)?.hasBuild).toBe(true)
+    expect(verified.doc(full.key)?.profile?.id).toBe('abc123')
   })
 })
 
@@ -358,6 +436,66 @@ describe('HotkeyManager EE2 deconfliction', () => {
     // Deactivating releases all registered keys
     mgr.apply(DEFAULT_SETTINGS.hotkeys, false, ee2)
     expect(registered.size).toBe(0)
+  })
+
+  it('refuses to register EE2 reserved default hotkeys (Ctrl+D, Alt+D, Shift+Space, F5, F9) even when ee2Config is null', () => {
+    const reserved = ['Ctrl+D', 'Alt+D', 'Shift+Space', 'F5', 'F9'] as const
+
+    for (const key of reserved) {
+      const registered = new Set<string>()
+      const gs: GlobalShortcutLike = {
+        register: vi.fn((acc: string) => {
+          registered.add(acc)
+          return true
+        }),
+        unregister: vi.fn((acc: string) => {
+          registered.delete(acc)
+        })
+      }
+      const mgr = new HotkeyManager(gs, {
+        toggleCodex: vi.fn(),
+        toggleHud: vi.fn(),
+        openSearch: vi.fn(),
+        togglePeek: vi.fn()
+      })
+
+      const res = mgr.apply({ ...DEFAULT_SETTINGS.hotkeys, toggleCodex: key }, true, null)
+      expect(registered.has(key)).toBe(false)
+      expect(gs.register).not.toHaveBeenCalledWith(key, expect.any(Function))
+      expect(res.conflicts).toEqual([
+        expect.objectContaining({
+          grimoireAction: 'toggleCodex',
+          hotkey: key
+        })
+      ])
+      expect(res.errors.some((e) => e.includes(key) && e.includes('Exiled Exchange 2'))).toBe(true)
+    }
+
+    // Also catches case/alias variants and merges with custom EE2 config without duplicating entries
+    const partialEe2: Ee2ConfigSummary = {
+      configPath: 'C:/fake/config.json',
+      priceCheckHotkeys: ['Ctrl+D'],
+      hotkeys: ['Ctrl+D', 'F8'],
+      restoreClipboard: false,
+      mapStats: [],
+      loadedAt: 2000
+    }
+    const merged = findAllEe2Conflicts(
+      {
+        toggleCodex: 'control+d',
+        toggleHud: 'f8',
+        openSearch: 'shift+spacebar',
+        togglePeek: 'f5'
+      },
+      partialEe2
+    )
+    expect(merged).toHaveLength(4)
+    expect(merged.map((c) => `${c.grimoireAction}:${c.hotkey}`)).toEqual([
+      'toggleCodex:Ctrl+D',
+      'toggleHud:F8',
+      'openSearch:Shift+Space',
+      'togglePeek:F5'
+    ])
   })
 })
 
@@ -476,5 +614,92 @@ describe('recomputeCharacterFromEquipped', () => {
     expect(updated.attributes).toEqual({ str: 10, dex: 18, int: 40 })
     expect(updated.spirit).toEqual({ total: 145, reserved: 60 })
     expect(updated.updatedAt).toBeTypeOf('number')
+  })
+})
+
+describe('computePassiveCompanionSteps', () => {
+  const playableIds = Array.from({ length: 12 }, (_, idx) => idx + 1)
+  const tree: PassiveTreeViewModel = {
+    nodes: [
+      { id: 1000, name: 'Sorceress', kind: 'classStart', x: 0, y: 0, taken: true, stats: [] },
+      ...playableIds.map((id, idx) => ({
+        id,
+        name: idx === 5 ? 'Arcane Surge' : idx === 10 ? 'Eldritch Battery' : `Small ${id}`,
+        kind: (idx === 5 ? 'notable' : idx === 10 ? 'keystone' : 'small') as PassiveTreeViewModel['nodes'][number]['kind'],
+        x: idx * 10,
+        y: 0,
+        taken: true,
+        order: id,
+        stats: [`+10% stat ${id}`]
+      }))
+    ],
+    edges: [],
+    bounds: { minX: 0, maxX: 120, minY: 0, maxY: 10 },
+    steps: [],
+    activeStepIndex: 0,
+    allocatedIds: [1000, ...playableIds],
+    allocationOrder: [1000, ...playableIds],
+    weaponSet1Ids: [],
+    weaponSet2Ids: [],
+    totalPoints: 12,
+    ascendancyPoints: 0,
+    attributeTotals: { str: 0, dex: 0, int: 60 }
+  }
+
+  it('starts at Step 1 for level 1 and tracks next notable and keystone', () => {
+    const res = computePassiveCompanionSteps(tree, 1)
+    expect(res.offset).toBe(0)
+    expect(res.passiveNextSteps).toHaveLength(10)
+    expect(res.passiveNextSteps[0].id).toBe(1)
+    expect(res.passiveNextSteps[9].id).toBe(10)
+    expect(res.nextNotable).toEqual({
+      id: 6,
+      name: 'Arcane Surge',
+      stepsAway: 6,
+      stats: ['+10% stat 6']
+    })
+    expect(res.nextKeystone).toEqual({
+      id: 11,
+      name: 'Eldritch Battery',
+      stepsAway: 11,
+      stats: ['+10% stat 11']
+    })
+  })
+
+  it('advances smoothly mid-tree without skipping or repeating steps', () => {
+    const res = computePassiveCompanionSteps(tree, 5)
+    expect(res.offset).toBe(4)
+    expect(res.passiveNextSteps.map((n) => n.id)).toEqual([5, 6, 7, 8, 9, 10, 11, 12])
+    expect(res.nextNotable?.stepsAway).toBe(2)
+    expect(res.nextKeystone?.stepsAway).toBe(7)
+  })
+
+  it('clamps at the end of the tree instead of wrapping back to Step 1 once level exceeds passive count', () => {
+    const exact = computePassiveCompanionSteps(tree, 13)
+    expect(exact.offset).toBe(12)
+    expect(exact.passiveNextSteps).toEqual([])
+    expect(exact.nextNotable).toBeUndefined()
+    expect(exact.nextKeystone).toBeUndefined()
+
+    const beyond = computePassiveCompanionSteps(tree, 95)
+    expect(beyond.offset).toBe(12)
+    expect(beyond.passiveNextSteps).toEqual([])
+    expect(beyond.nextNotable).toBeUndefined()
+    expect(beyond.nextKeystone).toBeUndefined()
+  })
+})
+
+describe('applyHudIgnoreMouseEvents', () => {
+  it('passes { forward: false } when ignoring and omits the 2nd arg (never explicit undefined) when interactive', () => {
+    const setIgnoreMouseEvents = vi.fn()
+    const fakeWin = { setIgnoreMouseEvents }
+
+    applyHudIgnoreMouseEvents(fakeWin, true)
+    expect(setIgnoreMouseEvents).toHaveBeenNthCalledWith(1, true, { forward: false })
+    expect(setIgnoreMouseEvents.mock.calls[0]).toHaveLength(2)
+
+    applyHudIgnoreMouseEvents(fakeWin, false)
+    expect(setIgnoreMouseEvents).toHaveBeenNthCalledWith(2, false)
+    expect(setIgnoreMouseEvents.mock.calls[1]).toHaveLength(1)
   })
 })

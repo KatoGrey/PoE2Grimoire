@@ -59,10 +59,10 @@ import { diffVariants } from './build/diff'
 import { buildPassiveTreeView } from './build/passive-tree'
 import { buildPoe2Sheet, detectDuplicateSupports, selectSkillStepForLevel } from './build/sheet'
 import { ClipboardWatcher, type ClipboardEntryEvent } from './ee2/clipboard-watch'
-import { defaultEe2ConfigPath, findHotkeyConflicts, readEe2Config } from './ee2/config-reader'
+import { defaultEe2ConfigPath, readEe2Config } from './ee2/config-reader'
 import { GameWatcher, type WatchStatus } from './game-watch'
 import { GAME_DATA_KINDS, GameDataStore } from './gamedata/store'
-import { HotkeyManager } from './hotkeys'
+import { HotkeyManager, findAllEe2Conflicts } from './hotkeys'
 import { Library, type RemovedLibraryItem } from './library'
 import { PanelCompanionWatcher } from './live/panel-companion'
 import { attachPlannerToGuide } from './maxroll/capture'
@@ -171,6 +171,77 @@ export function recomputeCharacterFromEquipped(char: Character): Character {
     resistances: { fire, cold, lightning, chaos },
     attributes: { str, dex, int },
     updatedAt: Date.now()
+  }
+}
+
+export interface PassiveCompanionProgress {
+  offset: number
+  passiveNextSteps: NonNullable<CompanionState['passiveNextSteps']>
+  nextNotable?: CompanionState['nextNotable']
+  nextKeystone?: CompanionState['nextKeystone']
+}
+
+/**
+ * Compute the next up-to-`windowSize` playable passive steps plus next Notable/Keystone for
+ * the Live Passive Companion. Clamps `offset` at `orderedPlayable.length` so completed trees
+ * return empty steps instead of wrapping back to Step 1.
+ */
+export function computePassiveCompanionSteps(
+  tree: PassiveTreeViewModel,
+  characterLevel: number,
+  windowSize = 10
+): PassiveCompanionProgress {
+  const nodeMap = new Map(tree.nodes.map((n) => [n.id, n]))
+  const orderedPlayable = tree.allocationOrder
+    .map((id, idx) => {
+      const node = nodeMap.get(id)
+      if (!node) return null
+      if (node.kind === 'classStart' || node.kind === 'ascendancyStart') return null
+      return { node, order: node.order ?? idx + 1 }
+    })
+    .filter((x): x is { node: PassiveTreeViewModel['nodes'][number]; order: number } => x !== null)
+
+  const level = Number.isFinite(characterLevel) ? Math.trunc(characterLevel) : 1
+  const offset = Math.min(orderedPlayable.length, Math.max(0, level - 1))
+  const slice = orderedPlayable.slice(offset, offset + Math.max(0, windowSize))
+  const passiveNextSteps = slice.map(({ node, order }) => ({
+    id: node.id,
+    name: node.name,
+    kind: node.kind,
+    stats: node.stats,
+    order,
+    ...(node.attributeChoice ? { attributeChoice: node.attributeChoice } : {}),
+    ...(node.weaponSet ? { weaponSet: node.weaponSet } : {})
+  }))
+
+  let nextNotable: CompanionState['nextNotable']
+  let nextKeystone: CompanionState['nextKeystone']
+  for (let i = offset; i < orderedPlayable.length; i++) {
+    const { node } = orderedPlayable[i]
+    if (!nextNotable && node.kind === 'notable') {
+      nextNotable = {
+        id: node.id,
+        name: node.name,
+        stepsAway: i - offset + 1,
+        stats: node.stats
+      }
+    }
+    if (!nextKeystone && node.kind === 'keystone') {
+      nextKeystone = {
+        id: node.id,
+        name: node.name,
+        stepsAway: i - offset + 1,
+        stats: node.stats
+      }
+    }
+    if (nextNotable && nextKeystone) break
+  }
+
+  return {
+    offset,
+    passiveNextSteps,
+    ...(nextNotable ? { nextNotable } : {}),
+    ...(nextKeystone ? { nextKeystone } : {})
   }
 }
 
@@ -517,10 +588,7 @@ export class PoE2GrimoireApp {
 
   private updateHotkeys(): void {
     if (!this.hotkeys || isTest() || isShots()) {
-      const conflicts = findHotkeyConflicts(
-        this.settings.hotkeys as unknown as Record<string, string>,
-        this.ee2Status.config
-      )
+      const conflicts = findAllEe2Conflicts(this.settings.hotkeys, this.ee2Status.config)
       this.ee2Status = { ...this.ee2Status, conflicts }
       return
     }
@@ -544,10 +612,7 @@ export class PoE2GrimoireApp {
 
   syncEe2Config(): Ee2Status {
     const cfg = this.settings.ee2.enabled ? readEe2Config(this.settings.ee2.customConfigPath) : null
-    const conflicts = findHotkeyConflicts(
-      this.settings.hotkeys as unknown as Record<string, string>,
-      cfg
-    )
+    const conflicts = findAllEe2Conflicts(this.settings.hotkeys, cfg)
     this.ee2Status = {
       ...this.ee2Status,
       detected: cfg !== null,
@@ -756,49 +821,10 @@ export class PoE2GrimoireApp {
 
     const tree = this.passiveTree(entry.key, sheet.variantIndex)
     if (tree && tree.allocationOrder.length > 0) {
-      const nodeMap = new Map(tree.nodes.map((n) => [n.id, n]))
-      const orderedPlayable = tree.allocationOrder
-        .map((id, idx) => {
-          const node = nodeMap.get(id)
-          if (!node) return null
-          if (node.kind === 'classStart' || node.kind === 'ascendancyStart') return null
-          return { node, order: node.order ?? idx + 1 }
-        })
-        .filter((x): x is { node: PassiveTreeViewModel['nodes'][number]; order: number } => x !== null)
-
-      const offset =
-        char.level > 1 && char.level - 1 < orderedPlayable.length ? char.level - 1 : 0
-      const slice = orderedPlayable.slice(offset, offset + 10)
-      state.passiveNextSteps = slice.map(({ node, order }) => ({
-        id: node.id,
-        name: node.name,
-        kind: node.kind,
-        stats: node.stats,
-        order,
-        ...(node.attributeChoice ? { attributeChoice: node.attributeChoice } : {}),
-        ...(node.weaponSet ? { weaponSet: node.weaponSet } : {})
-      }))
-
-      for (let i = offset; i < orderedPlayable.length; i++) {
-        const { node } = orderedPlayable[i]
-        if (!state.nextNotable && node.kind === 'notable') {
-          state.nextNotable = {
-            id: node.id,
-            name: node.name,
-            stepsAway: i - offset + 1,
-            stats: node.stats
-          }
-        }
-        if (!state.nextKeystone && node.kind === 'keystone') {
-          state.nextKeystone = {
-            id: node.id,
-            name: node.name,
-            stepsAway: i - offset + 1,
-            stats: node.stats
-          }
-        }
-        if (state.nextNotable && state.nextKeystone) break
-      }
+      const progress = computePassiveCompanionSteps(tree, char.level)
+      state.passiveNextSteps = progress.passiveNextSteps
+      if (progress.nextNotable) state.nextNotable = progress.nextNotable
+      if (progress.nextKeystone) state.nextKeystone = progress.nextKeystone
     }
 
     void doc

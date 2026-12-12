@@ -52,6 +52,19 @@ function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
   }
 }
 
+function mergePreservingProfile(prev: GuideDoc | undefined, doc: GuideDoc): GuideDoc {
+  // Never downgrade a profile-bearing guide with one that lost its planner profile.
+  if (prev && prev.profile && !doc.profile) {
+    return {
+      ...doc,
+      profile: prev.profile,
+      plannerId: prev.plannerId ?? doc.plannerId,
+      defaultVariant: prev.defaultVariant ?? doc.defaultVariant
+    }
+  }
+  return doc
+}
+
 /** Saved Path of Exile 2 build guides plus captured GuideDocs persisted under the user data folder. */
 export class Library {
   private readonly dir: string
@@ -123,55 +136,47 @@ export class Library {
   /** Remember a freshly captured guide. Updates the saved copy if already in the library. */
   capture(doc: GuideDoc): { added: boolean; updated: boolean } {
     if (this.has(doc.key)) {
-      const prev = this.doc(doc.key)
-      // Never downgrade a profile-bearing capture with one that lost its planner profile.
-      const merged: GuideDoc =
-        prev && prev.profile && !doc.profile
-          ? { ...doc, profile: prev.profile, plannerId: prev.plannerId, defaultVariant: prev.defaultVariant }
-          : doc
-      this.docs.set(doc.key, merged)
-      writeJson(this.fileFor(doc.key), merged)
-      this.store.update((list) => list.map((e) => (e.key === doc.key ? this.refreshEntry(e, merged) : e)))
+      const merged = mergePreservingProfile(this.doc(doc.key), doc)
+      this.docs.set(merged.key, merged)
+      writeJson(this.fileFor(merged.key), merged)
+      this.store.update((list) => list.map((e) => (e.key === merged.key ? this.refreshEntry(e, merged) : e)))
       return { added: false, updated: true }
     }
-    const prevSeen = this.seen.get(doc.key)
-    const mergedSeen: GuideDoc =
-      prevSeen && prevSeen.profile && !doc.profile
-        ? { ...doc, profile: prevSeen.profile, plannerId: prevSeen.plannerId, defaultVariant: prevSeen.defaultVariant }
-        : doc
-    this.seen.set(doc.key, mergedSeen)
+    const mergedSeen = mergePreservingProfile(this.seen.get(doc.key), doc)
+    this.seen.set(mergedSeen.key, mergedSeen)
     return { added: false, updated: false }
   }
 
   /** Add a captured or imported guide to the library (or refresh it if already present). */
   add(doc: GuideDoc): LibraryEntry {
-    this.docs.set(doc.key, doc)
-    this.seen.delete(doc.key)
-    writeJson(this.fileFor(doc.key), doc)
+    const merged = mergePreservingProfile(this.doc(doc.key), doc)
+    this.docs.set(merged.key, merged)
+    this.seen.delete(merged.key)
+    writeJson(this.fileFor(merged.key), merged)
 
-    const existing = this.entry(doc.key)
+    const existing = this.entry(merged.key)
     if (existing) {
-      const next = this.refreshEntry(existing, doc)
-      this.store.update((list) => list.map((e) => (e.key === doc.key ? next : e)))
+      const next = this.refreshEntry(existing, merged)
+      this.store.update((list) => list.map((e) => (e.key === merged.key ? next : e)))
       return next
     }
 
     const base: LibraryEntry = {
-      key: doc.key,
-      title: doc.title,
+      key: merged.key,
+      title: merged.title,
       tags: [],
-      url: doc.url,
+      url: merged.url,
       hasBuild: false,
       variants: [],
-      variant: doc.defaultVariant ?? 0,
+      variant: merged.defaultVariant ?? 0,
       checkedGear: {},
       checkedGems: {},
       checkedQuests: {},
       notes: '',
       addedAt: Date.now(),
-      capturedAt: doc.capturedAt
+      capturedAt: merged.capturedAt
     }
-    const entry = this.refreshEntry(base, doc)
+    const entry = this.refreshEntry(base, merged)
     this.store.update((list) => [entry, ...list])
     return entry
   }
