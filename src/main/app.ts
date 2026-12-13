@@ -64,6 +64,8 @@ import { LAYOUT_PRESETS, fitLayout } from '@shared/layout'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
 import {validManualStep} from '@shared/skill-selection'
 import {pinnedBuildSheets,upsertPin} from '@shared/hud-pins'
+import { practiceHint } from './live/field-samples'
+import { huntPriorities } from '@shared/hunt'
 import {canEquip} from '@shared/gear-comparison'
 import {leftPlaySession,shouldShowHud} from '@shared/overlay-control'
 import { PEEK_VK, peekWindowState } from '@shared/peek'
@@ -121,7 +123,7 @@ import { adviseForGem } from './poe2/gem-advisor'
 import { evaluateItemVerdict } from './poe2/item-verdict'
 import { parseManualCheck } from './poe2/manual-check'
 import { checkWaystoneDanger } from './poe2/waystone-check'
-import { cycleHoverInlay, normalizeSettings, patchSettings } from './settings'
+import { cycleHoverInlay, normalizeSettings, patchHunt, patchSettings } from './settings'
 import { JsonStore } from './store'
 import { createTray, type TrayHandle } from './tray'
 import { AppUpdater } from './updater'
@@ -706,7 +708,8 @@ export class PoE2GrimoireApp {
       build: () => {
         const state = this.buildCompanionState()
         const ctx = this.currentBuildContext()
-        if (!ctx) return { state, gear: [] }
+        const canCopy = this.settings.ee2.watchClipboard && this.settings.ee2.showItemVerdicts
+        if (!ctx) return { state, gear: [], canCopy, equipped: this.characterStore.value.equipped }
         const { entry, sheet } = ctx
         const char = this.characterStore.value
         const tree = this.passiveTree(entry.key, sheet.variantIndex)
@@ -723,6 +726,9 @@ export class PoE2GrimoireApp {
         return {
           state,
           gear: sheet.gear,
+          canCopy,
+          equipped: char.equipped,
+          goals: slot => huntPriorities(this.settings, entry.key, sheet.variantIndex, slot, sheet.plannerId),
           sheet,
           tree,
           markerOrder: state.passivePosition?.order ?? 0,
@@ -1025,7 +1031,10 @@ export class PoE2GrimoireApp {
     const options = this.settings.ee2
     const lookup = this.gamedata.lookup()
     if (item.kind === 'equipment' && options.showItemVerdicts) {
-      const verdict = evaluateItemVerdict(item, ctx?.sheet, { character: char, equipped: char.equipped })
+      const verdict = evaluateItemVerdict(item, ctx?.sheet, {
+        character: char, equipped: char.equipped,
+        goals: ctx?.sheet.key ? slot => huntPriorities(this.settings, ctx.sheet.key, ctx.sheet.variantIndex, slot, ctx.sheet.plannerId) : undefined
+      })
       return { ...base, kind: 'equipment', icon: lookup.itemBase(item.baseType)?.icon, verdict }
     }
     if (ctx && item.kind === 'waystone' && options.showWaystoneDanger) {
@@ -2569,6 +2578,10 @@ export class PoE2GrimoireApp {
       this.hovered = Boolean(hovered)
     })
 
+    this.handle('inlay:practice', scene => {
+      const name = scene === 'weapon' ? 'Greatsword' : 'Torn Gloves'
+      return practiceHint(scene, !!this.settings.geForceNow, this.gamedata.lookup().itemBase(name).icon)
+    })
     let sampling = false
     this.handle('inlay:sample', async mode=>{
       const started=Date.now()
@@ -2592,6 +2605,13 @@ export class PoE2GrimoireApp {
       }))
       if (this.activeBubble) this.dismissBubble()
       this.configureInlays()
+      this.pushState()
+    })
+
+    this.handle('hunt:set', patch => {
+      this.settingsStore.set(patchHunt(this.settings, patch))
+      this.inlays?.clear()
+      if (this.activeBubble?.source === 'hover') this.dismissBubble()
       this.pushState()
     })
 

@@ -3,6 +3,7 @@ import type { BubblePayload, Poe2GearItem } from '@shared/poe2-types'
 import {
   checkDetails,
   filterChecks,
+  bestGoalMatch,
   gearPlan,
   listingSummary,
   loadTargets,
@@ -305,4 +306,24 @@ it('retains canonical league-specific links and discards structurally invalid ta
       ])
     )
   ).toEqual([{ ...draft, url: 'https://www.pathofexile.com/trade2/search/poe2/One/abc' }])
+})
+
+it('finds a complete goal hit on the other ring without combining two incomplete slots', () => {
+  if (gear.kind !== 'equipment') throw Error('Expected gear')
+  const { item, ...verdict } = gear.verdict
+  const life = { label: 'Maximum life', min: 70, value: 82, met: true }
+  const cold = { label: 'Cold resistance', min: 20, value: 15, met: false }
+  const first = { scored: false, rows: [], priorities: [], goals: [life, cold] }
+  const second = { ...first, goals: [{ ...cold, min: 10, met: true }] }
+  const buildCheck = (copy: typeof second): BubblePayload => ({
+    ...gear, kind: 'equipment', verdict: {
+      ...verdict, item, ...{ comparison: first, alternatives: [{ ...verdict, slot: 'Ring2', comparison: copy }] }
+    }
+  })
+  const other = buildCheck(second)
+  const partial = buildCheck({ ...second, goals: [...second.goals, { ...life, value: 62, met: false }] })
+  expect(bestGoalMatch(other)).toEqual({ slot: 'Ring2', hits: 1, total: 1 })
+  expect(filterChecks([gear, other, partial], '', 'allGoals')).toEqual([other])
+  expect(filterChecks([gear, other, partial], 'ruby', 'anyGoal')).toEqual([other, partial])
+  expect(filterChecks([gear, other, partial], 'diamond', 'anyGoal')).toEqual([])
 })

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { setSlotGoals, type HuntPatch } from '@shared/hunt'
 import { PLANNER_CLASSES } from '@shared/classes'
 import type { InvokeName, Invokes, Poe2Bridge, Pushes } from '@shared/ipc'
 import type { Poe2Attribute, Poe2BuildSheet, Poe2Rarity } from '@shared/poe2-types'
@@ -126,6 +127,11 @@ function createFallbackBridge(): Poe2Bridge {
         emit('state', state)
       } else if (name === 'ui:buildSubTab') {
         state = { ...state, buildSubTab: args[0] as AppState['buildSubTab'] }
+        emit('state', state)
+      } else if (name === 'hunt:set') {
+        const patch = args[0] as HuntPatch
+        const hunt = setSlotGoals(state.settings, patch, patch.goals)
+        state = { ...state, settings: { ...state.settings, hunt } }
         emit('state', state)
       } else if (name === 'settings:patch') {
         const patch = args[0] as Partial<AppState['settings']>

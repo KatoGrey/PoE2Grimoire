@@ -1,4 +1,6 @@
-import {useState} from 'react'
+import {useEffect, useState} from 'react'
+import type { InlayHint } from '@shared/poe2-types'
+import { FieldCard } from './FieldCard'
 import { streamChecklist, type PreferredSide } from '@shared/inspection'
 import type { AppState, Settings } from '@shared/types'
 import { poe2 } from '@r/lib/bridge'
@@ -10,6 +12,30 @@ const messages = {
   partial:'One label recognized. Try larger game text.',
   failed:'Neither label recognized. Check English OCR.',
   unavailable:'Reader unavailable. Check English OCR and restart Grimoire.'
+}
+
+function Practice({ stream }: { stream: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [scene, setScene] = useState<'gloves' | 'weapon' | 'partial'>('gloves')
+  const [hint, setHint] = useState<InlayHint | null>()
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    setHint(undefined)
+    void poe2.invoke('inlay:practice', scene).then(result => { if (live) setHint(result) })
+      .catch(() => { if (live) setHint(null) })
+    return () => { live = false }
+  }, [open, scene, stream])
+  return <details className="field-practice" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Preview Smart Hover</summary>
+    <div className="ex-options" role="group" aria-label="Practice item">
+      {(['gloves', 'weapon', 'partial'] as const).map((id,i) =>
+        <button key={id} type="button" onClick={() => setScene(id)}
+          aria-pressed={id === scene}>{['Gloves', 'Weapon', 'Partial read'][i]}</button>)}
+    </div>
+    {hint ? <FieldCard hint={hint}/> : <p>{hint === null ? 'Preview unavailable' : 'Loading preview…'}</p>}
+    <p>Sample gear and goals. No screen capture. Set your own targets in Build → Gear → Personal goals.</p>
+  </details>
 }
 
 export function Calibration({state,patch}:{state:AppState;patch:(v:Partial<Settings>)=>void}) {
@@ -63,6 +89,7 @@ export function Calibration({state,patch}:{state:AppState;patch:(v:Partial<Setti
         'Last '+(last.stream?'stream':'game')+' scan · '+last.message+' · '+last.elapsed+' ms · '+new Date(last.at).toLocaleTimeString() :
         'No manual scan recorded for this client yet.'}</span>
     </div>
+    <Practice stream={mode !== 'local'}/>
     <div className="read-steps">
       <b>Check text recognition</b>
       <small>Tests two generated labels locally. No desktop capture or connection to the game.</small>

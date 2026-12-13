@@ -71,6 +71,7 @@ export interface Invokes {
   'checks:clear': ()=>void
   'checks:paste': (text:string,league:string)=>{ok:true;id:string}|{ok:false;error:string}
   'checks:exchange':(id:string)=>void
+  'inlay:practice': (scene: 'gloves' | 'weapon' | 'partial') => import('./poe2-types').InlayHint
   'inlay:sample': (mode: 'viewport'|'1080'|'1440')=>{result:'ready'|'partial'|'failed'|'unavailable'; elapsed:number}
   'checks:craft': (id:string)=>void
   'checks:open': (id:string)=>void
@@ -113,6 +114,7 @@ export interface Invokes {
   'ui:getBounds': () => Rect
   'ui:hover': (hovered: boolean) => void
 
+  'hunt:set': (patch: import('./hunt').HuntPatch) => void
   'settings:patch': (patch: Partial<Settings>) => Settings
   'layout:apply': (preset: Settings['layoutPreset']) => Settings
 

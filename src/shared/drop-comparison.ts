@@ -1,4 +1,4 @@
-import { measureGear } from '../main/poe2/gear-measures'
+import { completeMeasures, completeProperties } from './gear-measures'
 import { copiedItem } from './comparables'
 import type { GearChange } from './gear-comparison'
 import { GEAR_SLOT_KEYS, type BubblePayload, type GearSlotKey, type ParsedEquipment } from './poe2-types'
@@ -22,77 +22,13 @@ function modifiers(item: ParsedEquipment): Modifier[] {
 
 const lineKey = ({ source, text }: Modifier) => source + ' ' + text.trim().replace(/\s+/g, ' ').toLowerCase()
 
-// A paste can include a second, unreadable roll for a stat already measured.
-// Use the shared matcher to identify affected keys only. Never add the placeholder to a total.
-function completeMeasures(item: ParsedEquipment) {
-  const values = measureGear(item)
-  const unread = values.mods.flatMap(line => {
-    const roll = /^([+#?\d-][^%\s]*)(%?\s+.+)$/.exec(line)
-    return roll && !/^[+-]?\d+(?:\.\d+)?$/.test(roll[1]) ? ['0' + roll[2]] : []
-  })
-  if (!unread.length) return values
-  const affected = measureGear({ ...item, spirit: undefined }, unread)
-  for (const key of ['life', 'mana', 'spirit', 'movement', 'attack', 'cast', 'spell'] as const) {
-    if (affected[key] !== undefined) delete values[key]
-  }
-  for (const group of ['attr', 'res', 'maxRes'] as const) {
-    for (const key of Object.keys(affected[group])) Reflect.deleteProperty(values[group], key)
-  }
-  for (const key of affected.levels.keys()) values.levels.delete(key)
-  return values
-}
-
-// The clipboard parser defaults omitted socket and damage properties to zero
-// and sums any readable ranges. Check the original properties for completeness.
-function properties(item: ParsedEquipment) {
-  const weapon = item.weaponDps
-  let sockets: number | undefined = item.sockets || undefined
-  let aps = weapon?.aps
-  let nonzero = false
-  const seen = new Set<string>()
-  const unread = new Set<string>()
-  for (const raw of item.raw.split(/\r\n?|\n/)) {
-    const line = raw.trim().toLowerCase().replace(/\s*\((?:augmented|fire|cold|lightning|physical|chaos)\)/g, '')
-    if (line.startsWith('sockets:')) {
-      sockets = /^sockets:\s*(?:\d+|[srgbwao](?:[-\s]+[srgbwao])*)$/.test(line) ? item.sockets : undefined
-      continue
-    }
-    if (line.startsWith('attacks per second:')) {
-      const rate = /^attacks per second:\s*(\d+(?:\.\d+)?)$/.exec(line)
-      aps = rate && Number.isFinite(+rate[1]) && +rate[1] > 0 ? +rate[1] : undefined
-      continue
-    }
-    const damage = /^(physical|chaos|elemental|fire|cold|lightning) damage:\s*(.*)$/.exec(line)
-    if (!damage) continue
-    const kind = ['fire', 'cold', 'lightning'].includes(damage[1]) ? 'elemental' : damage[1]
-    seen.add(kind)
-    for (const range of damage[2].split(',')) {
-      const pair = /^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/.exec(range.trim())
-      if (!pair || !Number.isFinite(+pair[2]) || +pair[1] > +pair[2]) unread.add(kind)
-      else if (+pair[2] > 0) nonzero = true
-    }
-  }
-  // The parser omits weaponDps when all readable ranges are zero. Check unread
-  // ranges per component below, and across all components for the total.
-  const zero = aps && seen.size && !nonzero ? 0 : undefined
-  const component = (key: 'physical' | 'elemental' | 'chaos') => {
-    if (!aps || unread.has(key)) return
-    return seen.has(key) ? weapon?.[key] ?? zero : weapon?.[key] || undefined
-  }
-  return {
-    sockets, aps, critChance: weapon?.critChance,
-    total: aps && !unread.size ? weapon?.total ?? zero : undefined,
-    physical: component('physical'), elemental: component('elemental'), chaos: component('chaos')
-  }
-}
-
 function dropFor(check: BubblePayload) {
   if (check.source === 'hover') return
   const item = copiedItem(check)
   if (item?.kind !== 'equipment' || item.unidentified || !item.slotCandidates.length) return
   const { id, source, at } = check
   const icon = check.kind === 'inlay' ? check.hint.icon : check.icon
-  return { id, source, at, item, icon, lines: modifiers(item), league: check.price?.league, properties: properties(item) }
+  return { id, source, at, item, icon, lines: modifiers(item), league: check.price?.league, properties: completeProperties(item) }
 }
 
 type Drop = NonNullable<ReturnType<typeof dropFor>>

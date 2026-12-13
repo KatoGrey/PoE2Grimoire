@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { canPlanCraft, inspectGear, largestChanges } from '@r/lib/inspection'
 import { GEAR_SLOT_KEYS, GEAR_SLOT_LABELS, type GearSlotKey, type ItemVerdict } from '@shared/poe2-types'
 import { verdictForSlot, type GearChange, type GearPriority } from '@shared/gear-comparison'
+import { GoalMeters } from '@r/components/FieldCard'
 import '../styles/gear-comparison.css'
 import '../styles/inspection.css'
 
@@ -215,6 +216,7 @@ export function GearComparison({ verdict, slot, onSlotChange, children }: GearCo
         </div>
       )}
       <Overview current={current} view={view} />
+      <GoalMeters goals={current.comparison?.goals}/>
       {children}
       <Stats key={current.slot} current={current} compare={view.saved} />
       <Why current={current} view={view} />

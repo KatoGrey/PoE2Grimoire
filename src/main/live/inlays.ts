@@ -17,7 +17,6 @@ import {
   buildHints,
   nearestTitle,
   readableTitle,
-  gearTip,
   inside,
   tooltipBounds,
   tooltipStack,
@@ -27,18 +26,20 @@ import {
 } from './hover'
 import {
   buildOcrUncutGemHint,
-  collectTooltipBodyLines,
-  evaluateOcrGearMods,
   matchOcrPassiveNode,
   parseOcrUncutGem,
   parseOcrWaystone,
   type PassiveRouteProgress
 } from './ocr-intelligence'
+import { gearHint, magicBase, type GearContext } from './field-read'
 import { HoverReader } from './reader'
 
 export interface InlayBuildContext {
   state: CompanionState
   gear: Poe2GearItem[]
+  goals?: GearContext['goals']
+  equipped?: GearContext['equipped']
+  canCopy?: boolean
   sheet?: Poe2BuildSheet
   tree?: PassiveTreeViewModel | null
   markerOrder?: number
@@ -124,7 +125,7 @@ export class Inlays {
     return this.advice
   }
 
-  private classify(key: string) {
+  private classify(key: string, fresh = false) {
     const base = this.bases.get(key)
     if (this.options?.prices) {
       const price = this.prices.get(key)
@@ -133,7 +134,7 @@ export class Inlays {
     }
     if (!this.options?.guide) return
     const { hints, ctx, treeKeys } = this.buildAdvice()
-    if (base?.itemClass && !base.type && (hints.has(key) || slotTarget(base, ctx.gear))) return 'base'
+    if (base?.itemClass && !base.type && (fresh || hints.has(key) || slotTarget(base, ctx.gear))) return 'base'
     if (hints.has(key) || treeKeys.has(key)) return 'other'
   }
 
@@ -285,9 +286,9 @@ export class Inlays {
     stack?: number
   ) {
     this.matched = true
-    const readQuality = this.cachedLabel ? 'Cached label · Re-scan for rolls' :
-      lines.length > 1 ? 'OCR · Verify visible rolls' : 'OCR · Name only'
-    hint = {...hint,readQuality}
+    if (!hint.field) {
+      hint = { ...hint, readQuality: this.cachedLabel ? 'Cached name · Shift+F8 to read again' : 'Screen read · OCR' }
+    }
     const current = this.port.current()
     if (
       current?.kind === 'inlay' &&
@@ -297,6 +298,8 @@ export class Inlays {
       current.hint.detail === hint.detail &&
       current.hint.readQuality === hint.readQuality &&
       current.hint.tone === hint.tone &&
+      JSON.stringify(current.hint.field) === JSON.stringify(hint.field) &&
+      JSON.stringify(current.hint.links) === JSON.stringify(hint.links) &&
       (current.price?.status !== 'quoted' || current.price.stack === stack)
     )
       return
@@ -320,10 +323,18 @@ export class Inlays {
       )
 
     const advice = this.options.guide ? this.buildAdvice() : undefined
+    const candidates = lines.filter(l => readableTitle(area, l)).map(line => {
+      if (!advice || cached || this.classify(marketKey(line.text), true)) return line
+      const text = magicBase(line, lines, candidate => {
+        const entry = this.bases.get(marketKey(candidate))
+        return !!entry?.itemClass && !entry.type
+      })
+      return text ? { ...line, text } : line
+    })
     const match = nearestTitle(
       cursor,
-      lines.filter((l) => readableTitle(area, l)),
-      (key) => this.classify(key)
+      candidates,
+      (key) => this.classify(key, !cached)
     )
     const matchDist = match ? Math.sqrt(match.distance) : Infinity
 
@@ -386,7 +397,6 @@ export class Inlays {
     if (!cached && advice?.ctx.tree && hint?.caption.startsWith('Passive tree ·')) {
       hint = undefined
     }
-    let matchedTarget: Poe2GearItem | undefined
 
     if (!hint && type) {
       hint = {
@@ -394,39 +404,11 @@ export class Inlays {
         caption: type.startsWith('Unique') ? 'Unique · market range' : 'Currency · per item',
         icon: base?.icon ?? price?.icon
       }
-    } else if (!hint && base?.itemClass && advice) {
-      matchedTarget = slotTarget(base, advice.ctx.gear)
-      if (matchedTarget) {
-        const priorities = [...matchedTarget.priority.required, ...matchedTarget.priority.optional]
-          .slice(0, 3)
-          .map((x) => x.label)
-          .join(' · ')
-        hint = {
-          name: base.name,
-          icon: base.icon,
-          caption: matchedTarget.slotLabel + ' · Aim for ' + matchedTarget.name,
-          detail: matchedTarget.notes || priorities || gearTip(this.port.cloud())
-        }
-      }
-    } else if (hint && base?.itemClass && !type && advice) {
-      matchedTarget =
-        advice.ctx.gear.find(
-          (g) => marketKey(g.name) === key || (g.baseType && marketKey(g.baseType) === key)
-        ) ?? slotTarget(base, advice.ctx.gear)
-    }
-
-    // 2. Rare/Magic Equipment OCR mod priority matching
-    if (hint && base?.itemClass && !type && matchedTarget) {
-      const bodyTexts = collectTooltipBodyLines(title, lines).map((l) => l.text)
-      const evalRes = evaluateOcrGearMods(base.name, matchedTarget, bodyTexts)
-      if (evalRes) {
-        const detail = matchedTarget.notes ? `${matchedTarget.notes} · ${evalRes.summary}` : evalRes.summary
-        hint = {
-          ...hint,
-          detail,
-          ...(evalRes.tone ? { tone: evalRes.tone } : {})
-        }
-      }
+    } else if (base?.itemClass && !base.type && !type && advice && !advice.gemKeys.has(key)) {
+      hint = gearHint(base, title, lines, {
+        gear: advice.ctx.gear, equipped: advice.ctx.equipped,
+        goals: advice.ctx.goals, canCopy: advice.ctx.canCopy, cached, cloud: this.port.cloud()
+      }) ?? hint
     }
 
     if (!hint) {

@@ -15,10 +15,11 @@ import { useRates } from '@r/lib/quotes'
 import { priceLeague, showStreamPrices, StreamPriceHelp } from './Home'
 import { formatRelativeTime, poe2, resolveOverlayBuildMeta } from '@r/lib/bridge'
 import type { AppState } from '@shared/types'
-import type { BubblePayload, GearSlotKey, Poe2BuildSheet } from '@shared/poe2-types'
+import { GEAR_SLOT_LABELS, type BubblePayload, type GearSlotKey, type Poe2BuildSheet } from '@shared/poe2-types'
 import {
   checkDetails,
   filterChecks,
+  bestGoalMatch,
   gearPlan,
   loadTargets,
   officialSearch,
@@ -36,6 +37,8 @@ const filters: [CheckFilter, string][] = [
   ['quoted', 'With price'],
   ['listed', 'With an ask'],
   ['equipment', 'Equipment'],
+  ['allGoals', 'All goals met'],
+  ['anyGoal', 'Any goal met'],
   ['Build fit', 'Build fit only'],
   ['upgrade', 'Upgrades'],
   ['craft', 'Craft'],
@@ -130,7 +133,8 @@ function JournalEntry({
 }) {
   const [expanded, setExpanded] = useState(first)
   const [started, setStarted] = useState(first)
-  const [slot, setSlot] = useState<GearSlotKey>()
+  const goal = bestGoalMatch(check)
+  const [slot, setSlot] = useState<GearSlotKey | undefined>(goal?.hits ? goal.slot : undefined)
   const league = check.price?.league || actions.league
   const current = prices && expanded && league === actions.league
   const { data } = useRates(league, current)
@@ -178,6 +182,9 @@ function JournalEntry({
           <small title={new Date(check.at).toLocaleString()}>
             {source} · {formatRelativeTime(check.at)} · {league}
           </small>
+          {goal && <small className="tr-goal" data-complete={goal.hits === goal.total}>
+            {GEAR_SLOT_LABELS[goal.slot]} · {goal.hits}/{goal.total} goals at check time
+          </small>}
         </span>
         <span className="tr-flag" data-result={badge}>
           {badge}

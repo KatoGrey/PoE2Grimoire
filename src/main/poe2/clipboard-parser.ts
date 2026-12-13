@@ -333,6 +333,28 @@ function parseSocketsCount(rawValue: string): number {
   return count
 }
 
+/** Local item DPS from the damage properties, never character or skill DPS. */
+export function weaponDamage(propState: {
+  aps?: number; physAvg: number; eleAvg: number; chaosAvg: number; critChance?: number
+}): ParsedEquipment['weaponDps'] {
+  let weaponDps: ParsedEquipment['weaponDps']
+  if (
+    propState.aps !== undefined &&
+    propState.aps > 0 &&
+    (propState.physAvg > 0 || propState.eleAvg > 0 || propState.chaosAvg > 0)
+  ) {
+    weaponDps = {
+      physical: round1(propState.physAvg * propState.aps),
+      elemental: round1(propState.eleAvg * propState.aps),
+      chaos: round1(propState.chaosAvg * propState.aps),
+      total: round1((propState.physAvg + propState.eleAvg + propState.chaosAvg) * propState.aps),
+      aps: propState.aps
+    }
+    if (propState.critChance !== undefined) weaponDps.critChance = propState.critChance
+  }
+  return weaponDps
+}
+
 function parseDamageRangesAverage(rawValue: string): number {
   let sum = 0
   const re = /(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/g
@@ -1466,21 +1488,7 @@ function parseEquipment(
     }
   }
 
-  let weaponDps: ParsedEquipment['weaponDps']
-  if (
-    propState.aps !== undefined &&
-    propState.aps > 0 &&
-    (propState.physAvg > 0 || propState.eleAvg > 0 || propState.chaosAvg > 0)
-  ) {
-    weaponDps = {
-      physical: round1(propState.physAvg * propState.aps),
-      elemental: round1(propState.eleAvg * propState.aps),
-      chaos: round1(propState.chaosAvg * propState.aps),
-      total: round1((propState.physAvg + propState.eleAvg + propState.chaosAvg) * propState.aps),
-      aps: propState.aps
-    }
-    if (propState.critChance !== undefined) weaponDps.critChance = propState.critChance
-  }
+  const weaponDps = weaponDamage(propState)
 
   const { resistances, attributes, spirit } = extractEquipmentStats(
     [...implicits, ...explicits, ...enchants, ...runes, ...fractured, ...desecrated],

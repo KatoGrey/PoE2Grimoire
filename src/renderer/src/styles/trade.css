@@ -416,3 +416,6 @@
   resize: vertical;
   min-height: 60px;
 }
+
+.trade-view .tr-goal { display: block; color: #efc47d; }
+.trade-view .tr-goal[data-complete="true"] { color: var(--verdict-good, #9be1c3); }

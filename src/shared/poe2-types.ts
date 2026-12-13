@@ -886,6 +886,7 @@ export interface PriceInfo extends Partial<import('./price').PriceDetails> {
 }
 
 export interface InlayHint {
+  field?: import('./field-read').FieldRead
   readQuality?: string
   name: string
   caption: string

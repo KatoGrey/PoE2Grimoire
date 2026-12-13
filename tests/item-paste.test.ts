@@ -96,6 +96,37 @@ it('checks a stack and its listed lot without the watcher, bubble, current copy 
   expect(app.bubble.send).not.toHaveBeenCalled()
 })
 
+it('merges goals against current settings and attaches only this planner’s goals to each check', () => {
+  const { app, handlers, history, paste } = desk(false)
+  app.settingsStore.set = (settings: unknown) => { app.settingsStore.value = settings }
+  const target = { key: 'guide:sample', variant: 0, plannerId: 'sample81' }
+  const sheet = { key: target.key, plannerId: target.plannerId, variantIndex: 0, gear: [] }
+  app.currentBuildContext = () => ({ sheet })
+  handlers['hunt:set']!({ ...target, slot: 'Boots', goals: [{ metric: 'life', min: 30 }] })
+  handlers['hunt:set']!({ ...target, slot: 'Gloves', goals: [{ metric: 'life', min: 90 }] })
+  expect(app.settingsStore.value.hunt).toHaveLength(2)
+  paste(boots)
+  const first = history()[0]
+  expect(first).toMatchObject({ kind: 'equipment', verdict: { comparison: { goals: [{ min: 30 }] } } })
+  sheet.plannerId = 'sample82'
+  paste(boots.replace('Rune March', 'Dusk Track'))
+  const second = history()[0]
+  expect(second).toMatchObject({ kind: 'equipment' })
+  if (second.kind === 'equipment') expect(second.verdict).not.toHaveProperty('comparison.goals')
+})
+
+it('keeps hover practice local, out of history, and independent from the active bubble', () => {
+  const { app, handlers, history, inspect } = desk()
+  const sample = handlers['inlay:practice']!('gloves')
+  expect(sample.field?.goals.map(g => g.value)).toEqual([22, 2])
+  expect(sample.field?.cloud).toBe(false)
+  app.settingsStore.value.geForceNow = true
+  expect(handlers['inlay:practice']!('partial').field).toMatchObject({ cloud: true, incomplete: true })
+  expect(history()).toHaveLength(0)
+  expect(app.activeBubble.id).toBe('live')
+  expect(inspect).not.toHaveBeenCalled()
+})
+
 it('uses the same gear evaluation as a copy but cannot equip the pasted result', () => {
   const { app, handlers, history, paste } = desk()
   app.currentBuildContext = () => ({ sheet: { gear: [{

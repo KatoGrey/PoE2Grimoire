@@ -19,6 +19,7 @@ export interface GearPriority {
 }
 
 export interface GearComparisonData {
+  goals?: import('./field-read').GoalCheck[]
   scored: boolean
   basis?: 'priorities' | 'unique' | 'example'
   example?: { matched: number; total: number }

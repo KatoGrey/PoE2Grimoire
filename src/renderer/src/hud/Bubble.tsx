@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { FieldCard } from '@r/components/FieldCard'
 import { GearComparison } from './GearComparison'
 import { canEquip, verdictForSlot } from '@shared/gear-comparison'
 import { copiedStack, priceName, priceTarget } from '@shared/price'
@@ -293,7 +294,8 @@ export function Bubble() {
         </button>}
       </div>
 
-      {payload.kind==='inlay' && <div className={`glance${inlayTone ? ` tone-${inlayTone}` : ''}`}>
+      {payload.kind === 'inlay' && payload.hint.field && <FieldCard hint={payload.hint}/>}
+      {payload.kind==='inlay' && !payload.hint.field && <div className={`glance${inlayTone ? ` tone-${inlayTone}` : ''}`}>
         <div className="art-heading">
           <Art icon={payload.hint.icon} name={payload.hint.name} size={39} gear={!!payload.price}/>
           <div>

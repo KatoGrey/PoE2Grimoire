@@ -16,6 +16,7 @@ import type {
   WaystoneVerdict
 } from '@shared/poe2-types'
 import { adviseForGem, type GemAdvisorOptions } from '../poe2/gem-advisor'
+import { measureLines } from './field-measures'
 import { matchesPriorityStat } from '../poe2/item-verdict'
 import { checkWaystoneDanger } from '../poe2/waystone-check'
 import { stackLabel, type Box, type Point, type TextLine } from './hover'
@@ -740,84 +741,38 @@ export function matchOcrPassiveNode(
 /* 4. Rare / Magic Gear OCR Mod Priority Matcher                       */
 /* ------------------------------------------------------------------ */
 
-const SPIRIT_HEADER_RE = /^spirit\s*:\s*(\d+)\b/i
-
 /**
  * Evaluate visible OCR tooltip modifier lines for a hovered equipment base against
  * the active build slot's required & optional priority stats.
  */
 export function evaluateOcrGearMods(
-  baseName: string,
+  _baseName: string,
   target: Poe2GearItem,
-  tooltipBodyLines: string[]
+  source: string[] | ParsedEquipment
 ): OcrGearModEvaluation | null {
-  const required = target.priority.required ?? []
-  const optional = target.priority.optional ?? []
+  const { required, optional } = target.priority
   if (required.length === 0 && optional.length === 0) return null
-
-  let headerSpirit: number | undefined
-  const modLines: string[] = []
-
-  for (const raw of tooltipBodyLines) {
-    const cleaned = cleanOcrModLine(raw)
-    if (cleaned.length < 3) continue
-
-    // Parse Sceptre/base Spirit header (e.g. "Spirit: 100") before filtering metadata.
-    const spiritMatch = SPIRIT_HEADER_RE.exec(cleaned)
-    if (spiritMatch) {
-      const val = Number.parseInt(spiritMatch[1], 10)
-      if (Number.isFinite(val) && val > 0) headerSpirit = (headerSpirit ?? 0) + val
-      continue
-    }
-
-    if (NON_MOD_METADATA_RE.test(cleaned)) continue
-    if (/^\d+(?:\.\d+)?%?$/.test(cleaned)) continue
-
-    if (modLines.length > 0 && shouldJoinWrappedLine(modLines[modLines.length - 1], cleaned)) {
-      modLines[modLines.length - 1] = `${modLines[modLines.length - 1]} ${cleaned}`
-      continue
-    }
-    if (cleaned.length < 5) continue
-    modLines.push(cleaned)
-  }
-
-  if (modLines.length === 0 && !headerSpirit) return null
-
-  const syntheticItem: ParsedEquipment = {
-    kind: 'equipment',
-    raw: modLines.join('\n'),
-    itemClass: target.slotLabel,
-    rarity: 'rare',
-    name: baseName,
-    baseType: baseName,
-    slotCandidates: [target.slot],
-    sockets: 0,
-    runes: [],
-    enchants: [],
-    requirements: {},
-    implicits: [],
-    explicits: modLines,
-    fractured: [],
-    desecrated: [],
-    corrupted: false,
-    ...(headerSpirit !== undefined ? { spirit: headerSpirit } : {})
-  }
+  const syntheticItem = Array.isArray(source) ? measureLines(
+    source.map((text, i) => ({ x: 0, y: i * 20, width: 200, height: 18, text }))
+  ).item : source
+  const modLines = syntheticItem.explicits
+  if (syntheticItem.unidentified) return null
 
   const matchedRequired: PriorityStat[] = []
   const missingRequired: PriorityStat[] = []
   for (const stat of required) {
-    if (matchesPriorityStat(stat, syntheticItem, modLines)) matchedRequired.push(stat)
+    if (matchesPriorityStat(stat, syntheticItem, modLines, true)) matchedRequired.push(stat)
     else missingRequired.push(stat)
   }
 
   const matchedOptional: PriorityStat[] = []
   for (const stat of optional) {
-    if (matchesPriorityStat(stat, syntheticItem, modLines)) matchedOptional.push(stat)
+    if (matchesPriorityStat(stat, syntheticItem, modLines, true)) matchedOptional.push(stat)
   }
 
   const matchedAll = [...matchedRequired, ...matchedOptional]
   const matchedCount = matchedAll.length
-  if (matchedCount === 0 && missingRequired.length === 0) return null
+  if (matchedCount === 0 && (!modLines.length || !missingRequired.length)) return null
 
   const parts: string[] = []
   if (matchedAll.length > 0) {

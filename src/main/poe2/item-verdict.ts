@@ -13,11 +13,12 @@ import {
 } from '@shared/poe2-types'
 import type { Character } from '@shared/types'
 import type { GearComparisonData, GearPriority, GearVerdict } from '@shared/gear-comparison'
-import { measureGear, gearChanges, skillLevels, type GearMeasures } from './gear-measures'
+import { completeMeasures, completeProperties, measureGear, gearChanges, skillLevels, type GearMeasures } from '@shared/gear-measures'
 
 export interface ItemVerdictOptions {
   equipped?: Partial<Record<GearSlotKey, ParsedEquipment>>
   character?: Character
+  goals?: (slot: GearSlotKey) => PriorityStat[]
 }
 
 const ELE_RES_CAP = 75
@@ -191,14 +192,43 @@ interface PriorityValue {
 const scopedStat = /\b(?:while|when|per(?! second\b)|if|during|against|recently|on kill|on hit|(?:to|with|for) (?:attacks?|spells?))\b/i
 
 /** The supplied list may model a replacement rune. Don't reuse stale parsed totals. */
-export function matchesPriorityStat(priority: PriorityStat, item: ParsedEquipment, allMods: string[]): boolean {
-  return measurePriority(priority, item, measureGear(item, allMods)).met
+export function matchesPriorityStat(priority: PriorityStat, item: ParsedEquipment, allMods: string[], strict = false): boolean {
+  return measurePriority(priority, item, measureGear(item, allMods), strict).met
+}
+
+/** User targets are independent of build scores, including on alternative slots. */
+export function checkGoals(
+  goals: PriorityStat[], item: ParsedEquipment
+): import('@shared/field-read').GoalCheck[] {
+  if (!goals.length) return []
+  const values = completeMeasures(item)
+  const dps = item.weaponDps && completeProperties(item)
+  return goals.map(goal => {
+    let value: number | undefined
+    if (!item.unidentified) {
+      if (/\bdps$/i.test(goal.label)) {
+        const key = /physical/i.test(goal.label) ? 'physical' : /elemental/i.test(goal.label) ? 'elemental'
+          : /chaos/i.test(goal.label) ? 'chaos' : 'total'
+        value = dps?.[key]
+      } else {
+        const resistance = /^(fire|cold|lightning|chaos) resistance$/i.exec(goal.label)
+        const attribute = /^(str|dex|int)(?:ength|terity|elligence)$/i.exec(goal.label)
+        if (resistance) value = values.res[resistance[1].toLowerCase() as keyof typeof values.res]
+        else if (attribute) value = values.attr[attribute[1].toLowerCase() as keyof typeof values.attr]
+        else value = measurePriority(goal, item, values, true).value
+      }
+    }
+    const met = value !== undefined && value >= (goal.min ?? 1)
+    const percent = /resistance|speed|spell damage|block chance/i.test(goal.label)
+    return { label: goal.label, min: goal.min ?? 1, met, value, unit: percent ? '%' : undefined }
+  })
 }
 
 function measurePriority(
   priority: PriorityStat,
   item: ParsedEquipment,
-  values: GearMeasures
+  values: GearMeasures,
+  strict = false
 ): PriorityValue {
   const combined = `${priority.label} ${priority.id} ${priority.statKey ?? ''}`.toLowerCase()
   const labelLower = priority.label.toLowerCase()
@@ -286,8 +316,6 @@ function measurePriority(
     }
     const flat = sumRegexValues(allMods, /([+-]?\d+)\s+to\s+maximum\s+Energy\s+Shield\b/i)
     if (flat.matched) return measured(true, flat.total)
-    const pct = sumRegexValues(allMods, esPctRe)
-    if (pct.matched && !/\bmaximum\b/i.test(labelLower)) return measured(true, pct.total)
     return measured(false)
   }
 
@@ -376,11 +404,13 @@ function measurePriority(
   }
 
   // Generic template & keyword fallbacks
-  const templateRes = matchTemplatePriority(priority.label, allMods)
+  const templateRes = matchTemplatePriority(priority.label, allMods, strict)
   if (templateRes.matched) {
     return measured(true, templateRes.total)
   }
 
+  // Screen reads must not infer an affix from a shared word such as "Life".
+  if (strict) return { met: false }
   const keywordRes = matchKeywordFallback(priority, allMods)
   return measured(keywordRes.matched, keywordRes.total)
 }
@@ -1002,6 +1032,10 @@ export function evaluateItemVerdict(
   const current = measureGear(item)
   if (!slots.length) return evaluateSlot(item, current, sheet, undefined, equipped, opts?.character)
   const results = slots.map(slot => evaluateSlot(item, current, sheet, slot, equipped, opts?.character))
+  for (const result of results) {
+    const goals = result.slot && opts?.goals?.(result.slot)
+    if (goals?.length) result.comparison.goals = checkGoals(goals, item)
+  }
   const best = chooseBest(results, equipped)
   if (results.length > 1) {
     best.alternatives = results.filter(v => v !== best).map(({ item: _item, ...option }) => option)

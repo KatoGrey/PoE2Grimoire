@@ -177,6 +177,53 @@ it('prices a stacked label under a stationary pointer and retains its count on c
   }
 })
 
+it('reads stats with an unranked target and replaces the same base when only the roll changes', async () => {
+  vi.useFakeTimers()
+  const input = new PassThrough(), output = new PassThrough(), show = vi.fn()
+  env.spawn.mockReturnValue(Object.assign(new EventEmitter(), {
+    stdin: input, stdout: output, stderr: new PassThrough(), kill: vi.fn()
+  }))
+  const data = new GameDataStore('unused')
+  vi.spyOn(data, 'get').mockReturnValue({ items: { gloves: { name: 'Torn Gloves', item_class: 'Gloves' } } })
+  let held = false
+  const runner = new Inlays('fixture', data, {
+    game: () => ({ x: 0, y: 0, width: 1600, height: 900 }),
+    available: () => true, inspectHeld: () => held, cloud: () => false,
+    hwnd: () => 10n, keys: () => ({ skills: false, cancel: false }), avoid: () => [],
+    current: () => show.mock.calls.length ? {
+      id: 'old', at: 0, side: 'right', kind: 'inlay', source: 'hover', hint: show.mock.lastCall![2]
+    } : null,
+    build: () => ({
+      state: {} as CompanionState,
+      gear: [{ name: 'Vaal Mitts', slot: 'Gloves', slotLabel: 'Gloves', rarity: 'rare', enchants: [],
+        implicits: [], explicits: [], sockets: 0, runes: [], priority: { required: [], optional: [] } }]
+    }),
+    show, hide: vi.fn(), changed: () => {}
+  })
+  try {
+    runner.configure(normalizeSettings({ inlay: { hover: true, prices: false } }).inlay, 'Standard')
+    env.pointer = { x: 450, y: 400 }
+    for (const value of [22, 55]) {
+      held = false
+      await vi.advanceTimersByTimeAsync(500)
+      held = true
+      await vi.advanceTimersByTimeAsync(100)
+      expect(input.read()?.toString()).toContain('viewport')
+      output.write(JSON.stringify([
+        { x: 395, y: 390, width: 110, height: 18, text: 'Torn Gloves' },
+        { x: 350, y: 425, width: 200, height: 16, text: '+' + value + ' to maximum Life' }
+      ]) + '\n')
+      const hint = show.mock.lastCall?.[2]
+      expect(hint.field?.rows).toEqual([expect.objectContaining({ label: 'Maximum life', value })])
+      expect(hint.readQuality).toBeUndefined()
+    }
+    expect(show).toHaveBeenCalledTimes(2)
+  } finally {
+    runner.stop()
+    vi.useRealTimers()
+  }
+})
+
 describe('Hands-free auto smart hover (dwell mode)', () => {
   function setupDwell(opts?: { enabled?: boolean; dwellMs?: number; busy?: boolean; cloud?: boolean; cloudBrowser?: boolean; hwnd?: bigint }) {
     vi.useFakeTimers()
@@ -524,7 +571,8 @@ describe('Hands-free auto smart hover (dwell mode)', () => {
         name: 'Feathered Sandals',
         tone: 'good'
       })
-      expect(show.mock.calls[2][2].detail).toContain('✓ Matched:')
+      expect(show.mock.calls[2][2].field.basis).toBe('priority')
+      expect(show.mock.calls[2][2].field.guide).toHaveLength(2)
     } finally {
       runner.stop()
       vi.useRealTimers()

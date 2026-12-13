@@ -1,0 +1,129 @@
+/* Per-item readings share a hierarchy in the noninteractive card and the practice view. */
+.field-card, .field-goals {
+  --fg-match: #8fdcba;
+  --fg-short: #fac781;
+  --fg-mute: #c5b79f;
+  --fg-ivory: #f4e8d2;
+  --fg-edge: #60503980;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: left;
+}
+[data-color-aid="true"] :is(.field-card,.field-goals) { --fg-match: #a4daff; --fg-short: #ffd06b; }
+.field-card {
+  position: relative;
+  color: var(--fg-ivory);
+  background: radial-gradient(ellipse at 12% -10%, #4c382688, transparent 65%), #101015;
+  padding: 11px 13px 9px;
+  font-size: 14px;
+  box-shadow: inset 0 0 0 1px #b18a4938;
+}
+.field-card::after, .field-card::before {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border: solid #c19a5d;
+  pointer-events: none;
+}
+.field-card::before { inset: 3px auto auto 3px; border-width: 1px 0 0 1px; }
+.field-card::after { inset: auto 3px 3px auto; border-width: 0 1px 1px 0; }
+.field-title { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.field-title > div { min-width: 0; }
+.field-title strong, .field-title small, .field-caption span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.field-title strong {
+  font-family: 'Cinzel', Georgia, serif;
+  font-size: 17px;
+  color: #ffe2a7;
+  margin-top: 2px;
+}
+.field-title small { font-size: 12px; color: #dabb83; letter-spacing: .04em; text-transform: uppercase; }
+.field-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: #e6c687;
+  font-size: 11.5px;
+  letter-spacing: .055em;
+  font-weight: 700;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 8px 0 4px;
+  margin-top: 8px;
+  border-top: 1px solid var(--fg-edge);
+}
+.field-caption span {
+  text-transform: none;
+  font-weight: normal;
+  letter-spacing: 0;
+  color: var(--fg-mute);
+  font-size: 13px;
+}
+.field-goals { display: grid; gap: 6px; min-width: 0; }
+.field-goals .field-caption { padding-bottom: 0; }
+.gc-inspect .field-goals {
+  padding: 8px 12px 9px;
+  border-block: 1px solid var(--fg-edge);
+  background: #211c1677;
+}
+.gc-inspect .field-caption { border: none; margin: 0; padding: 0; }
+.field-goal { --cue: var(--fg-mute); }
+.field-goal[data-state="met"] { --cue: var(--fg-match); }
+.field-goal[data-state="short"] { --cue: var(--fg-short); }
+.field-goal > div:first-child {
+  display: flex; align-items: baseline; gap: 6px;
+  font-size: 14px; flex-wrap: wrap; color: var(--fg-ivory);
+}
+.field-goal b { font-weight: 600; margin-right: auto; overflow-wrap: anywhere; }
+.field-goal strong { color: var(--cue); font-size: 13px; text-align: right; min-width: 58px; }
+.field-meter { margin-top: 3px; background: #ffffff15; height: 3px; }
+.field-meter i { display: block; height: 100%; background: var(--cue); }
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  grid-auto-flow: row;
+  column-gap: 12px;
+  row-gap: 3px;
+}
+.field-row {
+  display: flex; align-items: baseline; gap: 4px;
+  padding: 3px 0;
+  border-bottom: 1px solid #dab57c17;
+}
+.field-row strong { color: #f6dca7; font-size: 15px; }
+.field-row span { font-size: 13px; line-height: 1.05; overflow-wrap: anywhere; color: #e5ddce; }
+.field-row b { margin-left: auto; font-size: 13px; color: var(--fg-short); }
+.field-row b[data-up="true"] { color: var(--fg-match); }
+.field-note, .field-guide {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  margin-top: 7px;
+}
+.field-guide b { color: var(--fg-match); margin-right: 3px; }
+.field-footer {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--fg-mute);
+}
+.field-footer kbd {
+  border: 1px solid #9a805c88;
+  font: inherit;
+  padding: 0 4px;
+  color: #ebd4a6;
+  background: #d4a9620e;
+  border-radius: 2px;
+}
+.field-practice { margin-block: 8px; }
+.field-practice > summary { cursor: pointer; color: var(--accent-bright); padding: 6px 0; font-weight: 600; }
+.field-practice .field-card { max-width: 348px; margin: 8px auto 0; }
+.field-practice > p { margin: 6px 0; font-size: 13px; color: var(--text-muted); }

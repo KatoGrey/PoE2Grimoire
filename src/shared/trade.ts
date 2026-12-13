@@ -4,6 +4,7 @@ import { marketLifetime } from './economy'
 import type {
   BubblePayload,
   ItemVerdict,
+  GearSlotKey,
   ParsedEquipment,
   Poe2GearItem,
   Poe2JewelItem,
@@ -12,7 +13,7 @@ import type {
   VerdictKind
 } from './poe2-types'
 
-export type CheckFilter = 'listed' | 'all' | BubblePayload['kind'] | VerdictKind | 'quoted' | 'Build fit'
+export type CheckFilter = 'listed' | 'all' | BubblePayload['kind'] | VerdictKind | 'quoted' | 'Build fit' | 'allGoals' | 'anyGoal'
 
 interface CheckDetails {
   name: string
@@ -187,11 +188,32 @@ export function validAsk(ask: PriceInfo['asking']): ask is NonNullable<PriceInfo
   )
 }
 
+/** Every goal must match on the same slot. History reflects the settings at check time. */
+export function bestGoalMatch(check: BubblePayload) {
+  if (check.kind !== 'equipment' || check.verdict.item.unidentified) return
+  const primary = verdictForSlot(check.verdict)
+  let best: { slot: GearSlotKey; hits: number; total: number } | undefined
+  for (const result of [primary, ...(primary.alternatives ?? [])]) {
+    const goals = result.comparison?.goals
+    if (!result.slot || !goals?.length) continue
+    const hits = goals.filter(g => g.met && Number.isFinite(g.value)).length
+    const total = goals.length
+    if (!best || hits * best.total > best.hits * total ||
+      (hits * best.total === best.hits * total && hits > best.hits)) {
+      best = { slot: result.slot, hits, total }
+    }
+  }
+  return best
+}
+
 export function filterChecks(checks: BubblePayload[], query: string, filter: CheckFilter) {
   const terms = query.trim().toLowerCase().split(/\s+/)
   return checks.filter((check) => {
     if (check.source === 'hover') return false
-    if (filter === 'listed') {
+    if (filter === 'anyGoal' || filter === 'allGoals') {
+      const result = bestGoalMatch(check)
+      if (!result?.hits || (filter === 'allGoals' && result.hits !== result.total)) return false
+    } else if (filter === 'listed') {
       if (!validAsk(check.price?.asking)) return false
     } else if (filter === 'quoted') {
       const exchange = check.price?.exchange?.rows.some(
