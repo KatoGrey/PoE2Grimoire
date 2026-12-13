@@ -5,6 +5,7 @@ import './styles/base.css'
 import './styles/poe-chrome.css'
 import './styles/build.css'
 import './styles/inlays.css'
+import './styles/updater.css'
 import { App } from './App'
 
 const rootEl = document.getElementById('root')

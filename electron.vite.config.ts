@@ -31,14 +31,25 @@ export function devCspPlugin(): Plugin {
   }
 }
 
-export function releasesPage(repository?: string): string {
-  return repository && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository)
-    ? 'https://github.com/' + repository + '/releases'
-    : ''
+const DEFAULT_REPOSITORY = 'KatoGrey/PoE2Grimoire'
+
+function isValidRepoSlug(repository?: string): repository is string {
+  if (!repository || !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository)) return false
+  const [, name] = repository.split('/')
+  return name !== '.' && name !== '..' && !name.includes('..')
 }
+
+export function releasesPage(repository?: string): string {
+  return isValidRepoSlug(repository) ? 'https://github.com/' + repository + '/releases' : ''
+}
+
+const resolvedRepository = isValidRepoSlug(process.env.GITHUB_REPOSITORY)
+  ? process.env.GITHUB_REPOSITORY
+  : DEFAULT_REPOSITORY
 
 export default defineConfig({
   main: {
+    define: { __UPDATE_REPO__: JSON.stringify(resolvedRepository) },
     build: {
       externalizeDeps: true,
       rollupOptions: { input: { index: resolve('src/main/index.ts') } }
@@ -58,7 +69,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve('src/renderer'),
-    define: { __RELEASES_PAGE__: JSON.stringify(releasesPage(process.env.GITHUB_REPOSITORY)) },
+    define: { __RELEASES_PAGE__: JSON.stringify(releasesPage(resolvedRepository)) },
     plugins: [react(), devCspPlugin()],
     resolve: { alias: { '@shared': resolve('src/shared'), '@r': resolve('src/renderer/src') } },
     build: {

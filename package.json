@@ -1,7 +1,7 @@
 {
   "name": "poe2grimoire",
   "productName": "PoE2Grimoire",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Maxroll Path of Exile 2 build guides as an in-game Wraeclast overlay",
   "main": "out/main/index.js",
   "private": true,

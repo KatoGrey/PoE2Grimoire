@@ -124,6 +124,8 @@ import { checkWaystoneDanger } from './poe2/waystone-check'
 import { cycleHoverInlay, normalizeSettings, patchSettings } from './settings'
 import { JsonStore } from './store'
 import { createTray, type TrayHandle } from './tray'
+import { AppUpdater } from './updater'
+import { DEFAULT_UPDATE_REPO, parseSemver, type UpdateState } from '@shared/updater'
 import { installBlocker } from './web/blocker'
 import { WebPane } from './web/pane'
 import { createWin32, type Win32 } from './win32'
@@ -136,6 +138,8 @@ type Which = 'guide' | 'browse'
 type KeyboardOwner = 'ui' | 'pane' | 'menu'
 
 const MAXROLL_POE2_HOME = 'https://maxroll.gg/poe2/build-guides'
+declare const __UPDATE_REPO__: string | undefined
+const UPDATE_REPO = typeof __UPDATE_REPO__ === 'string' && __UPDATE_REPO__ ? __UPDATE_REPO__ : DEFAULT_UPDATE_REPO
 const PEEK_POLL_MS = 40
 const BASE_CAMPAIGN_SPIRIT = 100
 const MAX_PINS = 12
@@ -390,6 +394,10 @@ export class PoE2GrimoireApp {
     return getDefaultPob2BuildDirs({ documentsDir: app.getPath('documents') })
   }
   private readonly journey = new JourneyTracker(()=>this.pushState())
+  private updater?: AppUpdater
+  private lastNotifiedUpdateVersion?: string
+  private lastUpdateStatus?: UpdateState['status']
+  private lastUpdateError?: string
   private recentChecks: BubblePayload[] = []
   private priceKeys:string[] = []
 
@@ -544,6 +552,16 @@ export class PoE2GrimoireApp {
       sanitizeSessionLoot(this.sessionLootStore.value), this.itemLeague(), this.characterStore.value.name
     ))
 
+    this.updater = new AppUpdater({
+      currentVersion: app.getVersion(),
+      repo: UPDATE_REPO,
+      updatesDir: dataPath('updates'),
+      isPackaged: app.isPackaged,
+      appExePath: app.getPath('exe'),
+      onQuit: () => app.quit(),
+      onStateChange: (updateState) => this.onUpdateStateChange(updateState)
+    })
+
     if (!isTest() && !isShots()) {
       this.startWatchers()
       if (this.settings.journey.enabled&&!this.settings.geForceNow) this.journey.start(this.settings.journey.path)
@@ -557,14 +575,24 @@ export class PoE2GrimoireApp {
           this.setOverlaysPaused(false)
           this.toggleCompanion('skills')
         },
-        settings: () => {
+        settings: (tab) => {
           this.setOverlaysPaused(false)
           this.showCodex(true)
-          this.command({ type: 'settings' })
+          this.command(tab ? { type: 'settings', tab } : { type: 'settings' })
+        },
+        checkUpdates: () => {
+          this.setOverlaysPaused(false)
+          this.showCodex(true)
+          this.command({ type: 'settings', tab: 'data' })
+          void this.updater?.checkForUpdates({ manual: true })
+        },
+        installUpdate: () => {
+          void this.runUpdateInstall()
         },
         quit: () => app.quit()
       })
-      this.tray?.update(this.overlaysPaused,this.settings.peek)
+      this.syncTray()
+      this.updater.startAutoCheck(this.settings.updates.autoCheck)
       screen.on('display-metrics-changed', () => this.redock())
       screen.on('display-added', () => this.redock())
       screen.on('display-removed', () => this.redock())
@@ -1341,9 +1369,73 @@ export class PoE2GrimoireApp {
     this.peekKeyHeld = false
   }
 
+  private syncTray(): void {
+    this.tray?.update(this.overlaysPaused, this.settings.peek, this.updater?.getPublicState())
+  }
+
+  private onUpdateStateChange(updateState: UpdateState): void {
+    const prevStatus = this.lastUpdateStatus
+    const prevError = this.lastUpdateError
+    this.lastUpdateStatus = updateState.status
+    this.lastUpdateError = updateState.error
+
+    this.syncTray()
+    this.pushState()
+    if (
+      updateState.status === 'available' &&
+      updateState.release &&
+      updateState.release.version !== this.lastNotifiedUpdateVersion &&
+      updateState.release.version !== this.settings.updates.dismissedVersion
+    ) {
+      this.lastNotifiedUpdateVersion = updateState.release.version
+      if (this.codex?.isVisible()) {
+        this.toast({
+          id: 'app-update-available',
+          text: `PoE2Grimoire v${updateState.release.version} is available.`,
+          tone: 'info',
+          ttlMs: 8000
+        })
+      }
+    } else if (
+      updateState.status === 'error' &&
+      updateState.error &&
+      (prevStatus === 'downloading' || updateState.error !== prevError) &&
+      this.codex?.isVisible()
+    ) {
+      this.toast({
+        id: 'app-update-error',
+        text: updateState.error,
+        tone: 'bad',
+        ttlMs: 8000
+      })
+    }
+  }
+
+  private async runUpdateInstall(): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this.updater) return { ok: false, error: 'Updater unavailable.' }
+    try {
+      // Flush all user data stores before handing off to the installer.
+      this.settingsStore.flush()
+      this.characterStore.flush()
+      this.sessionLootStore.flush()
+      this.pinsStore.flush()
+      this.uiStore.flush()
+      this.library.flush()
+      const res = await this.updater.installAndRestart()
+      if (!res.ok) {
+        this.toast({ id: 'app-update-install', text: res.error, tone: 'bad', ttlMs: 8000 })
+      }
+      return res
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start the installer.'
+      this.toast({ id: 'app-update-install', text: msg, tone: 'bad', ttlMs: 8000 })
+      return { ok: false, error: msg }
+    }
+  }
+
   private setPeek(on: boolean): void {
     this.settingsStore.update((s) => ({ ...s, peek: on }))
-    this.tray?.update(this.overlaysPaused,on)
+    this.syncTray()
     this.updateFade()
     this.pushState()
   }
@@ -1412,7 +1504,7 @@ export class PoE2GrimoireApp {
     if(this.overlaysPaused===on)return
     this.overlaysPaused=on
     this.updateHotkeys()
-    this.tray?.update(on,this.settings.peek)
+    this.syncTray()
     if(on){
       this.dismissBubble()
       this.closeCompanion()
@@ -2072,6 +2164,7 @@ export class PoE2GrimoireApp {
       ...(this.activeBubble ? { bubble: this.activeBubble } : {}),
       displays: this.displays(),
       appVersion: app.getVersion(),
+      ...(this.updater ? { update: this.updater.getPublicState() } : {}),
 
       character: this.characterStore.value,
       following: this.resolveFollowing(),
@@ -2547,7 +2640,10 @@ export class PoE2GrimoireApp {
       ) {
         this.updateFade()
       }
-      if (patch.peek !== undefined) this.tray?.update(this.overlaysPaused,next.peek)
+      if (patch.peek !== undefined) this.syncTray()
+      if (patch.updates?.autoCheck !== undefined && !isTest() && !isShots()) {
+        this.updater?.setAutoCheck(next.updates.autoCheck)
+      }
       if (patch.hotkeys || patch.hotkeysOnlyInGame !== undefined) {
         this.updateHotkeys()
       }
@@ -2907,6 +3003,44 @@ export class PoE2GrimoireApp {
     })
     this.handle('app:openExternal', (url) => {
       if (/^https:\/\//i.test(url)) void shell.openExternal(url)
+    })
+    this.handle('updater:check', async () => {
+      if (!this.updater) {
+        return {
+          status: 'idle',
+          currentVersion: app.getVersion(),
+          repo: UPDATE_REPO,
+          releasesUrl: `https://github.com/${UPDATE_REPO}/releases`
+        }
+      }
+      await this.updater.checkForUpdates({ manual: true })
+      return this.updater.getPublicState()
+    })
+    this.handle('updater:download', async () => {
+      if (!this.updater) {
+        return {
+          status: 'error',
+          currentVersion: app.getVersion(),
+          repo: UPDATE_REPO,
+          releasesUrl: `https://github.com/${UPDATE_REPO}/releases`,
+          error: 'Updater unavailable.'
+        }
+      }
+      await this.updater.downloadUpdate()
+      return this.updater.getPublicState()
+    })
+    this.handle('updater:cancel', () => {
+      this.updater?.cancelDownload()
+    })
+    this.handle('updater:install', () => this.runUpdateInstall())
+    this.handle('updater:dismiss', (version) => {
+      const parsed = typeof version === 'string' ? parseSemver(version) : null
+      if (!parsed) return
+      const clean = parsed.join('.')
+      this.settingsStore.update((s) =>
+        patchSettings(s, { updates: { ...s.updates, dismissedVersion: clean } })
+      )
+      this.pushState()
     })
     this.handle('app:quit', () => app.quit())
   }
@@ -3293,6 +3427,7 @@ export class PoE2GrimoireApp {
   }
 
   shutdown(): void {
+    this.updater?.dispose()
     this.journey.stop()
     this.inlays?.stop()
     this.watcher?.stop()

@@ -1,5 +1,6 @@
 import { Calibration } from '@r/components/Calibration'
 import { BackupPanel } from '@r/components/BackupPanel'
+import { UpdatePanel } from '@r/components/UpdatePanel'
 import { useEffect, useState } from 'react'
 import { ShortcutSettings } from '@r/components/ShortcutSettings'
 import { HUD_ANCHORS, LAYOUT_PRESETS, describeScreen } from '@shared/layout'
@@ -11,12 +12,14 @@ import { POE2_ACCENT_META, poe2 } from '@r/lib/bridge'
 declare const __RELEASES_PAGE__: string
 const releasesPage = typeof __RELEASES_PAGE__ === 'string' ? __RELEASES_PAGE__ : ''
 
+export type SettingsTab = 'inlay' | 'appearance' | 'ee2' | 'companions' | 'data'
+
 interface SettingsProps {
   state: AppState
+  initialTab?: SettingsTab
+  initialTabSeq?: number
   onClose: () => void
 }
-
-type SettingsTab = 'inlay' | 'appearance' | 'ee2' | 'companions' | 'data'
 
 const GAMEDATA_LABELS: Record<Poe2GameDataKind, string> = {
   data: 'Core Data',
@@ -50,9 +53,13 @@ function Toggle({
   )
 }
 
-export function Settings({ state, onClose }: SettingsProps) {
+export function Settings({ state, initialTab = 'inlay', initialTabSeq = 0, onClose }: SettingsProps) {
   const { settings, ee2, displays, gameData, hotkeyErrors, appVersion } = state
-  const [tab, setTab] = useState<SettingsTab>('inlay')
+  const [tab, setTab] = useState<SettingsTab>(initialTab)
+  useEffect(() => {
+    setTab(initialTab)
+  }, [initialTab, initialTabSeq])
+  const hasUpdate = state.update?.status === 'available' || state.update?.status === 'ready'
   const { inlay }=settings
   const updateInlay=(change: Partial<typeof inlay>)=>patch({inlay:{...inlay,...change}})
   const [syncingEe2, setSyncingEe2] = useState(false)
@@ -143,6 +150,7 @@ export function Settings({ state, onClose }: SettingsProps) {
             onClick={() => setTab('data')}
           >
             Data
+            {hasUpdate && <span className="upd-tab-dot" aria-label="Update available" />}
           </button>
         </nav>
 
@@ -811,6 +819,12 @@ export function Settings({ state, onClose }: SettingsProps) {
           {/* ---------------- Data & Backup ---------------- */}
           {tab === 'data' && (
             <>
+              <UpdatePanel
+                state={state}
+                releasesPage={releasesPage}
+                onPatchUpdates={(u) => patch({ updates: { ...settings.updates, ...u } })}
+              />
+
               <section className="settings-section">
                 <div className="settings-section-title">Maxroll Ingestion &amp; Privacy</div>
 
@@ -879,15 +893,6 @@ export function Settings({ state, onClose }: SettingsProps) {
                   >
                     Import Friend Share (.poe2grimoire.json)
                   </button>
-                  {releasesPage && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void poe2.invoke('app:openExternal', releasesPage)}
-                    >
-                      GitHub releases ↗
-                    </button>
-                  )}
                 </div>
 
                 <div className="setting-row">

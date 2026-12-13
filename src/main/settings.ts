@@ -8,6 +8,7 @@ import {
 } from '@shared/types'
 import { HUD_ANCHORS, LAYOUT_PRESETS } from '@shared/layout'
 import { PEEK_KEYS, PEEK_OPACITY_MAX, PEEK_OPACITY_MIN } from '@shared/peek'
+import { parseSemver } from '@shared/updater'
 
 const ANCHORS: HudAnchor[] = [...HUD_ANCHORS, 'custom']
 const PRESETS: string[] = ['auto', 'custom', ...LAYOUT_PRESETS.map((p) => p.id)]
@@ -49,6 +50,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const rawHud = (s.hud && typeof s.hud === 'object' ? s.hud : {}) as Partial<Settings['hud']>
   const rawComp = (s.companion && typeof s.companion === 'object' ? s.companion : {}) as Partial<Settings['companion']>
   const rawEe2 = (s.ee2 && typeof s.ee2 === 'object' ? s.ee2 : {}) as Partial<Settings['ee2']>
+  const rawUpdates = (s.updates && typeof s.updates === 'object' ? s.updates : {}) as Partial<Settings['updates']>
   const inlay = s.inlay
 
   const hudX = finiteOpt(rawHud.x)
@@ -56,6 +58,9 @@ export function normalizeSettings(raw: unknown): Settings {
   const compX = finiteOpt(rawComp.x)
   const compY = finiteOpt(rawComp.y)
   const customConfigPath = nonEmptyStr(rawEe2.customConfigPath)
+  const parsedDismissed =
+    typeof rawUpdates.dismissedVersion === 'string' ? parseSemver(rawUpdates.dismissedVersion) : null
+  const dismissedVersion = parsedDismissed ? parsedDismissed.join('.') : undefined
   const windowBounds = normalizeWindowBounds(s.windowBounds)
 
   const out: Settings = {
@@ -138,7 +143,11 @@ export function normalizeSettings(raw: unknown): Settings {
     blockAds: s.blockAds !== false,
     startWithWindows: s.startWithWindows === true,
     colorAid: s.colorAid === true,
-    reduceMotion: s.reduceMotion === true
+    reduceMotion: s.reduceMotion === true,
+    updates: {
+      autoCheck: rawUpdates.autoCheck !== false,
+      ...(dismissedVersion ? { dismissedVersion } : {})
+    }
   }
 
   if (windowBounds) out.windowBounds = windowBounds
@@ -172,7 +181,8 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
     hud: { ...current.hud, ...(patch.hud ?? {}) },
     companion: companionMerged,
     inlay: { ...current.inlay, ...(patch.inlay ?? {}) },
-    ee2: { ...current.ee2, ...(patch.ee2 ?? {}) }
+    ee2: { ...current.ee2, ...(patch.ee2 ?? {}) },
+    updates: { ...current.updates, ...(patch.updates ?? {}) }
   })
 }
 

@@ -293,6 +293,7 @@ export interface Settings {
   startWithWindows: boolean
   colorAid?: boolean
   reduceMotion: boolean
+  updates: import('./updater').UpdateSettings
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -353,7 +354,8 @@ export const DEFAULT_SETTINGS: Settings = {
   importer: false,
   blockAds: true,
   startWithWindows: false,
-  reduceMotion: false
+  reduceMotion: false,
+  updates: { autoCheck: true }
 }
 
 /* ------------------------------------------------------------------ */
@@ -430,6 +432,7 @@ export interface AppState {
   bubble?: BubblePayload
   displays: DisplayInfo[]
   appVersion: string
+  update?: import('./updater').UpdateState
 
   character: Character
   /** Resolved followed build + variant driving live Companion & Sidecar verdicts. */

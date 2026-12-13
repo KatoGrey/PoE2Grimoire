@@ -57,7 +57,7 @@ export type UiCommand =
   | { type: 'palette' }
   | { type: 'tab'; tab: Tab }
   | { type: 'buildSubTab'; subTab: BuildSubTab; key?: string; variant?: number; focus?:BuildFocus }
-  | { type: 'settings' }
+  | { type: 'settings'; tab?: 'inlay' | 'appearance' | 'ee2' | 'companions' | 'data' }
   | {type:'exchange';from:string;quantity:number}
   | { type:'craft'; id:string }
   | { type:'inspectTrade'; id:string }
@@ -181,6 +181,11 @@ export interface Invokes {
   'gamedata:refresh': () => AddResult
   'app:copy': (text: string) => void
   'app:openExternal': (url: string) => void
+  'updater:check': () => import('./updater').UpdateState
+  'updater:download': () => import('./updater').UpdateState
+  'updater:cancel': () => void
+  'updater:install': () => { ok: true } | { ok: false; error: string }
+  'updater:dismiss': (version: string) => void
 
   'app:quit': () => void
 }

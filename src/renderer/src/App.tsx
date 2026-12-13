@@ -17,11 +17,12 @@ import './styles/expedition.css'
 import type { Tab } from '@shared/types'
 import { Toasts } from '@r/components/Toasts'
 import { InlayControls } from '@r/components/InlayControls'
+import { UpdateBanner } from '@r/components/UpdateBanner'
 import { isEditableTarget, poe2, useAppState } from '@r/lib/bridge'
 import { Build } from '@r/views/Build'
 import { Library } from '@r/views/Library'
 import { Palette } from '@r/views/Palette'
-import { Settings } from '@r/views/Settings'
+import { Settings, type SettingsTab } from '@r/views/Settings'
 import { WebPane } from '@r/views/WebPane'
 
 function WraeclastCrest() {
@@ -57,6 +58,15 @@ export function App() {
   const [showSetup,setShowSetup]=useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsNav, setSettingsNav] = useState<{ tab: SettingsTab; seq: number }>({
+    tab: 'inlay',
+    seq: 0
+  })
+  const openSettings = useCallback((tab: SettingsTab = 'inlay'): void => {
+    setPaletteOpen(false)
+    setSettingsNav((prev) => ({ tab, seq: prev.seq + 1 }))
+    setSettingsOpen(true)
+  }, [])
   const [exiting, setExiting] = useState(false)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const keyboardHeldRef = useRef(false)
@@ -99,8 +109,7 @@ export function App() {
         setSettingsOpen(false)
         setPaletteOpen(true)
       } else if (cmd.type === 'settings') {
-        setPaletteOpen(false)
-        setSettingsOpen(true)
+        openSettings(cmd.tab ?? 'inlay')
       } else if(cmd.type==='exchange'){
         setPaletteOpen(false)
         setSettingsOpen(false)
@@ -128,7 +137,7 @@ export function App() {
       off()
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
     }
-  }, [])
+  }, [openSettings])
 
   // Single owner of ui:keyboard so PoE 2 keeps keyboard/audio unless typing in a text field or Palette
   const setKeyboard = useCallback((want: boolean): void => {
@@ -276,6 +285,8 @@ export function App() {
     return TAB_LABELS[id] + (n > 0 && n <= 9 ? ' (Ctrl+' + n + ')' : '')
   }
   const hasSettingsAlert = ee2.conflicts.length > 0 || hotkeyErrors.length > 0
+  const hasUpdateBadge =
+    state.update?.status === 'available' || state.update?.status === 'ready'
 
   const shellClasses = [
     'codex-shell',
@@ -374,14 +385,25 @@ export function App() {
             type="button"
             className={`chrome-btn icon-only ${settingsOpen ? 'active' : ''}`}
             onClick={() => {
-              setPaletteOpen(false)
-              setSettingsOpen((v) => !v)
+              if (settingsOpen) {
+                setSettingsOpen(false)
+              } else {
+                openSettings('inlay')
+              }
             }}
-            title={hasSettingsAlert ? 'Settings (Hotkey warning!)' : 'Settings'}
+            title={
+              hasSettingsAlert
+                ? 'Settings (Hotkey warning!)'
+                : hasUpdateBadge && state.update?.release
+                  ? state.update.status === 'ready'
+                    ? `Settings (Update v${state.update.release.version} ready to install)`
+                    : `Settings (Update v${state.update.release.version} available)`
+                  : 'Settings'
+            }
             style={{ position: 'relative' }}
           >
             ⚙
-            {hasSettingsAlert && (
+            {(hasSettingsAlert || hasUpdateBadge) && (
               <span
                 style={{
                   position: 'absolute',
@@ -390,7 +412,7 @@ export function App() {
                   width: 6,
                   height: 6,
                   borderRadius: '50%',
-                  background: 'var(--verdict-bad)'
+                  background: hasSettingsAlert ? 'var(--verdict-bad)' : 'var(--bronze-sheen)'
                 }}
               />
             )}
@@ -460,12 +482,13 @@ export function App() {
         <span>Peek · {state.peek.held?'Interactive':'Click-through'}</span>
         <span>Hold <b>{PEEK_KEY_LABELS[settings.peekKey]}</b> to use · {settings.hotkeys.togglePeek?settings.hotkeys.togglePeek+' exits':'Exit via tray'}</span>
       </div>}
-      <InlayControls state={state} openSettings={() => setSettingsOpen(true)} />
+      <InlayControls state={state} openSettings={() => openSettings('inlay')} />
 
       {/* Active View Body */}
       <main className="codex-body">
+        <UpdateBanner state={state} onOpenUpdates={() => openSettings('data')} />
         {tab==='home' && (showSetup||(!settings.setupDone && !state.library.length)
-          ?<FirstRun state={state} go={switchTab} finish={finishSetup} configure={()=>setSettingsOpen(true)}/>
+          ?<FirstRun state={state} go={switchTab} finish={finishSetup} configure={()=>openSettings('inlay')}/>
           :<Home state={state} go={switchTab}/>)}
         {tab==='trade' && <Trade state={state}/>}
         {tab==='journey' && <Journey state={state}/>}
@@ -486,8 +509,15 @@ export function App() {
         {tab === 'browse' && <WebPane which="browse" state={state} occluded={modalOpen} />}
 
         {/* Modals & Notifications */}
-        {paletteOpen && <Palette state={state} onSetup={()=>{setShowSetup(true);void poe2.invoke('ui:tab','home')}} onSettings={()=>setSettingsOpen(true)} onClose={() => setPaletteOpen(false)} />}
-        {settingsOpen && <Settings state={state} onClose={() => setSettingsOpen(false)} />}
+        {paletteOpen && <Palette state={state} onSetup={()=>{setShowSetup(true);void poe2.invoke('ui:tab','home')}} onSettings={()=>openSettings('inlay')} onClose={() => setPaletteOpen(false)} />}
+        {settingsOpen && (
+          <Settings
+            state={state}
+            initialTab={settingsNav.tab}
+            initialTabSeq={settingsNav.seq}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
         <Toasts />
       </main>
     </div>

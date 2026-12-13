@@ -1,0 +1,231 @@
+.upd-banner {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 14px;
+  background: linear-gradient(90deg, rgba(196, 154, 72, 0.16), rgba(20, 18, 22, 0.94) 55%);
+  border-bottom: 1px solid var(--bronze-mid);
+  font-size: 0.84em;
+  min-width: 0;
+}
+
+.upd-banner.upd-ready {
+  background: linear-gradient(90deg, rgba(102, 189, 134, 0.18), rgba(18, 22, 20, 0.95) 55%);
+  border-bottom-color: rgba(114, 198, 144, 0.55);
+}
+
+.upd-banner-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.upd-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bronze-sheen);
+  box-shadow: 0 0 8px rgba(230, 197, 132, 0.65);
+  flex: 0 0 auto;
+}
+
+.upd-banner.upd-ready .upd-dot {
+  background: var(--verdict-good);
+  box-shadow: 0 0 8px rgba(102, 189, 134, 0.7);
+}
+
+.upd-banner-title {
+  color: var(--bronze-sheen);
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.upd-banner-text {
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 140px;
+}
+
+.upd-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.upd-dismiss {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 3px;
+  line-height: 1;
+}
+
+.upd-dismiss:hover {
+  color: var(--ink-bright);
+  border-color: var(--bronze-dark);
+}
+
+.upd-progress {
+  position: relative;
+  height: 6px;
+  min-width: 96px;
+  flex: 0 1 140px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--bronze-dark);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.upd-progress-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--bronze-mid), var(--bronze-sheen));
+  transition: width 120ms ease-out;
+}
+
+/* Settings -> Data Update Panel */
+.upd-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.upd-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.upd-panel-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.upd-panel-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 0.78em;
+  color: var(--ink-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.upd-release-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  background: linear-gradient(160deg, rgba(196, 154, 72, 0.1), transparent 38%), #0c0c11;
+  border: 1px solid var(--bronze-mid);
+  border-radius: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.upd-release-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.upd-release-head strong {
+  color: var(--bronze-sheen);
+  font-family: var(--font-display);
+  font-size: 0.98em;
+}
+
+.upd-release-head time {
+  font-size: 0.78em;
+  color: var(--ink-muted);
+}
+
+.upd-highlights {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.86em;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.upd-panel-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.upd-panel-progress .upd-progress {
+  width: 100%;
+  flex: none;
+}
+
+.upd-panel-progress small {
+  color: var(--ink-muted);
+  font-size: 0.78em;
+}
+
+.upd-verified-note {
+  margin: 0;
+  font-size: 0.83em;
+  color: var(--verdict-good);
+  line-height: 1.4;
+}
+
+.upd-error {
+  padding: 8px 10px;
+  border: 1px solid rgba(214, 92, 92, 0.55);
+  background: rgba(120, 28, 28, 0.25);
+  color: #f3b5b5;
+  border-radius: 3px;
+  font-size: 0.84em;
+  overflow-wrap: anywhere;
+}
+
+.upd-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.upd-tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bronze-sheen);
+  margin-left: 5px;
+  vertical-align: middle;
+}
