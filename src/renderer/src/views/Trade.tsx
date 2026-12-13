@@ -4,6 +4,7 @@ import { askAnalysis, copiedAsk } from '@shared/comparables'
 import { rateTable } from '@shared/appraisal'
 import { useListingTime } from '@r/components/ListingAppraisal'
 import { Comparables } from '@r/components/Comparables'
+import { DropComparison } from '@r/components/DropComparison'
 import { ItemPaste } from '@r/components/ItemPaste'
 import { GearComparison } from '@r/hud/GearComparison'
 import { verdictForSlot } from '@shared/gear-comparison'
@@ -304,6 +305,7 @@ function Journal({
       {pasting && (
         <ItemPaste league={actions.league} prices={state.settings.inlay.prices} onChecked={onChecked} />
       )}
+      <DropComparison checks={checks} />
       {actions.stream && !pasting && (
         <div className={checks.length ? 'tr-form' : 'tr-empty'}>
           <StreamPriceHelp state={state} />
