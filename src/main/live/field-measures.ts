@@ -19,12 +19,15 @@ export function gearColumn(title: TextLine, lines: TextLine[], isTitle?: (text: 
   for (const line of column) {
     if (line.y - bottom > Math.max(45, h * 2.7)) break
     const text = line.text.trim().toLowerCase()
-    if (text === title.text.trim().toLowerCase() || isTitle?.(text)) break
+    // A wrapped condition can end in an item class or a complete base name.
+    // Keep it attached so measureLines can discard the conditional modifier.
+    const continuation = sawBonus && condition.test(text)
+    if (text === title.text.trim().toLowerCase() || (!continuation && isTitle?.(text))) break
     const header = /^(requires?|requirements?|item level|item class|rarity|quality)\b/.exec(text)?.[1]
     if (header && headers.has(header)) break
     if (header) headers.add(header)
     // Even without the base index, an equipment class after affixes starts a new tooltip.
-    if (sawBonus && /^[a-z'’ -]+$/.test(text) && !/\benergy shield$/.test(text) &&
+    if (sawBonus && !continuation && /^[a-z'’ -]+$/.test(text) && !/\benergy shield$/.test(text) &&
       resolveSlotCandidates(text.split(' ').at(-1)!).length) break
     if (bonus.test(text)) sawBonus = true
     result.push(line)
@@ -41,7 +44,7 @@ function clean(raw: string) {
     .replace(/\bto evel of /, 'to level of ').replace(/% ncreased /, '% increased ')
 }
 
-const condition = /^(?:while|when|if|per|during|against|on |with |for |to enemies|of nearby|recently|unless|after |before )/
+const condition = /^(?:while|when|if|per|during|against|on|with|for|to enemies|of nearby|recently|unless|after|before)\b/
 const property = /^(armour|evasion(?: rating)?|energy shield|block chance|chance to block|spirit)\s*:?\s*(\d{1,5})%?$/
 const damage = /^(physical|chaos|elemental|fire|cold|lightning) damage\s*:?\s*(.*)$/
 const bonus = /^[+-]?\d{1,4}(?:\.\d{1,2})?%? (?:to |increased |reduced |faster |more |less )/

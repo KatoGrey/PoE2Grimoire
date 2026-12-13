@@ -152,6 +152,18 @@ describe('screen measurements', () => {
     expect(field.rows.some(r => r.label === 'Cold res.')).toBe(false)
   })
 
+  it.each(['while holding a Shield', 'while wielding a Bow', 'with Iron Shield'])(
+    'keeps the rest of the tooltip after the condition "%s"', continuation => {
+      const field = gearHint(base, title,
+        body('+35% to Cold Resistance', continuation, '+26 to maximum Life'), {
+          ...ctx, knownBase: name => name.toLowerCase() === 'iron shield',
+          goals: () => [goal('cold', 'Cold resistance', 20), goal('life', 'Maximum life', 20)]
+        })!.field!
+      expect(field.goals.map(g => [g.value, g.met])).toEqual([[undefined, false], [26, true]])
+      expect(field.rows.map(r => r.label)).toEqual(['Maximum life'])
+    }
+  )
+
   it('keeps conditional and wrapped modifiers from producing false matches', () => {
     const complex = body('+31 to maximum Life while on Full Mana', '+35% to Cold Resistance',
       'while affected by a Herald', '+2 to Level of all Lightning', 'Spell Skills', '25% increased Attack Speed')
