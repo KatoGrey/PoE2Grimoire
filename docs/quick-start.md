@@ -38,6 +38,18 @@ PoE2Grimoire is an independent companion for Path of Exile 2. This product isn't
 
 Use the pause button in the title bar or the tray menu if you need a completely clear screen. Reopen the panel or use the tray to resume. Change shortcuts in Settings if another app uses them.
 
+## What changes at my next level?
+
+On **Home**, find **Build timeline** on a plan with multiple skill stages. Select the next stage and expand the changes. Read the socket assignments and open **Gem levels & quality** for rank changes. This preview leaves your current stage and progress alone.
+
+## Is this a better drop?
+
+1. Open **Build → Gear → Personal goals**. Select the slot and save up to three minimum values. Each build and variant has its own goals. They do not affect guide scores.
+2. Try **Settings → Hover → Preview Smart Hover** for an example. In game, press **Shift+F8** with the English tooltip visible. A **Screen estimate** comes from text recognition. **Not read** means the number is unknown. Weapon DPS is for the item alone.
+3. On a local client, press **Ctrl+C** over each item with clipboard checks enabled. Alternatively use **Economy → Trade → Recent → Paste item** with English item text. A cloud stream may not provide local item text.
+4. Open **Compare drops** in **Recent**, choose two items for the same slot and check **B − A**. A positive Life number means B has more. Expand **Different modifiers** for effects that do not fit in the table. Swapping the columns leaves your saved gear alone.
+5. Use **Any goal met** or **All goals met** to find promising checks. Results use your goals at check time. Check an item again after changing your goals. All goals must be met on the same slot.
+
 ## Where am I on the tree?
 
 Open **Build → Passive Tree → Find me**. Gold shows saved progress or a level estimate. Blue shows the planned route. Select a planned node and choose **I’m here** to align the route with your character. Mark trials separately under your Ascendancy. Preview allocations and refunds with the history slider. Choose **Return** to resume your marker. **Use level** clears it.

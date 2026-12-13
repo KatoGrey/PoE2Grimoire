@@ -2,7 +2,7 @@
 
 A Windows companion for Path of Exile 2. Follow a Maxroll guide, a Path of Building 2 build or a native PoE 2 plan. See your next passive, check support sockets and compare a drop without leaving the game.
 
-[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.7.1 release notes](docs/releases/v0.7.1.md) · [Build from source](#building--testing-from-source)
+[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.8.0 release notes](docs/releases/v0.8.0.md) · [Build from source](#building--testing-from-source)
 
 <p align="center">
   <img src="docs/screenshots/route.png" width="31%" alt="A pinned map marking the current and next passive">
@@ -15,6 +15,19 @@ A Windows companion for Path of Exile 2. Follow a Maxroll guide, a Path of Build
 In the GitHub release assets, choose the **Windows ZIP** for the installer and offline field guide, or the **Setup EXE** alone. Compare the file against the release checksum. The installer is unsigned. Extract the ZIP before opening **START HERE.html**.
 
 Press **F6** to open the dock, **Ctrl+F6** for fullscreen and **Shift+F6** for search. Use **G** and **P** beside the in-game panels. Copy an item with **Ctrl+C** or use **Ctrl+D** with Exiled Exchange 2.
+
+### New in 0.8.0
+
+- **Smart Hover** shows the numbers it can read. Try **Settings → Hover → Preview Smart Hover** without starting the game.
+- **Build → Gear → Personal goals** tracks up to three minimums per slot. A pair of gloves with 22 Life shows **8 short** against a goal of 30. Missing values stay unknown.
+- **Economy → Trade → Recent → Compare drops** compares two copied or pasted items for the same slot. Swap A and B to see what you gain and lose.
+- **Home → Build timeline** previews each stage of a multi-stage skill plan. See the gems that move, change level or need a new socket before committing to a switch.
+
+<p align="center">
+  <img src="docs/screenshots/hover-goals.png" width="38%" alt="The hover card reads 22 Life, sees a matching melee skill level and leaves cold resistance unknown">
+  <img src="docs/screenshots/drop-comparison.png" width="26%" alt="A second pair of gloves gives 40 more Life and 7% less cold resistance">
+  <img src="docs/screenshots/build-timeline.png" width="26%" alt="Previewing the next gem setup for Blade Plunge and Blade Conduit">
+</p>
 
 ### New in 0.7.0
 

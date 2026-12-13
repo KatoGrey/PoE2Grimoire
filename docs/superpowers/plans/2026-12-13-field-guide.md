@@ -54,4 +54,4 @@ Use existing app styles, a narrow dock and fullscreen. Preserve existing charact
 - [x] Show a short set of visible stat values, source-specific guide or personal matches and a plain language next action appropriate to the client. Use the clipboard comparison to establish exact numeric outcomes. Keep scans ephemeral.
 - [x] Verify in a local preview and isolated Windows overlay using the captured tooltip. Verify updates on changes of item or goal.
 - [x] Run typecheck, full tests and production build. Inspect screenshots.
-- [ ] Verify the packaged app in an isolated profile and verify installer hashes. Prepare 0.8.0 for local use.
+- [x] Verify the packaged app in an isolated profile and verify installer hashes. Prepare 0.8.0 for local use.
