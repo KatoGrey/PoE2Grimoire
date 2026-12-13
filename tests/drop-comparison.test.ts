@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { Trade } from '@r/views/Trade'
 import { DropComparison } from '@r/components/DropComparison'
 import { compareDrops } from '@shared/drop-comparison'
+import { equippedStats } from '@shared/my-exile'
 import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type AppState } from '@shared/types'
 import type { BubblePayload, ParsedEquipment } from '@shared/poe2-types'
 import { parsePoe2Clipboard } from '../src/main/poe2/clipboard-parser'
@@ -209,6 +210,52 @@ describe('manual paste evidence', () => {
     'Physical Damage: 20-40', 'Elemental Damage: ' + elemental, 'Attacks per Second: 1.50'
   ].join('\n'), 'Bows', 'Shortbow')
 
+  it('withholds unread defence properties across goals and both directions of a saved comparison', () => {
+    const old = paste('Dusk Track', 'Energy Shield: 1?\nArmour: 15 (augmented)')
+    const next = paste('Rune March', 'Energy Shield: 21 (augmented)\nArmour: 22')
+    expect(compareDrops([next, old]).rows).toEqual([
+      { label: 'Energy shield', after: 21 }, { label: 'Armour', before: 15, after: 22, delta: 7 }
+    ])
+    const es = { id: 'hunt:energyShield', statKey: 'filters.armour_filters.es', label: 'Total energy shield',
+      min: 15, required: false, rank: 1 }
+    const result = evaluateItemVerdict(old.copied, undefined, { goals: () => [es], equipped: { Boots: next.copied } })
+    expect(result.comparison.goals?.[0].value).toBeUndefined()
+    expect(result.comparison.rows).toEqual([{ label: 'Armour', before: 22, after: 15, delta: -7 }])
+    expect(result.deltas?.esDelta).toBeUndefined()
+    const reverse = evaluateItemVerdict(next.copied, undefined, { equipped: { Boots: old.copied } })
+    expect(reverse.deltas?.esDelta).toBeUndefined()
+    expect(reverse.comparison.rows).toEqual([{ label: 'Armour', before: 15, after: 22, delta: 7 }])
+  })
+
+  it('uses only complete weapon components for the saved comparison', () => {
+    const old = bow('Death Wind', '5-10, #-#').copied
+    const next = bow('Rune Wind', '20-30').copied
+    const result = evaluateItemVerdict(next, undefined, { equipped: { Weapon: old } })
+    expect(result.comparison.rows).toEqual([])
+    expect(result.deltas?.dpsDeltaPct).toBeUndefined()
+  })
+
+  it('keeps a partially parsed defence out of the character total, including legacy saved gear', () => {
+    const known = paste('Dusk Track', 'Energy Shield: 21\nArmour: 15').copied
+    const unknown = { ...paste('Rune March', 'Energy Shield: 1?\nArmour: 22').copied,
+      defences: { energyShield: 1, armour: 22 } }
+    const totals = equippedStats({ Boots: known, Gloves: unknown })
+    expect(totals.energyShield).toBeUndefined()
+    expect(totals.armour).toBe(37)
+  })
+
+  it('rejects numeric prefixes of unread armour, evasion, block, Spirit and critical chance', () => {
+    const old = paste('Dusk Track', 'Armour: 5?\nEvasion Rating: 2O\nChance to Block: 1%?\nSpirit: 1?')
+    const next = paste('Rune March', 'Armour: 25\nEvasion Rating: 40\nChance to Block: 5%\nSpirit: 9')
+    expect(compareDrops([next, old]).rows).toEqual([
+      { label: 'Spirit', after: 9 }, { label: 'Armour', after: 25 },
+      { label: 'Evasion', after: 40 }, { label: 'Block', after: 5, unit: '%' }
+    ])
+    const oldBow = bow('Death Wind', '5-10\nCritical Hit Chance: 1%?')
+    const nextBow = bow('Rune Wind', '20-30\nCritical Hit Chance: 5%')
+    expect(compareDrops([nextBow, oldBow], { slot: 'Weapon' }).rows).toContainEqual({ label: 'Weapon crit', after: 5, unit: '%' })
+  })
+
   it('withholds a partial life total when a second source has an unread roll', () => {
     const old = paste('Dusk Track', '+55 to maximum Life\n+# to maximum Life (rune)\n+5 to Strength')
     const next = paste('Rune March', '+70 to maximum Life\n+7 to Strength')
@@ -270,6 +317,13 @@ describe('manual paste evidence', () => {
     expect(view.rows).toContainEqual({ label: 'Elemental DPS', before: 0, after: 45, delta: 45 })
     expect(view.rows).toContainEqual({ label: 'Weapon DPS', before: 45, after: 90, delta: 45 })
     expect(view.rows.find(row => row.label === 'Chaos DPS')).toBeUndefined()
+  })
+
+  it('accepts consecutive damage type and augmentation annotations without losing the full range', () => {
+    const old = bow('Dusk Wind', '5-10 (Fire) (augmented), 5-10 (Cold)')
+    const next = bow('Rune Wind', '20-30')
+    expect(compareDrops([next, old], { slot: 'Weapon' }).rows)
+      .toContainEqual({ label: 'Elemental DPS', before: 22.5, after: 37.5, delta: 15 })
   })
 
   it('preserves a genuine zero even when every listed damage range is zero', () => {

@@ -8,11 +8,13 @@ type Attr = typeof attributes[keyof typeof attributes]
 
 export interface GearMeasures {
   mods: string[]
+  properties: ReturnType<typeof completeProperties>
   res: Partial<Record<Element, number>>
   maxRes: Partial<Record<Element, number>>
   attr: Partial<Record<Attr, number>>
   spirit?: number
   levels: Map<string, number>
+  unreadLevels?: Set<string>
   life?: number
   mana?: number
   movement?: number
@@ -39,7 +41,8 @@ function originalMods(item: ParsedEquipment) {
 
 export function measureGear(item: ParsedEquipment, simulated?: string[]): GearMeasures {
   const mods = simulated ?? originalMods(item)
-  const values: GearMeasures = { mods, res: {}, maxRes: {}, attr: {}, levels: new Map() }
+  const properties = completeProperties(item)
+  const values: GearMeasures = { mods, properties, res: {}, maxRes: {}, attr: {}, levels: new Map() }
   for (const raw of mods) {
     const text = raw.toLowerCase().trim().replace(/\s+/g, ' ')
     const res = /^([+-]?\d+)% to ((?:all )?(?:maximum )?(?:all )?)(?:(elemental|(?:fire|cold|lightning|chaos)(?: and (?:fire|cold|lightning|chaos))?) )?resistances?$/.exec(text)
@@ -87,15 +90,18 @@ export function measureGear(item: ParsedEquipment, simulated?: string[]): GearMe
     }, 0)
     values.spirit = item.spirit - originalBonus + (values.spirit ?? 0)
   }
+  if (properties.unread.has('spirit')) delete values.spirit
   return values
 }
 
 /** A general bonus applies to a specific skill category, never the reverse. */
 export function skillLevels(values: GearMeasures, label: string): number | undefined {
   const wanted = /level of (?:all )?([a-z ]*?)skills?\b/i.exec(label.toLowerCase())?.[1]?.trim().split(' ') ?? []
+  const applies = (category: string) => !category || category.split(' ').every(tag => wanted.includes(tag))
+  if (values.unreadLevels && [...values.unreadLevels].some(applies)) return
   let sum: number | undefined
   for (const [category, level] of values.levels) {
-    if (category && !category.split(' ').every(tag => wanted.includes(tag))) continue
+    if (!applies(category)) continue
     sum = (sum ?? 0) + level
   }
   return sum
@@ -124,29 +130,30 @@ export function gearChanges(
     rows.push(row)
   }
 
-  const oldWeapon = equipped?.weaponDps
-  const weapon = item.weaponDps
-  if (weapon && (!equipped || oldWeapon)) {
-    addRow('Weapon DPS', oldWeapon?.total, weapon.total)
-    addRow('Physical DPS', oldWeapon?.physical, weapon.physical)
-    addRow('Elemental DPS', oldWeapon?.elemental, weapon.elemental)
-    addRow('Chaos DPS', oldWeapon?.chaos, weapon.chaos)
-    addRow('Attacks / sec', oldWeapon?.aps, weapon.aps)
-    if (!equipped || (weapon.critChance !== undefined && oldWeapon?.critChance !== undefined))
-      addRow('Weapon crit', oldWeapon?.critChance, weapon.critChance, '%')
+  const from = prior?.properties
+  const to = current.properties
+  const property = (label: string, key: Exclude<keyof typeof to, 'unread'>, unit?: '%') => {
+    if (to[key] === undefined || (equipped && from?.[key] === undefined)) return
+    addRow(label, from?.[key], to[key], unit)
   }
+  property('Weapon DPS', 'total')
+  property('Physical DPS', 'physical')
+  property('Elemental DPS', 'elemental')
+  property('Chaos DPS', 'chaos')
+  property('Attacks / sec', 'aps')
+  property('Weapon crit', 'critChance', '%')
   for (const key of new Set([...current.levels.keys(), ...(prior?.levels.keys() ?? [])])) {
     const title = key ? key.charAt(0).toUpperCase() + key.slice(1) : 'All'
     addRow(title + ' skills', prior?.levels.get(key), current.levels.get(key))
   }
-  addRow('Spirit', prior?.spirit, current.spirit)
+  if (!from?.unread.has('spirit') && !to.unread.has('spirit')) addRow('Spirit', prior?.spirit, current.spirit)
   addRow('Maximum life', prior?.life, current.life)
   addRow('Maximum mana', prior?.mana, current.mana)
   addRow('Movement speed', prior?.movement, current.movement, '%')
-  addRow('Energy shield', equipped?.defences?.energyShield, item.defences?.energyShield)
-  addRow('Armour', equipped?.defences?.armour, item.defences?.armour)
-  addRow('Evasion', equipped?.defences?.evasion, item.defences?.evasion)
-  addRow('Block', equipped?.defences?.block, item.defences?.block, '%')
+  property('Energy shield', 'energyShield')
+  property('Armour', 'armour')
+  property('Evasion', 'evasion')
+  property('Block', 'block', '%')
   for (const key of elements) {
     addRow(names[key] + ' res.', prior?.res[key], current.res[key], '%')
     addRow('Max ' + key + ' res.', prior?.maxRes[key], current.maxRes[key], '%')
@@ -157,14 +164,14 @@ export function gearChanges(
   addRow('Spell damage', prior?.spell, current.spell, '%')
   addRow('Cast speed', prior?.cast, current.cast, '%')
   addRow('Attack speed', prior?.attack, current.attack, '%')
-  addRow('Sockets', equipped?.sockets, item.sockets)
+  property('Sockets', 'sockets')
   return rows
 }
 
 // A paste can include a second, unreadable roll for a stat already measured.
 // Use the shared matcher to identify affected keys only. Never add the placeholder to a total.
-export function completeMeasures(item: ParsedEquipment) {
-  const values = measureGear(item)
+export function completeMeasures(item: ParsedEquipment, simulated?: string[]) {
+  const values = measureGear(item, simulated)
   const unread = values.mods.flatMap(line => {
     const roll = /^([+#?\d-][^%\s]*)(%?\s+.+)$/.exec(line.replace(/\s+\((?:rune|implicit|crafted|augmented|enchant|fractured|desecrated)\)$/i, ''))
     return roll && !/^[+-]?\d+(?:\.\d+)?$/.test(roll[1]) ? ['0' + roll[2]] : []
@@ -178,11 +185,18 @@ export function completeMeasures(item: ParsedEquipment) {
     for (const key of Object.keys(affected[group])) Reflect.deleteProperty(values[group], key)
   }
   for (const key of affected.levels.keys()) values.levels.delete(key)
+  if (affected.levels.size) values.unreadLevels = new Set(affected.levels.keys())
   return values
 }
 
-// The clipboard parser defaults omitted socket and damage properties to zero
-// and sums any readable ranges. Check the original properties for completeness.
+const propertyNames = new Map([
+  ['armour', 'armour'], ['evasion rating', 'evasion'], ['energy shield', 'energyShield'],
+  ['block chance', 'block'], ['chance to block', 'block'], ['spirit', 'spirit'],
+  ['critical hit chance', 'critChance'], ['critical strike chance', 'critChance']
+])
+
+// Older saved copies can contain a numeric prefix or a subtotal of the readable
+// ranges. Validate the entire printed property before using it as a comparison.
 export function completeProperties(item: ParsedEquipment) {
   const weapon = item.weaponDps
   let sockets: number | undefined = item.sockets || undefined
@@ -190,8 +204,18 @@ export function completeProperties(item: ParsedEquipment) {
   let nonzero = false
   const seen = new Set<string>()
   const unread = new Set<string>()
-  for (const raw of item.raw.split(/\r\n?|\n/)) {
-    const line = raw.trim().toLowerCase().replace(/\s*\((?:augmented|fire|cold|lightning|physical|chaos)\)/g, '')
+  for (const raw of (item.raw ?? '').split(/\r\n?|\n/)) {
+    const line = raw.trim().toLowerCase()
+      .replace(/(?:\s*\((?:augmented|fire|cold|lightning|physical|chaos)\))+(?=\s*(?:,|$))/g, '').trim()
+    const colon = line.indexOf(':')
+    if (colon < 0) continue
+    const key = propertyNames.get(line.slice(0, colon))
+    if (key) {
+      const value = line.slice(colon + 1).trim()
+      const pattern = key === 'critChance' ? /^\d+(?:\.\d+)?%$/ : key === 'block' ? /^\d+%$/ : /^\d+$/
+      if (!pattern.test(value)) unread.add(key)
+      continue
+    }
     if (line.startsWith('sockets:')) {
       sockets = /^sockets:\s*(?:\d+|[srgbwao](?:[-\s]+[srgbwao])*)$/.test(line) ? item.sockets : undefined
       continue
@@ -219,8 +243,12 @@ export function completeProperties(item: ParsedEquipment) {
     return seen.has(key) ? weapon?.[key] ?? zero : weapon?.[key] || undefined
   }
   return {
-    sockets, aps, critChance: weapon?.critChance,
-    total: aps && !unread.size ? weapon?.total ?? zero : undefined,
+    unread, sockets, aps, critChance: unread.has('critChance') ? undefined : weapon?.critChance,
+    armour: unread.has('armour') ? undefined : item.defences?.armour,
+    evasion: unread.has('evasion') ? undefined : item.defences?.evasion,
+    energyShield: unread.has('energyShield') ? undefined : item.defences?.energyShield,
+    block: unread.has('block') ? undefined : item.defences?.block,
+    total: aps && ![...seen].some(key => unread.has(key)) ? weapon?.total ?? zero : undefined,
     physical: component('physical'), elemental: component('elemental'), chaos: component('chaos')
   }
 }

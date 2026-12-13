@@ -1,6 +1,7 @@
 import type { Character } from './types'
 import type { SkillStep } from './poe2-types'
 import type { CampaignReward } from './journey'
+import { completeProperties } from './gear-measures'
 
 export const vitals = {
   life:'Life', energyShield:'Energy shield', armour:'Armour', evasion:'Evasion',
@@ -26,13 +27,16 @@ export function readVitals(raw: unknown): Vitals {
 
 export function equippedStats(items: Character['equipped']) {
   const totals: Vitals = {}
+  const unread = new Set<Vital>()
   const requirements: Vitals = {}
   let count = 0
   for (const [slot,item] of Object.entries(items)) {
     if (!item || slot==='Weapon2' || slot==='Offhand2') continue
     count++
+    const properties = completeProperties(item)
     for (const key of ['armour','energyShield','evasion'] as const) {
-      const n = item.defences?.[key]
+      if (properties.unread.has(key)) unread.add(key)
+      const n = properties[key]
       if (n !== undefined && Number.isFinite(n)) totals[key] = (totals[key] ?? 0)+n
     }
     for (const key of attributes) {
@@ -40,6 +44,7 @@ export function equippedStats(items: Character['equipped']) {
       if (n !== undefined && Number.isFinite(n)) requirements[key] = Math.max(n,requirements[key] ?? 0)
     }
   }
+  for (const key of unread) delete totals[key]
   return {...totals, requirements, count}
 }
 

@@ -1,21 +1,32 @@
 import type { ParsedEquipment } from '@shared/poe2-types'
 import type { VisibleStat } from '@shared/field-read'
-import { weaponDamage } from '../poe2/clipboard-parser'
-import { gearChanges, measureGear } from '@shared/gear-measures'
+import { resolveSlotCandidates, weaponDamage } from '../poe2/clipboard-parser'
+import { completeMeasures, gearChanges } from '@shared/gear-measures'
 import type { TextLine } from './hover'
 
 /** PoE centres lines on their own tooltip. Exclude the neighbour before
  * checking the vertical gap, or a second column can bridge two tooltips. */
-export function gearColumn(title: TextLine, lines: TextLine[]) {
+export function gearColumn(title: TextLine, lines: TextLine[], isTitle?: (text: string) => boolean) {
   const cx = title.x + title.width / 2
   const h = Math.max(10, title.height)
   const column = lines.filter(line => line.y > title.y + title.height * 0.45 &&
     line.y - title.y < h * 37 && Math.abs(line.x + line.width / 2 - cx) <= h * 3.8)
     .sort((a,b) => a.y - b.y || a.x - b.x)
   const result: TextLine[] = []
+  const headers = new Set<string>()
+  let sawBonus = false
   let bottom = title.y + title.height
   for (const line of column) {
     if (line.y - bottom > Math.max(45, h * 2.7)) break
+    const text = line.text.trim().toLowerCase()
+    if (text === title.text.trim().toLowerCase() || isTitle?.(text)) break
+    const header = /^(requires?|requirements?|item level|item class|rarity|quality)\b/.exec(text)?.[1]
+    if (header && headers.has(header)) break
+    if (header) headers.add(header)
+    // Even without the base index, an equipment class after affixes starts a new tooltip.
+    if (sawBonus && /^[a-z'’ -]+$/.test(text) && !/\benergy shield$/.test(text) &&
+      resolveSlotCandidates(text.split(' ').at(-1)!).length) break
+    if (bonus.test(text)) sawBonus = true
     result.push(line)
     bottom = Math.max(bottom, line.y + line.height)
   }
@@ -110,7 +121,14 @@ export function measureLines(lines: TextLine[]) {
     const crit = /^critical (?:hit|strike) chance\s*:?\s*(\d+(?:\.\d+)?)%$/.exec(text)
     if (crit && +crit[1] <= 100) { critChance = +crit[1]; continue }
     if (!bonus.test(text)) {
-      if (/^(?:to |increased |[+\d-]|[tiol]\d)/.test(text)) incomplete = true
+      // Keep the stat identity when OCR mangles or entirely drops the number.
+      // A placeholder invalidates only the aggregates that this roll could affect.
+      const unread = /^(?:[+\-?#\dtiol][^\s]*\s+|%\s*)?((?:to|increased|reduced) .+)$/.exec(text)
+      if (unread) {
+        const percent = /%|resistances?$|^(?:increased|reduced) /.test(text)
+        item.explicits.push((percent ? '#% ' : '# ') + unread[1])
+      }
+      if (unread || /^(?:[+\d-]|[tiol]\d)/.test(text)) incomplete = true
       continue
     }
 
@@ -138,10 +156,10 @@ export function measureLines(lines: TextLine[]) {
     aps, critChance, physAvg: ranges.get('physical') ?? 0, chaosAvg: ranges.get('chaos') ?? 0,
     eleAvg: ['elemental','fire','cold','lightning'].reduce((n,key) => n + (ranges.get(key) ?? 0), 0)
   })
-  const measured: VisibleStat[] = gearChanges(item, measureGear(item)).map(({ label, after, unit }) => ({ label, value: after, unit }))
+  const measured: VisibleStat[] = gearChanges(item, completeMeasures(item)).map(({ label, after, unit }) => ({ label, value: after, unit }))
   return { item, rows: [...measured, ...rows], incomplete: incomplete || invalidDamage || (!!ranges.size && !aps) }
 }
 
-export function readGearTooltip(title: TextLine, lines: TextLine[]) {
-  return measureLines(gearColumn(title, lines))
+export function readGearTooltip(title: TextLine, lines: TextLine[], isTitle?: (text: string) => boolean) {
+  return measureLines(gearColumn(title, lines, isTitle))
 }

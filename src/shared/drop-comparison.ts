@@ -40,10 +40,9 @@ function recentDrops(checks: BubblePayload[], selection: DropSelection) {
     const drop = dropFor(check)
     if (!drop) continue
     const { item, lines, id } = drop
-    const { armour, energyShield, evasion, block } = item.defences ?? {}
     const key = JSON.stringify([
       item.slotCandidates, item.name, item.baseType, item.rarity, item.ilvl, item.quality,
-      item.corrupted, item.mirrored, drop.properties, armour, energyShield, evasion, block,
+      item.corrupted, item.mirrored, drop.properties,
       item.spirit, item.requirements.level,
       lines.map(lineKey).sort()
     ])
@@ -106,10 +105,10 @@ function readings({ item: a, properties: from }: Drop, { item: b, properties: to
   add('Maximum life', first.life, second.life)
   add('Maximum mana', first.mana, second.mana)
   add('Movement speed', first.movement, second.movement, '%')
-  add('Energy shield', a.defences?.energyShield, b.defences?.energyShield)
-  add('Armour', a.defences?.armour, b.defences?.armour)
-  add('Evasion', a.defences?.evasion, b.defences?.evasion)
-  add('Block', a.defences?.block, b.defences?.block, '%')
+  add('Energy shield', from.energyShield, to.energyShield)
+  add('Armour', from.armour, to.armour)
+  add('Evasion', from.evasion, to.evasion)
+  add('Block', from.block, to.block, '%')
   for (const key of ['fire', 'cold', 'lightning', 'chaos'] as const) {
     add(key[0].toUpperCase() + key.slice(1) + ' res.', first.res[key], second.res[key], '%')
     add('Max ' + key + ' res.', first.maxRes[key], second.maxRes[key], '%')

@@ -12,13 +12,15 @@ import {
   type VerdictKind
 } from '@shared/poe2-types'
 import type { Character } from '@shared/types'
-import type { GearComparisonData, GearPriority, GearVerdict } from '@shared/gear-comparison'
-import { completeMeasures, completeProperties, measureGear, gearChanges, skillLevels, type GearMeasures } from '@shared/gear-measures'
+import { verdictForSlot, type GearComparisonData, type GearPriority, type GearVerdict } from '@shared/gear-comparison'
+import { completeMeasures, measureGear, gearChanges, skillLevels, type GearMeasures } from '@shared/gear-measures'
 
 export interface ItemVerdictOptions {
   equipped?: Partial<Record<GearSlotKey, ParsedEquipment>>
   character?: Character
   goals?: (slot: GearSlotKey) => PriorityStat[]
+  /** Refreshing a recorded copy may change the best slot, but never its goals. */
+  recorded?: ItemVerdict
 }
 
 const ELE_RES_CAP = 75
@@ -193,7 +195,8 @@ const scopedStat = /\b(?:while|when|per(?! second\b)|if|during|against|recently|
 
 /** The supplied list may model a replacement rune. Don't reuse stale parsed totals. */
 export function matchesPriorityStat(priority: PriorityStat, item: ParsedEquipment, allMods: string[], strict = false): boolean {
-  return measurePriority(priority, item, measureGear(item, allMods), strict).met
+  const values = strict ? completeMeasures(item, allMods) : measureGear(item, allMods)
+  return measurePriority(priority, item, values, strict).met
 }
 
 /** User targets are independent of build scores, including on alternative slots. */
@@ -202,14 +205,13 @@ export function checkGoals(
 ): import('@shared/field-read').GoalCheck[] {
   if (!goals.length) return []
   const values = completeMeasures(item)
-  const dps = item.weaponDps && completeProperties(item)
   return goals.map(goal => {
     let value: number | undefined
     if (!item.unidentified) {
       if (/\bdps$/i.test(goal.label)) {
         const key = /physical/i.test(goal.label) ? 'physical' : /elemental/i.test(goal.label) ? 'elemental'
           : /chaos/i.test(goal.label) ? 'chaos' : 'total'
-        value = dps?.[key]
+        value = values.properties[key]
       } else {
         const resistance = /^(fire|cold|lightning|chaos) resistance$/i.exec(goal.label)
         const attribute = /^(str|dex|int)(?:ength|terity|elligence)$/i.exec(goal.label)
@@ -232,7 +234,7 @@ function measurePriority(
 ): PriorityValue {
   const combined = `${priority.label} ${priority.id} ${priority.statKey ?? ''}`.toLowerCase()
   const labelLower = priority.label.toLowerCase()
-  const { attr } = values
+  const { attr, properties } = values
   const measured = (matched: boolean, value?: number): PriorityValue => ({
     met: matched && (priority.min === undefined || (value !== undefined && value >= priority.min)),
     value: matched ? value : undefined
@@ -244,15 +246,15 @@ function measurePriority(
   // Maxroll's trade filter IDs describe the final property shown on the item.
   // A local increase to critical chance, for example, is not the weapon's crit.
   switch (priority.statKey ?? priority.id) {
-    case 'filters.weapon_filters.crit': return positive(item.weaponDps?.critChance)
-    case 'filters.weapon_filters.aps': return positive(item.weaponDps?.aps)
-    case 'filters.weapon_filters.dps': return positive(item.weaponDps?.total)
-    case 'filters.weapon_filters.pdps': return positive(item.weaponDps?.physical)
-    case 'filters.weapon_filters.edps': return positive(item.weaponDps?.elemental)
-    case 'filters.armour_filters.ev': return positive(item.defences?.evasion)
-    case 'filters.armour_filters.ar': return positive(item.defences?.armour)
-    case 'filters.armour_filters.es': return positive(item.defences?.energyShield)
-    case 'filters.armour_filters.block': return positive(item.defences?.block)
+    case 'filters.weapon_filters.crit': return positive(properties.critChance)
+    case 'filters.weapon_filters.aps': return positive(properties.aps)
+    case 'filters.weapon_filters.dps': return positive(properties.total)
+    case 'filters.weapon_filters.pdps': return positive(properties.physical)
+    case 'filters.weapon_filters.edps': return positive(properties.elemental)
+    case 'filters.armour_filters.ev': return positive(properties.evasion)
+    case 'filters.armour_filters.ar': return positive(properties.armour)
+    case 'filters.armour_filters.es': return positive(properties.energyShield)
+    case 'filters.armour_filters.block': return positive(properties.block)
   }
   if (scopedStat.test(labelLower)) {
     const exact = matchTemplatePriority(priority.label, values.mods, true)
@@ -292,16 +294,16 @@ function measurePriority(
     return positive(pct.matched ? pct.total : undefined)
   }
   if (/\b[pe]?dps\b/.test(labelLower)) {
-    if (/physical|pdps/.test(labelLower)) return positive(item.weaponDps?.physical)
-    if (/elemental|edps/.test(labelLower)) return positive(item.weaponDps?.elemental)
-    if (/chaos/.test(labelLower)) return positive(item.weaponDps?.chaos)
-    return positive(item.weaponDps?.total)
+    if (/physical|pdps/.test(labelLower)) return positive(properties.physical)
+    if (/elemental|edps/.test(labelLower)) return positive(properties.elemental)
+    if (/chaos/.test(labelLower)) return positive(properties.chaos)
+    return positive(properties.total)
   }
   if (/\bsockets?\b/.test(labelLower) && !/socketed/.test(labelLower)) return positive(item.sockets)
   if (/\btotal\b/.test(labelLower)) {
-    if (/\benergy shield\b/.test(labelLower)) return positive(item.defences?.energyShield)
-    if (/\barmour\b/.test(labelLower)) return positive(item.defences?.armour)
-    if (/\bevasion\b/.test(labelLower)) return positive(item.defences?.evasion)
+    if (/\benergy shield\b/.test(labelLower)) return positive(properties.energyShield)
+    if (/\barmour\b/.test(labelLower)) return positive(properties.armour)
+    if (/\bevasion\b/.test(labelLower)) return positive(properties.evasion)
   }
   if (/\benergy\s+shield\b|energy_shield/i.test(combined)) {
     if (/\brecharge\b/i.test(combined)) {
@@ -597,20 +599,19 @@ function computeDeltas(
     deltas.int = (itemAttr.int ?? 0) - (eqAttr.int ?? 0)
   }
 
-  if (item.weaponDps && equipped.weaponDps && equipped.weaponDps.total > 0) {
-    deltas.dpsDeltaPct = round1(
-      ((item.weaponDps.total - equipped.weaponDps.total) / equipped.weaponDps.total) * 100
-    )
+  const from = old.properties, to = current.properties
+  if (to.total !== undefined && from.total && from.total > 0) {
+    deltas.dpsDeltaPct = round1(((to.total - from.total) / from.total) * 100)
   }
 
-  if (item.defences?.energyShield !== undefined || equipped.defences?.energyShield !== undefined) {
-    deltas.esDelta = (item.defences?.energyShield ?? 0) - (equipped.defences?.energyShield ?? 0)
+  if (to.energyShield !== undefined && from.energyShield !== undefined) {
+    deltas.esDelta = to.energyShield - from.energyShield
   }
-  if (item.defences?.armour !== undefined || equipped.defences?.armour !== undefined) {
-    deltas.armourDelta = (item.defences?.armour ?? 0) - (equipped.defences?.armour ?? 0)
+  if (to.armour !== undefined && from.armour !== undefined) {
+    deltas.armourDelta = to.armour - from.armour
   }
-  if (item.defences?.evasion !== undefined || equipped.defences?.evasion !== undefined) {
-    deltas.evasionDelta = (item.defences?.evasion ?? 0) - (equipped.defences?.evasion ?? 0)
+  if (to.evasion !== undefined && from.evasion !== undefined) {
+    deltas.evasionDelta = to.evasion - from.evasion
   }
 
   return Object.keys(deltas).length > 0 ? deltas : undefined
@@ -1016,23 +1017,34 @@ function chooseBest(results: GearVerdict[], equipped: Equipped): GearVerdict {
   })
 }
 
+export function eligibleSlots(item: ParsedEquipment, gear: Poe2GearItem[] = []) {
+  const weapon = item.slotCandidates.includes('Weapon') || item.slotCandidates.includes('Weapon2')
+  return [...new Set(item.slotCandidates)].filter(slot => {
+    if (!weapon || (slot !== 'Offhand' && slot !== 'Offhand2')) return true
+    // Older recorded checks can contain the pre-correction slot candidates.
+    if (/^(?:spears?|flails?|wands?)$/i.test(item.itemClass)) return false
+    return !isNonWeaponOffhandTarget(gear.find(g => g.slot === slot))
+  })
+}
+
 export function evaluateItemVerdict(
   item: ParsedEquipment,
   sheet?: Poe2BuildSheet,
   opts?: ItemVerdictOptions
 ): GearVerdict {
   const equipped = { ...opts?.character?.equipped, ...opts?.equipped }
-  const weapon = item.slotCandidates.includes('Weapon') || item.slotCandidates.includes('Weapon2')
-  const slots = [...new Set(item.slotCandidates)].filter(slot => {
-    if (!weapon || (slot !== 'Offhand' && slot !== 'Offhand2')) return true
-    // Older recorded checks can contain the pre-correction slot candidates.
-    if (/^(?:spears?|flails?|wands?)$/i.test(item.itemClass)) return false
-    return !isNonWeaponOffhandTarget(sheet?.gear.find(g => g.slot === slot))
-  })
+  const slots = eligibleSlots(item, sheet?.gear)
   const current = measureGear(item)
   if (!slots.length) return evaluateSlot(item, current, sheet, undefined, equipped, opts?.character)
   const results = slots.map(slot => evaluateSlot(item, current, sheet, slot, equipped, opts?.character))
   for (const result of results) {
+    if (opts?.recorded) {
+      const previous = verdictForSlot(opts.recorded, result.slot)
+      if (previous.slot === result.slot && previous.comparison?.goals) {
+        result.comparison.goals = previous.comparison.goals
+      }
+      continue
+    }
     const goals = result.slot && opts?.goals?.(result.slot)
     if (goals?.length) result.comparison.goals = checkGoals(goals, item)
   }
@@ -1047,10 +1059,10 @@ export function evaluateItemVerdict(
  * damage increases total DPS. Spell-only goals don't use weapon DPS as a tie-break. */
 function attackFit(
   priorities: GearPriority[],
-  weapon?: ParsedEquipment['weaponDps'],
-  old?: ParsedEquipment['weaponDps']
+  weapon: GearMeasures['properties'],
+  old?: GearMeasures['properties']
 ) {
-  if (!weapon || !old) return
+  if (!old) return
   const goals = priorities.map(p => p.label).filter(label => !/\b(?:spells?|minions?)\b/i.test(label))
   if (!goals.some(label => /\b(?:[pe]?dps|attack speed|physical damage|attack damage|damage with attacks)\b/i.test(label))) return
   const goal = goals.find(label => /\b[pe]?dps\b/i.test(label)) ??
@@ -1058,7 +1070,7 @@ function attackFit(
   const key = /physical|pdps/i.test(goal) ? 'physical'
     : /elemental|edps/i.test(goal) ? 'elemental'
     : /chaos/i.test(goal) ? 'chaos' : 'total'
-  if (!old[key]) return
+  if (!old[key] || weapon[key] === undefined) return
   const pct = round1(100 * (weapon[key] - old[key]) / old[key])
   return { key, pct }
 }
@@ -1102,7 +1114,7 @@ function evaluateSlot(
   const craftingHint = buildCraftingHint(item, breakdown.missingRequired, unmatchedOptional)
   const conflict = handConflict(item, slot, allEquipped)
   const { warnings, canEquip } = evaluateWarningsAndEquip(item, slot, allEquipped, character, current, old, conflict)
-  const attack = attackFit(comparison.priorities, item.weaponDps, equipped?.weaponDps)
+  const attack = attackFit(comparison.priorities, current.properties, old?.properties)
   if (attack && attack.pct < 0 && (deltas?.dpsDeltaPct ?? 0) >= 0) {
     warnings.push('The build prioritizes ' + attack.key + ' DPS, down ' + Math.abs(attack.pct) + '%.')
   }

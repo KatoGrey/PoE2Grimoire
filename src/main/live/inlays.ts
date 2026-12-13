@@ -323,12 +323,13 @@ export class Inlays {
       )
 
     const advice = this.options.guide ? this.buildAdvice() : undefined
+    const knownBase = (candidate: string) => {
+      const entry = this.bases.get(marketKey(candidate))
+      return !!entry?.itemClass && !entry.type
+    }
     const candidates = lines.filter(l => readableTitle(area, l)).map(line => {
       if (!advice || cached || this.classify(marketKey(line.text), true)) return line
-      const text = magicBase(line, lines, candidate => {
-        const entry = this.bases.get(marketKey(candidate))
-        return !!entry?.itemClass && !entry.type
-      })
+      const text = magicBase(line, lines, knownBase)
       return text ? { ...line, text } : line
     })
     const match = nearestTitle(
@@ -406,7 +407,7 @@ export class Inlays {
       }
     } else if (base?.itemClass && !base.type && !type && advice && !advice.gemKeys.has(key)) {
       hint = gearHint(base, title, lines, {
-        gear: advice.ctx.gear, equipped: advice.ctx.equipped,
+        gear: advice.ctx.gear, equipped: advice.ctx.equipped, knownBase,
         goals: advice.ctx.goals, canCopy: advice.ctx.canCopy, cached, cloud: this.port.cloud()
       }) ?? hint
     }

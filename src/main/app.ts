@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { diagnostic } from '../shared/inspection'
 import { parseLines } from './live/snapshot'
-import { craftSelection } from '../shared/workspace-navigation'
+import { checkSelection, craftSelection } from '../shared/workspace-navigation'
 import { readVitals } from '../shared/my-exile'
 import {
   app,
@@ -2269,6 +2269,7 @@ export class PoE2GrimoireApp {
     if (this.activeBubble?.kind !== 'equipment') return
     const ctx = this.currentBuildContext()
     const verdict = evaluateItemVerdict(this.activeBubble.verdict.item, ctx?.sheet, {
+      recorded: this.activeBubble.verdict,
       character: char,
       equipped: char.equipped
     })
@@ -2399,8 +2400,8 @@ export class PoE2GrimoireApp {
       this.pushState(()=>this.command({type:'craft',id}))
     })
     this.handle('checks:open',id=>{
-      const check=this.activeBubble?.id===id?this.activeBubble:this.recentChecks.find(p=>p.id===id)
-      if(!check || check.source==='hover')return
+      const check = checkSelection(id, this.activeBubble, this.recentChecks)
+      if (!check) return
       this.recentChecks=[check,...this.recentChecks.filter(p=>p.id!==id)].slice(0,40)
       this.dismissBubble()
       this.setTab('trade')

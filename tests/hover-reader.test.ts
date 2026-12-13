@@ -184,7 +184,10 @@ it('reads stats with an unranked target and replaces the same base when only the
     stdin: input, stdout: output, stderr: new PassThrough(), kill: vi.fn()
   }))
   const data = new GameDataStore('unused')
-  vi.spyOn(data, 'get').mockReturnValue({ items: { gloves: { name: 'Torn Gloves', item_class: 'Gloves' } } })
+  vi.spyOn(data, 'get').mockReturnValue({ items: {
+    gloves: { name: 'Torn Gloves', item_class: 'Gloves' },
+    boots: { name: 'Rawhide Boots', item_class: 'Boots' }
+  } })
   let held = false
   const runner = new Inlays('fixture', data, {
     game: () => ({ x: 0, y: 0, width: 1600, height: 900 }),
@@ -210,8 +213,10 @@ it('reads stats with an unranked target and replaces the same base when only the
       await vi.advanceTimersByTimeAsync(100)
       expect(input.read()?.toString()).toContain('viewport')
       output.write(JSON.stringify([
-        { x: 395, y: 390, width: 110, height: 18, text: 'Torn Gloves' },
-        { x: 350, y: 425, width: 200, height: 16, text: '+' + value + ' to maximum Life' }
+        { x: 395, y: 390, width: 110, height: 20, text: 'Torn Gloves' },
+        { x: 350, y: 450, width: 200, height: 20, text: '+' + value + ' to maximum Life' },
+        { x: 350, y: 505, width: 200, height: 20, text: value === 22 ? 'Rawhide Boots' : 'Agile Rawhide Boots of the Fox' },
+        { x: 350, y: 565, width: 200, height: 20, text: '+35 to maximum Life' }
       ]) + '\n')
       const hint = show.mock.lastCall?.[2]
       expect(hint.field?.rows).toEqual([expect.objectContaining({ label: 'Maximum life', value })])

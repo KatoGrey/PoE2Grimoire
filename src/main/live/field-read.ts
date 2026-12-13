@@ -1,6 +1,6 @@
 import { GEAR_SLOT_LABELS } from '@shared/poe2-types'
 import type { FieldRead } from '@shared/field-read'
-import { checkGoals } from '../poe2/item-verdict'
+import { checkGoals, eligibleSlots } from '../poe2/item-verdict'
 import { gearChanges, completeMeasures } from '@shared/gear-measures'
 import { resolveSlotCandidates } from '../poe2/clipboard-parser'
 import { gearColumn, readGearTooltip } from './field-measures'
@@ -17,20 +17,29 @@ export interface GearContext {
   cloud: boolean
   canCopy?: boolean
   cached?: boolean
+  knownBase?: (name: string) => boolean
 }
 type Base = { name: string; itemClass?: string; icon?: string }
 
 /** Magic names include a prefix, a suffix, or both. Never guess a partial
  * name from prose, a cached ground label, or a lone stat. */
-export function magicBase(title: TextLine, lines: TextLine[], known: (text: string) => boolean) {
-  const text = title.text.trim()
+function affixedBase(raw: string, known: (text: string) => boolean) {
+  const text = raw.trim()
   if (text.length > 78 || !/^[a-z][a-z'’ -]+$/i.test(text)) return
   const prefix = text.replace(/\s+of\s+(?:[a-z'’-]+\s+){0,3}[a-z'’-]+$/i, '')
   const stripped = prefix.replace(/^[a-z'’-]+\s+/i, '')
-  const candidate = [prefix, stripped].find(name => name !== text && name.length > 3 && known(name))
+  return [prefix, stripped].find(name => name !== text && name.length > 3 && known(name))
+}
+
+function equipmentTitle(known: (text: string) => boolean) {
+  return (text: string) => known(text) || !!affixedBase(text, known)
+}
+
+export function magicBase(title: TextLine, lines: TextLine[], known: (text: string) => boolean) {
+  const candidate = affixedBase(title.text, known)
   if (!candidate) return
   const property = /^(?:requires|requirements|item level|quality|energy shield|armour|evasion(?: rating)?|physical damage|attacks per second|spirit)\s*:?\s*(?:level\s*)?\+?\d/i
-  if (gearColumn(title, lines).slice(0, 8).some(line => property.test(line.text.trim()))) return candidate
+  if (gearColumn(title, lines, equipmentTitle(known)).slice(0, 8).some(line => property.test(line.text.trim()))) return candidate
 }
 
 function targetFor(gear: Poe2GearItem | undefined, item: ParsedEquipment) {
@@ -61,10 +70,12 @@ function rowRank(label: string) {
 /** A glance card is deliberately separate from the copied-item verdict. Never
  * turn an unobserved mod into a loss, a failed requirement or a sale price. */
 export function gearHint(base: Base, title: TextLine, lines: TextLine[], context: GearContext): InlayHint | undefined {
-  const { item, rows, incomplete } = readGearTooltip(title, context.cached ? [] : lines)
+  const boundary = context.knownBase && equipmentTitle(context.knownBase)
+  const { item, rows, incomplete } = readGearTooltip(title, context.cached ? [] : lines, boundary)
   item.baseType = item.name = base.name
   item.itemClass = base.itemClass ?? ''
-  const slots = resolveSlotCandidates(item.itemClass)
+  item.slotCandidates = resolveSlotCandidates(item.itemClass)
+  const slots = eligibleSlots(item, context.gear)
   if (!slots.length) return
   const candidates = slots.map(slot => {
     const gear = context.gear.find(g => g.slot === slot)

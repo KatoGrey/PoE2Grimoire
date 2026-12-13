@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { magicBase, gearHint, readGearTooltip, type GearContext } from '../src/main/live/field-read'
 import type { TextLine } from '../src/main/live/hover'
 import { evaluateItemVerdict, matchesPriorityStat } from '../src/main/poe2/item-verdict'
+import { parsePoe2Clipboard } from '../src/main/poe2/clipboard-parser'
+import { craftSelection, checkSelection } from '../src/shared/workspace-navigation'
 import type { ParsedEquipment, Poe2GearItem, PriorityStat } from '../src/shared/poe2-types'
 
 const title: TextLine = { text: 'TORN GLOVES', x: 885, y: 97, width: 260, height: 32 }
@@ -29,6 +31,91 @@ const gear: ParsedEquipment = { name: 'Old', kind: 'equipment', baseType: 'Torn 
 const ctx: GearContext = { gear: [target], cloud: false }
 
 describe('screen measurements', () => {
+  it('excludes a guide shield slot before weighing personal goals for a one-handed mace', () => {
+    const shield: Poe2GearItem = { ...target, slot: 'Offhand', name: 'Iron Shield' }
+    const hint = gearHint({ name: 'Club', itemClass: 'One Hand Maces' }, title,
+      body('+25% to Fire Resistance'), {
+        gear: [shield], cloud: false,
+        goals: slot => slot === 'Offhand' ? [goal('fire', 'Fire resistance', 20)] : []
+      })!
+    expect(hint.caption).not.toContain('Iron Shield')
+    expect(hint.field?.goals).toEqual([])
+    expect(hint.field?.alternate).toBeUndefined()
+    expect(hint.field?.rows[0].value).toBe(25)
+  })
+
+  it.each(['+2O% to Fire Resistance', 'TO FIRE RESISTANCE', '% to Fire Resistance'])(
+    'withholds the affected total, goal and guide match for an unread second roll of %s', unread => {
+      const fire = goal('fire', 'Fire resistance', 20)
+      const cold = goal('cold', 'Cold resistance', 10)
+      const field = gearHint(base, title, body('+12% to all Elemental Resistances', unread), {
+        ...ctx, goals: () => [fire, cold],
+        gear: [{ ...target, priority: { required: [{ ...fire, min: 10 }, cold], optional: [] } }]
+      })!.field!
+      expect(field.rows.map(row => [row.label, row.value])).toEqual([['Cold res.', 12], ['Lightning res.', 12]])
+      expect(field.goals.map(g => g.value)).toEqual([undefined, 12])
+      expect(field.guide).toEqual(['Cold resistance'])
+      expect(field.incomplete).toBe(true)
+    })
+
+  it('stops at another item header when the second title is unreadable', () => {
+    const read = readGearTooltip(title, body('Requires Level 10', '+12% to Fire Resistance',
+      'Requires Level 15', '+35% to Fire Resistance'))
+    expect(read.rows.map(r => r.value)).toEqual([12])
+  })
+
+  it('separates vertically aligned equipment even without an indexed base list', () => {
+    const line = (text: string, y: number) => ({ text, x: 100, width: 200, height: 20, y })
+    const read = readGearTooltip(line('Torn Gloves', 0), [line('+12% to Fire Resistance', 60),
+      line('Rawhide Boots', 115), line('+35% to Fire Resistance', 175)])
+    expect(read.rows.map(r => r.value)).toEqual([12])
+  })
+
+  it('does not treat a wrapped Energy Shield modifier as a new equipment title', () => {
+    const read = readGearTooltip(title, body('+18 to maximum Life', '15% increased maximum',
+      'Energy Shield', '+12% to Fire Resistance'))
+    expect(read.rows.map(r => r.label)).toContain('Fire res.')
+  })
+
+  it('withholds unread life and skill totals including missing digits, while retaining unrelated rolls', () => {
+    const field = gearHint(base, title, body('+15 to maximum Life', 'TO MAXIMUM LIFE',
+      '+2 to Level of all Melee Skills', '+? to Level of all Skills', '+20% to Cold Resistance'),
+      { ...ctx, goals: () => goals })!.field!
+    expect(field.goals.map(g => g.value)).toEqual([undefined, undefined, 20])
+    expect(field.rows.map(row => row.label)).not.toContain('Maximum life')
+    expect(field.rows.find(r => r.label === 'Cold res.')?.value).toBe(20)
+  })
+
+  it('does not compare a complete bow against an incomplete saved damage total', () => {
+    const bow = parsePoe2Clipboard(['Item Class: Bows', 'Rarity: Rare', 'Death Wind', 'Shortbow', '--------',
+      'Physical Damage: 20-40', 'Elemental Damage: 5-10, #-#', 'Attacks per Second: 1.50'].join('\n')) as ParsedEquipment
+    const field = gearHint({ name: 'Shortbow', itemClass: 'Bows' }, title,
+      body('Physical Damage: 20-40', 'Elemental Damage: 20-30', 'Attacks per Second: 1.50'),
+      { ...ctx, equipped: { Weapon: bow } })!.field!
+    expect(field.rows.find(r => r.label === 'Weapon DPS')?.value).toBe(82.5)
+    expect(field.rows.find(r => r.label === 'Weapon DPS')?.delta).toBeUndefined()
+    expect(field.rows.find(r => r.label === 'Elemental DPS')?.delta).toBeUndefined()
+    expect(field.compared).toBeUndefined()
+  })
+
+  it('keeps goal snapshots by slot when saving changes the preferred ring', () => {
+    const ring: ParsedEquipment = { ...gear, itemClass: 'Rings', slotCandidates: ['Ring', 'Ring2'] }
+    const recorded = evaluateItemVerdict(ring, undefined, { goals: slot => slot === 'Ring' ? [goals[0]] : [goals[2]] })
+    const refreshed = evaluateItemVerdict(ring, undefined, { recorded, equipped: { Ring2: ring } })
+    expect(refreshed.slot).toBe('Ring2')
+    expect(refreshed.comparison.goals).toMatchObject([{ label: 'Cold resistance', min: 15, value: 8 }])
+    expect(refreshed.alternatives?.[0].comparison.goals).toMatchObject([{ label: 'Maximum life', min: 30, value: 15 }])
+    expect(recorded.comparison.equippedName).toBeUndefined()
+  })
+
+  it('opens the original check in both Craft and Trade after saving gear refreshes the bubble', () => {
+    const original = { id: 'copy', kind: 'equipment', source: 'ctrl-c', side: 'right', at: 1,
+      verdict: evaluateItemVerdict(gear, undefined, { goals: () => goals }) } as const
+    const active = { ...original, verdict: evaluateItemVerdict(gear, undefined, { equipped: { Gloves: gear } }) }
+    expect(craftSelection('copy', active, [original])).toEqual(original)
+    expect(checkSelection('copy', active, [original])).toEqual(original)
+  })
+
   it('shows useful values without a stat list and separates printed ES from the local increase', () => {
     const hint = gearHint(base, title, gloves, ctx)!
     expect(hint.name).toBe('Torn Gloves')
