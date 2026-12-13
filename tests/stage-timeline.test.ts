@@ -137,6 +137,46 @@ it('does not downgrade or upgrade an unchanged copy when identical links have di
   ])
 })
 
+it.each([
+  [{ quality: 0 }, { quality: 20 }, { quality: 20 }],
+  [{ level: 4 }, { level: 6 }, { level: 6 }],
+  [{ quality: 0 }, { quality: 20 }, { level: 6, quality: 20 }],
+  [{ level: 4, quality: 0 }, { level: 6, quality: 20 }, { quality: 20 }]
+])('moves a displaced support that already meets the target instead of upgrading another copy (%o, %o, %o)',
+  (low, high, target) => {
+    const spark = group('Spark', ['Echo'])
+    const arc = group('Arc', ['Echo'])
+    const bolt = group('Bolt', ['Echo'])
+    Object.assign(spark.supports[0], low)
+    Object.assign(arc.supports[0], high)
+    Object.assign(bolt.supports[0], target)
+    const plan = stageTimeline([
+      step(0, 'Start', [spark, arc]), step(1, 'Swap', [bolt])
+    ], 1, { variant: 0 }, 0)!
+    const { changes, ranks } = stageTransition(plan)
+    expect(changes.filter(c => c.gem.id === 'Echo')).toMatchObject([
+      { kind: 'move', from: { skill: 'Arc' }, to: { skill: 'Bolt' } },
+      { kind: 'remove', from: { skill: 'Spark' }, gem: low }
+    ])
+    expect(ranks).toEqual([])
+  })
+
+it('reserves intact links and fully specified moved copies before matching a partially specified target', () => {
+  const echo = (name: string, level?: number) => ({
+    ...group(name, []), supports: [{ ...gem('Echo', 'support'), quality: 20, level }]
+  })
+  const plan = stageTimeline([
+    step(0, 'Start', [echo('Spark', 7), echo('Arc', 7), echo('Orb', 8)]),
+    step(1, 'Swap', [echo('Bolt'), echo('Nova', 7), echo('Spark', 7)])
+  ], 1, { variant: 0 }, 0)!
+  const { changes, ranks } = stageTransition(plan)
+  expect(changes.filter(c => c.gem.id === 'Echo')).toMatchObject([
+    { kind: 'move', from: { skill: 'Orb' }, to: { skill: 'Bolt' } },
+    { kind: 'move', from: { skill: 'Arc' }, to: { skill: 'Nova' } }
+  ])
+  expect(ranks).toEqual([])
+})
+
 it('keeps a long set of rank changes compact while still showing a moved support and its new rank', () => {
   const old = group('Spark', ['Echo'])
   const next = group('Bolt', ['Echo'])

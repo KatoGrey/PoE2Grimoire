@@ -112,7 +112,14 @@ function compare(before: SkillStep | undefined, stage: SkillStep) {
   const sameGem = (a: Placement, b: Placement) => a.gem.id === b.gem.id && !!a.slot.socket === !!b.slot.socket
   const sameSetup = (a: Placement, b: Placement) => sameGem(a, b) && groups.matched.get(b.setup) === a.setup
   const sameSlot = (a: Placement, b: Placement) => sameSetup(a, b) && a.slot.socket === b.slot.socket
-  const { matched, unused } = pair(placements(old), incoming, [sameSlot, sameSetup, sameGem])
+  // Preserve linked gems, then reserve displaced copies with exact ranks. A partial
+  // match needs at least one known value in common and no conflicting values.
+  const exactRank = (a: Placement, b: Placement) => sameGem(a, b) && sameRank(a.gem, b.gem)
+  const knownRank = (a: Placement, b: Placement) => sameGem(a, b) &&
+    ((Number.isFinite(a.gem.level) && a.gem.level === b.gem.level) ||
+      (Number.isFinite(a.gem.quality) && a.gem.quality === b.gem.quality)) &&
+    !changedValue(a.gem.level, b.gem.level) && !changedValue(a.gem.quality, b.gem.quality)
+  const { matched, unused } = pair(placements(old), incoming, [sameSlot, sameSetup, exactRank, knownRank, sameGem])
   const changes: StageChange[] = []
   const ranks: GemRankChange[] = []
   for (const target of incoming) {
