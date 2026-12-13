@@ -211,6 +211,9 @@ npm run dev
 # 5. Build production Electron bundles (out/main, out/preload, out/renderer)
 npm run build
 
+# Optional Windows desktop check using a temporary profile and synthetic items
+node scripts/check-overlay.cjs
+
 # 6. Package Windows NSIS installer (dist/PoE2Grimoire-Setup-<version>.exe)
 npm run dist
 

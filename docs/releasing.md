@@ -1,6 +1,6 @@
 # Windows release process
 
-Build with Windows x64, Node 24 and npm. The Windows installer is unsigned. GitHub downloads are manual and the app never tries to install an update from a private repository.
+Build with Windows x64, Node 24 and npm. The Windows installer is unsigned. Since 0.7.2 the app can notify players of newer public GitHub releases. Publishing a release makes it visible to existing installations.
 
 ## Verify a candidate
 
@@ -17,8 +17,9 @@ npm run dist
 npm run share
 ```
 
-3. Review the checksum file under `dist`. It includes the setup executable and the Windows ZIP. The checksum inside the ZIP covers the installer only. Verify the packaged reader with `dist\win-unpacked\resources\live\TooltipReader.exe --self-test` on a PC with English Windows OCR installed.
-4. Confirm fresh installation and upgrade behavior on a test profile. Check the dock, full workspace, shortcuts, manual tooltip read, saved guides, private backup restore and friend share. Test a real game and a real stream separately when available.
+3. On a Windows desktop, run `node scripts/check-overlay.cjs`. It launches the built Electron windows in an isolated temporary profile and tests practice cards, cloud settings and a two-item comparison using synthetic data.
+4. Review the checksum file under `dist`. It includes the setup executable and the Windows ZIP. The checksum inside the ZIP covers the installer only. Verify the packaged reader with `dist\win-unpacked\resources\live\TooltipReader.exe --self-test` on a PC with English Windows OCR installed.
+5. Confirm fresh installation and upgrade behavior on a test profile. Check the dock, full workspace, shortcuts, manual tooltip read, saved guides, private backup restore and friend share. Test a real game and a real stream separately when available.
 
 ## GitHub workflow
 
