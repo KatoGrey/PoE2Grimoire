@@ -1,5 +1,5 @@
 import { normalizeSides } from '../shared/inspection'
-import { normalizeHunt } from '@shared/hunt'
+import { normalizeHunt, setSlotGoals, type HuntPatch } from '@shared/hunt'
 import {
   DEFAULT_SETTINGS,
   POE2_ACCENTS,
@@ -155,6 +155,15 @@ export function normalizeSettings(raw: unknown): Settings {
   if (hunt.length) out.hunt = hunt
   if (windowBounds) out.windowBounds = windowBounds
   return out
+}
+
+/** Commit only the requested slot against the latest main-process settings. */
+export function patchHunt(current: Settings, patch: HuntPatch): Settings {
+  const hunt = setSlotGoals(current, patch, patch?.goals)
+  const next = { ...current }
+  if (hunt.length) next.hunt = hunt
+  else delete next.hunt
+  return next
 }
 
 /** Deep-merge a partial settings patch from the renderer onto current settings and normalize. */

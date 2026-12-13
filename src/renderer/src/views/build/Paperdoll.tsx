@@ -255,9 +255,10 @@ export function Paperdoll({ entry, sheet, character, settings, following }: Pape
       </div>
 
       <PersonalGoals
-        key={`${entry.key}:${sheet.variantIndex}`}
+        key={`${entry.key}:${sheet.plannerId ?? ''}:${sheet.variantIndex}`}
         settings={settings}
         guideKey={entry.key}
+        plannerId={sheet.plannerId}
         variant={sheet.variantIndex}
         following={following}
         pinnedSlot={pinnedRef?.kind === 'gear' ? pinnedRef.slot : undefined}

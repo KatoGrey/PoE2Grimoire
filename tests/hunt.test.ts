@@ -5,10 +5,10 @@ import { Paperdoll } from '@r/views/build/Paperdoll'
 import { portableSettings } from '../src/main/backup'
 import { buildPoe2Sheet } from '../src/main/build/sheet'
 import { createGameDataLookup } from '../src/main/gamedata/lookup'
-import { normalizeSettings, patchSettings } from '../src/main/settings'
+import { normalizeSettings, patchHunt, patchSettings } from '../src/main/settings'
 import { matchesPriorityStat } from '../src/main/poe2/item-verdict'
 import { parsePoe2Clipboard } from '../src/main/poe2/clipboard-parser'
-import { huntPriorities, setSlotGoals } from '@shared/hunt'
+import { huntPriorities, setSlotGoals, type HuntPatch } from '@shared/hunt'
 import type { ParsedEquipment } from '@shared/poe2-types'
 import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type LibraryEntry } from '@shared/types'
 
@@ -60,6 +60,60 @@ describe('personal goals in local settings', () => {
 })
 
 describe('exact guide, variant and slot', () => {
+  it('applies two removals from one stale view without reviving the first slot', () => {
+    const build = { key, plannerId: 'map123', variant: 0 }
+    const gloves = { ...life, ...build }
+    const boots = { ...gloves, slot: 'Boots' }
+    const other = { ...gloves, slot: 'Ring2' }
+    const before = normalizeSettings({ hunt: [gloves, boots, other] })
+    const first: HuntPatch = { ...build, slot: 'Gloves', goals: [] }
+    const second: HuntPatch = { ...build, slot: 'Boots', goals: [] }
+    const removed = patchHunt(before, first)
+    const latest = patchSettings(removed, { panelWidth: 500 })
+    const after = patchHunt(latest, second)
+    expect(removed.hunt).toEqual([boots, other])
+    expect(after.hunt).toEqual([other])
+    expect(after.panelWidth).toBe(500)
+    expect(before.hunt).toEqual([gloves, boots, other])
+    expect(patchHunt(after, { ...build, slot: 'Ring2', goals: [] }).hunt).toBeUndefined()
+  })
+
+  it('validates the entire slot edit before replacing any goals', () => {
+    const before = normalizeSettings({ hunt: [life] })
+    const edit = { key, variant: 0, slot: 'Gloves', goals: [{ metric: 'attack', min: 15 }] }
+    for (const bad of [
+      null, {}, { ...edit, slot: 'Rings' }, { ...edit, variant: -1, goals: [] },
+      { ...edit, plannerId: '' }, { ...edit, goals: null }, { ...edit, goals: [null] },
+      { ...edit, goals: [life, life] }, { ...edit, goals: [life, { metric: 'attack', min: -1 }] },
+      { ...edit, goals: ['life', 'strength', 'fire', 'cold'].map(metric => ({ metric, min: 10 })) }
+    ]) expect(() => patchHunt(before, bad as HuntPatch)).toThrow('Invalid personal gear goal')
+    expect(before.hunt).toEqual([life])
+  })
+
+  it('builds a new slot edit from the outer planner and slot, ignoring stale row identity', () => {
+    const original = { ...life, plannerId: 'old123' }
+    const target = { key, plannerId: 'new123', variant: 0, slot: 'Gloves' } as const
+    const edited = patchHunt(normalizeSettings({ hunt: [original] }), { ...target, goals: [original] })
+    expect(edited.hunt).toEqual([original, { ...life, plannerId: 'new123' }])
+  })
+
+  it('preserves separate goals when a refreshed guide replaces its planner at the same index', () => {
+    const original = { ...life, plannerId: 'old123' }
+    const replacement = { ...life, plannerId: 'new123', min: 120 }
+    const first = normalizeSettings({ hunt: [original] })
+    expect(huntPriorities(first, key, 0, 'Gloves', 'new123')).toEqual([])
+    expect(huntPriorities(first, key, 0, 'Gloves')).toEqual([])
+    const reloaded = normalizeSettings(JSON.parse(JSON.stringify({ hunt: [original, replacement, life] })))
+    expect(huntPriorities(reloaded, key, 0, 'Gloves', 'new123')).toMatchObject([{ min: 120 }])
+    expect(huntPriorities(reloaded, key, 0, 'Gloves', 'old123')).toMatchObject([{ min: 80 }])
+    expect(setSlotGoals(reloaded, replacement, [])).toEqual([original, life])
+  })
+
+  it('never treats invalid planner references as plannerless goals', () => {
+    const hunt = [null, '', '  ', 1, 'a:b', 'a\nb'].map(plannerId => ({ ...life, plannerId }))
+    expect(normalizeSettings({ hunt }).hunt).toBeUndefined()
+  })
+
   it('keeps ring sides and weapon sets separate, even across profiles of one build', () => {
     const settings = normalizeSettings({ hunt: [
       { ...life, key: 'planner:abcd', slot: 'Ring' },
@@ -150,7 +204,11 @@ describe('Gear editor', () => {
   }))
 
   it('offers slots even in a guide without equipment, without adding checklist entries', () => {
-    const html = render([{ ...life, variant: 1, metric: 'attack', min: 15 }, life])
+    const html = render([
+      { ...life, plannerId: 'profile', variant: 1, metric: 'attack', min: 15 },
+      { ...life, plannerId: 'previous', variant: 1 },
+      { ...life, plannerId: 'profile', variant: 0 }
+    ])
     expect(html).toContain('Personal goals')
     expect(html).toContain('Ring 2')
     expect(html).toContain('Weapon II')
@@ -164,7 +222,7 @@ describe('Gear editor', () => {
   })
 
   it('allows edits and removal, but no fourth goal for a full slot', () => {
-    const html = render(['life', 'fire', 'strength'].map(metric => ({ ...life, metric, variant: 1 })))
+    const html = render(['life', 'fire', 'strength'].map(metric => ({ ...life, metric, plannerId: 'profile', variant: 1 })))
     expect(html).toContain('Edit Maximum life')
     expect(html).toContain('Remove Fire resistance')
     expect(html).toContain('Reset slot')

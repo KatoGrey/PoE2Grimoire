@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Sigil } from '@r/components/Sigil'
 import { poe2 } from '@r/lib/bridge'
 import {
-  GOALS_PER_SLOT, HUNT_LABELS, MAX_GOAL, setSlotGoals, supportsHuntMetric,
-  type HuntGoal, type HuntMetric
+  GOALS_PER_SLOT, HUNT_LABELS, MAX_GOAL, supportsHuntMetric,
+  type HuntMetric, type HuntPatch, type HuntTarget
 } from '@shared/hunt'
 import { GEAR_SLOT_KEYS, GEAR_SLOT_LABELS, type GearSlotKey } from '@shared/poe2-types'
 import type { Settings } from '@shared/types'
@@ -12,6 +12,7 @@ import './PersonalGoals.css'
 interface GoalProps {
   settings: Settings
   guideKey: string
+  plannerId?: string
   variant: number
   following: boolean
   pinnedSlot?: GearSlotKey
@@ -33,8 +34,10 @@ const statGroups: Record<string, HuntMetric[]> = {
   ]
 }
 
-export function PersonalGoals({ settings, guideKey, variant, following, pinnedSlot, defaultSlot }: GoalProps) {
-  const saved = (settings.hunt ?? []).filter(goal => goal.key === guideKey && goal.variant === variant)
+export function PersonalGoals({ settings, guideKey, plannerId, variant, following, pinnedSlot, defaultSlot }: GoalProps) {
+  const saved = (settings.hunt ?? []).filter(goal =>
+    goal.key === guideKey && goal.plannerId === plannerId && goal.variant === variant
+  )
   const [slot, setSlot] = useState(pinnedSlot ?? saved[0]?.slot ?? defaultSlot)
   // Incidental hover must never redirect a draft to another slot.
   useEffect(() => {
@@ -70,9 +73,8 @@ export function PersonalGoals({ settings, guideKey, variant, following, pinnedSl
         </div>
         <SlotGoals
           key={slot}
-          settings={settings}
-          target={{ key: guideKey, variant, slot }}
-          goals={saved.filter(goal => goal.slot === slot)}
+          target={{ key: guideKey, plannerId, variant, slot }}
+          goals={saved.filter(goal => goal.slot === slot).map(({ metric, min }) => ({ metric, min }))}
         />
         <p>
           {following ? 'Saved on this PC for this variant.' : 'Choose Follow Build to check drops against this variant.'}
@@ -83,14 +85,13 @@ export function PersonalGoals({ settings, guideKey, variant, following, pinnedSl
   )
 }
 
-type Minimum = Pick<HuntGoal, 'metric' | 'min'>
+type Minimum = HuntPatch['goals'][number]
 interface SlotProps {
-  settings: Settings
-  target: Pick<HuntGoal, 'key' | 'variant' | 'slot'>
+  target: HuntTarget
   goals: Minimum[]
 }
 
-function SlotGoals({ settings, target, goals }: SlotProps) {
+function SlotGoals({ target, goals }: SlotProps) {
   const [editing, setEditing] = useState<HuntMetric>()
   const [selected, setSelected] = useState<HuntMetric>()
   const [value, setValue] = useState('')
@@ -123,7 +124,7 @@ function SlotGoals({ settings, target, goals }: SlotProps) {
     setBusy(true)
     setFailed(false)
     try {
-      await poe2.invoke('settings:patch', { hunt: setSlotGoals(settings, target, next) })
+      await poe2.invoke('hunt:set', { ...target, goals: next })
       draft()
     } catch {
       setFailed(true)
