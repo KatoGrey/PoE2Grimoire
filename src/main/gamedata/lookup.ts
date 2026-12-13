@@ -470,6 +470,20 @@ function applyTemplateValue(template: string, value: number | undefined): string
   return `${template}: ${value}`
 }
 
+function hashTileList(entries: readonly unknown[]): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < entries.length; i++) {
+    const s = typeof entries[i] === 'string' ? (entries[i] as string) : ''
+    for (let j = 0; j < s.length; j++) {
+      hash ^= s.charCodeAt(j)
+      hash = Math.imul(hash, 0x01000193)
+    }
+    hash ^= 0x1f
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
 export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, unknown>>): GameDataLookup {
   const data = isObj(bundle.data) ? bundle.data : {}
   const tree = isObj(bundle.tree) ? bundle.tree : {}
@@ -482,7 +496,14 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     for (const [k, v] of Object.entries(data.icons)) {
       if (Array.isArray(v) && /^[\w/-]+$/.test(k)) {
         // The game dictionary lists tiles in row order, sixteen per row.
-        const url = 'https://assets-ng.maxroll.gg/poe2planner/game/items/' + k.replaceAll('/', '.') + '.webp?tiles=' + v.length
+        // Include a deterministic tile-order hash so CDN & Chromium caches bust whenever Maxroll shifts any tile.
+        const url =
+          'https://assets-ng.maxroll.gg/poe2planner/game/items/' +
+          k.replaceAll('/', '.') +
+          '.webp?tiles=' +
+          v.length +
+          '&h=' +
+          hashTileList(v)
         v.forEach((leaf, i) => {
           if (typeof leaf === 'string') tiles.set((k + '/' + leaf).toLowerCase(), url + '#tile=' + i)
         })

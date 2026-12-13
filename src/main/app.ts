@@ -398,6 +398,7 @@ export class PoE2GrimoireApp {
   private lastNotifiedUpdateVersion?: string
   private lastUpdateStatus?: UpdateState['status']
   private lastUpdateError?: string
+  private refreshGameDataPromise: Promise<AddResult> | null = null
   private recentChecks: BubblePayload[] = []
   private priceKeys:string[] = []
 
@@ -593,6 +594,9 @@ export class PoE2GrimoireApp {
       })
       this.syncTray()
       this.updater.startAutoCheck(this.settings.updates.autoCheck)
+      if (this.gamedata.needsRefresh()) {
+        void this.refreshGameData({ silent: true })
+      }
       screen.on('display-metrics-changed', () => this.redock())
       screen.on('display-added', () => this.redock())
       screen.on('display-removed', () => this.redock())
@@ -1915,31 +1919,54 @@ export class PoE2GrimoireApp {
     return { ok: true, key, pending: true }
   }
 
-  private async refreshGameData(): Promise<AddResult> {
-    try {
-      const fetched = await new Importer(fetch).fetchGameData()
-      let count = 0
-      for (const kind of GAME_DATA_KINDS) {
-        if (fetched[kind] !== undefined && this.gamedata.ingest(kind, fetched[kind])) count++
+  private refreshGameData(opts?: { silent?: boolean }): Promise<AddResult> {
+    if (this.refreshGameDataPromise) return this.refreshGameDataPromise
+    const silent = opts?.silent === true
+    const wasLegacy = this.gamedata.hasLegacyGameData()
+
+    const run = async (): Promise<AddResult> => {
+      try {
+        const fetched = await new Importer(fetch).fetchGameData()
+        let count = 0
+        for (const kind of GAME_DATA_KINDS) {
+          if (fetched[kind] !== undefined && this.gamedata.ingest(kind, fetched[kind], { force: true })) {
+            count++
+          }
+        }
+        this.gameDataUpdatedAt = Math.max(Date.now(), (this.gameDataUpdatedAt ?? 0) + 1)
+        this.gameDataSource = 'import'
+        this.sheetCache.clear()
+        this.treeCache.clear()
+        this.referenceCache = null
+        this.pushCompanionUpdate()
+        this.pushState()
+        if (!silent) {
+          this.toast({
+            id: 'gamedata',
+            text: `Updated PoE 2 game data (${count} files).`,
+            tone: 'good'
+          })
+        } else if (wasLegacy && count > 0 && this.codex?.isVisible()) {
+          this.toast({
+            id: 'gamedata',
+            text: 'Updated PoE 2 game data and skill icons.',
+            tone: 'good'
+          })
+        }
+        return { ok: true, key: fetched.version }
+      } catch (err) {
+        const msg = (err as Error).message || "Couldn't refresh PoE 2 game data."
+        if (!silent) {
+          this.toast({ id: 'gamedata', text: msg, tone: 'bad' })
+        }
+        return { ok: false, error: msg }
+      } finally {
+        this.refreshGameDataPromise = null
       }
-      this.gameDataUpdatedAt = Math.max(Date.now(), (this.gameDataUpdatedAt ?? 0) + 1)
-      this.gameDataSource = 'import'
-      this.sheetCache.clear()
-      this.treeCache.clear()
-      this.referenceCache = null
-      this.pushCompanionUpdate()
-      this.pushState()
-      this.toast({
-        id: 'gamedata',
-        text: `Updated PoE 2 game data (${count} files).`,
-        tone: 'good'
-      })
-      return { ok: true, key: fetched.version }
-    } catch (err) {
-      const msg = (err as Error).message || "Couldn't refresh PoE 2 game data."
-      this.toast({ id: 'gamedata', text: msg, tone: 'bad' })
-      return { ok: false, error: msg }
     }
+
+    this.refreshGameDataPromise = run()
+    return this.refreshGameDataPromise
   }
 
   private getReferenceCatalog(): ReferenceCatalog {

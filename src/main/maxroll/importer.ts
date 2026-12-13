@@ -121,13 +121,18 @@ export class Importer {
 
   /** Download Maxroll's PoE 2 game data files. Succeeds with partial results if optional files are unavailable. */
   async fetchGameData(): Promise<Partial<Record<Poe2GameDataKind, unknown>> & { version: string }> {
+    const stamp = Date.now()
     const settled = await Promise.allSettled(
       GAME_DATA_KINDS.map(async (kind) => {
         const url = `${GAME_DATA_BASE}${GAME_DATA_FILES[kind]}`
-        // The bare data URL can return an older dictionary than the versioned tree.
-        const json = kind === 'data'
-          ? await this.getGameFile(`${url}?v=${BASE_GAME_VERSION}`).catch(() => this.getGameFile(url))
-          : await this.getGameFile(url)
+        // Maxroll's CDN caches bare and fixed ?v=405 URLs with max-age=31536000;
+        // a per-refresh timestamp fetches the current origin dictionary matching live sprite sheets.
+        const json =
+          kind === 'data'
+            ? await this.getGameFile(`${url}?v=${BASE_GAME_VERSION}&t=${stamp}`)
+                .catch(() => this.getGameFile(`${url}?v=${BASE_GAME_VERSION}`))
+                .catch(() => this.getGameFile(url))
+            : await this.getGameFile(`${url}?t=${stamp}`).catch(() => this.getGameFile(url))
         return [kind, json] as const
       })
     )

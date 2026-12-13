@@ -44,11 +44,11 @@ describe('Maxroll 1.0 preview gem compatibility', () => {
     const group = buildPoe2Sheet(doc, 0, lookup).skillSteps[0].groups[0]
     expect(group.active).toMatchObject({
       id:plunge, name:'Blade Plunge', level:13, quality:9, description:'Plunge your blade.', uncutTier:5,
-      icon:expect.stringMatching(/2dart\.skillicons\.webp\?tiles=2#tile=1$/)
+      icon:expect.stringMatching(/2dart\.skillicons\.webp\?tiles=2&h=[a-f0-9]{8}#tile=1$/)
     })
     expect(group.supports[0]).toMatchObject({
       id:impaling, name:'Impaling Blade II', kind:'support', tier:2, uncutTier:3,
-      icon:expect.stringMatching(/support\.webp\?tiles=1#tile=0$/)
+      icon:expect.stringMatching(/support\.webp\?tiles=1&h=[a-f0-9]{8}#tile=0$/)
     })
     expect(lookup.gemAcquisition(preview)).toMatchObject({tier:5})
     expect(lookup.gemAcquisition(support)).toMatchObject({tier:3,uncutKind:'support'})
@@ -85,7 +85,7 @@ describe('Maxroll 1.0 preview gem compatibility', () => {
     }, sheet, { variantIndex: 0, characterLevel: 25, checkedGems: { [impaling]: true }, lookup })
     expect(advice).toMatchObject({
       inBuild: true, gemId: plunge, skillName: 'Blade Plunge',
-      recommendedSupports: [{ id: impaling, checked: true, icon: expect.stringMatching(/support\.webp\?tiles=1#tile=0$/) }]
+      recommendedSupports: [{ id: impaling, checked: true, icon: expect.stringMatching(/support\.webp\?tiles=1&h=[a-f0-9]{8}#tile=0$/) }]
     })
   })
 

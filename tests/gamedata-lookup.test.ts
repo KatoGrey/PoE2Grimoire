@@ -619,4 +619,78 @@ describe('GameDataStore — disk cache round-trip', () => {
     expect(store.status().tree).toBe(false)
     expect(store.lookup().uniqueById('astramentis')?.name).toBe('Astramentis')
   })
+
+  it('cache-busts sprite sheet URLs by tile content hash even when tile count is unchanged', () => {
+    const lookupA = createGameDataLookup({
+      data: {
+        icons: { '2dart/skillicons/support': ['fowardswordsupport', 'ragesupport'] },
+        items: {
+          'Metadata/Items/Gems/SupportGemRage': {
+            name: 'Rage I',
+            skill_gem: { support_image: '2dart/skillicons/support/ragesupport' }
+          }
+        }
+      }
+    })
+    const lookupB = createGameDataLookup({
+      data: {
+        icons: { '2dart/skillicons/support': ['blankbluesupport', 'ragesupport'] },
+        items: {
+          'Metadata/Items/Gems/SupportGemRage': {
+            name: 'Rage I',
+            skill_gem: { support_image: '2dart/skillicons/support/ragesupport' }
+          }
+        }
+      }
+    })
+
+    const iconA = lookupA.gemById('Metadata/Items/Gems/SupportGemRage').icon
+    const iconB = lookupB.gemById('Metadata/Items/Gems/SupportGemRage').icon
+    expect(iconA).toMatch(/2dart\.skillicons\.support\.webp\?tiles=2&h=[a-f0-9]{8}#tile=1$/)
+    expect(iconB).toMatch(/2dart\.skillicons\.support\.webp\?tiles=2&h=[a-f0-9]{8}#tile=1$/)
+    expect(iconA).not.toBe(iconB)
+  })
+
+  it('flags outdated or missing game data via needsRefresh and guards against same-version icon count downgrades', () => {
+    const dir = makeTempDir()
+    const store = new GameDataStore(dir)
+    expect(store.needsRefresh()).toBe(true)
+
+    expect(
+      store.ingest('data', {
+        defaultVersion: 404,
+        icons: { '2dart/skillicons': ['a'], '2dart/skillicons/support': ['s'] }
+      })
+    ).toBe(true)
+    expect(store.ingest('tree', { passive_skills: {} })).toBe(true)
+    expect(store.needsRefresh()).toBe(true)
+
+    expect(
+      store.ingest('data', {
+        defaultVersion: 405,
+        icons: { '2dart/skillicons': ['a', 'b', 'c'], '2dart/skillicons/support': ['s1', 's2'] }
+      })
+    ).toBe(true)
+    expect(store.needsRefresh()).toBe(false)
+
+    // Passive page capture serving an older 405 edge snapshot with fewer icons must not downgrade
+    expect(
+      store.ingest('data', {
+        defaultVersion: 405,
+        icons: { '2dart/skillicons': ['a', 'b'], '2dart/skillicons/support': ['s1', 's2'] }
+      })
+    ).toBe(false)
+
+    // Explicit forced refresh from live origin is allowed to update same-version dictionary
+    expect(
+      store.ingest(
+        'data',
+        {
+          defaultVersion: 405,
+          icons: { '2dart/skillicons': ['a', 'b', 'c'], '2dart/skillicons/support': ['s1', 's3'] }
+        },
+        { force: true }
+      )
+    ).toBe(true)
+  })
 })

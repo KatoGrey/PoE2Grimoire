@@ -1,12 +1,13 @@
 // Local disk cache for Maxroll Path of Exile 2 game data files.
 // Pure Node (node:fs + node:path) with injected cacheDir so tests use temp directories safely.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Poe2GameDataKind } from '@shared/poe2-types'
 import { createGameDataLookup, type GameDataLookup } from './lookup'
 
 export const BASE_GAME_VERSION = 405
+export const DEFAULT_GAMEDATA_MAX_AGE_MS = 6 * 60 * 60 * 1000
 export const GAME_DATA_FILES: Record<Poe2GameDataKind, string> = {
   data: 'data.min.json',
   tree: `tree${BASE_GAME_VERSION}.json`,
@@ -34,6 +35,14 @@ function dictionaryVersion(data: unknown): number {
   if (typeof version !== 'number' && typeof version !== 'string') return 0
   const parsed = Number(version)
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0
+}
+
+function skillIconCount(data: unknown): number {
+  const icons = (data as { icons?: Record<string, unknown> } | null)?.icons
+  if (!icons || typeof icons !== 'object') return 0
+  const active = Array.isArray(icons['2dart/skillicons']) ? icons['2dart/skillicons'].length : 0
+  const support = Array.isArray(icons['2dart/skillicons/support']) ? icons['2dart/skillicons/support'].length : 0
+  return active + support
 }
 
 export class GameDataStore {
@@ -69,7 +78,7 @@ export class GameDataStore {
   }
 
   /** Persist a captured or imported game data file atomically to disk and refresh the lookup index. */
-  ingest(kind: Poe2GameDataKind, data: unknown): boolean {
+  ingest(kind: Poe2GameDataKind, data: unknown, opts?: { force?: boolean }): boolean {
     let parsed = data
     if (typeof data === 'string') {
       try {
@@ -79,8 +88,17 @@ export class GameDataStore {
       }
     }
     if (!isJsonContainer(parsed)) return false
-    // The preview planner and the CDN can still serve a pre-Duelist dictionary.
-    if (kind === 'data' && dictionaryVersion(parsed) < dictionaryVersion(this.bundle.data)) return false
+    if (kind === 'data') {
+      const nextVer = dictionaryVersion(parsed)
+      const curVer = dictionaryVersion(this.bundle.data)
+      // The preview planner and the CDN can still serve a pre-Duelist or stale same-version dictionary.
+      if (nextVer < curVer) return false
+      if (!opts?.force && nextVer === curVer) {
+        const curIcons = skillIconCount(this.bundle.data)
+        const nextIcons = skillIconCount(parsed)
+        if (curIcons > 0 && nextIcons > 0 && nextIcons < curIcons) return false
+      }
+    }
 
     mkdirSync(this.cacheDir, { recursive: true })
     const dest = this.filePath(kind)
@@ -105,6 +123,18 @@ export class GameDataStore {
     const tree = this.bundle.tree as { passive_skills?: { AscendancyDuelist2Notable5?: { name?: unknown } } } | undefined
     const name = tree?.passive_skills?.AscendancyDuelist2Notable5?.name
     return typeof name === 'string' && name.startsWith('[DNT-UNUSED]')
+  }
+
+  /** True when core game data is missing, outdated, or older than maxAgeMs so startup can refresh silently. */
+  needsRefresh(maxAgeMs = DEFAULT_GAMEDATA_MAX_AGE_MS, now = Date.now()): boolean {
+    if (!this.bundle.data || !this.bundle.tree) return true
+    if (this.hasLegacyGameData()) return true
+    try {
+      const mtimeMs = statSync(this.filePath('data')).mtimeMs
+      return now - mtimeMs >= maxAgeMs
+    } catch {
+      return true
+    }
   }
 
   status(): Record<Poe2GameDataKind, boolean> {

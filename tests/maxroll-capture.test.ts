@@ -530,14 +530,19 @@ describe('extractRemixContext & Importer', () => {
     )
   })
 
-  it('requests the gem dictionary for the current tree even when the bare CDN URL is stale', async () => {
+  it('requests a cache-busted gem dictionary for the current tree even when fixed CDN URLs are stale', async () => {
+    const seenUrls: string[] = []
     const cachedFetch: typeof fetch = async (input) => {
-      const url = new URL(String(input))
+      const raw = String(input)
+      seenUrls.push(raw)
+      const url = new URL(raw)
       if (!url.pathname.endsWith('/data.min.json')) return new Response(null, { status: 404 })
-      return jsonResponse({ defaultVersion: url.searchParams.get('v') === '405' ? 405 : 404 })
+      const fresh = url.searchParams.get('v') === '405' && Boolean(url.searchParams.get('t'))
+      return jsonResponse({ defaultVersion: fresh ? 405 : 404 })
     }
     const data = await new Importer(cachedFetch).fetchGameData()
     expect(data.data).toEqual({ defaultVersion: 405 })
+    expect(seenUrls.some((u) => u.includes('data.min.json?v=405&t='))).toBe(true)
   })
 
   it('fetches all 6 PoE 2 game data files and supports partial availability gracefully', async () => {

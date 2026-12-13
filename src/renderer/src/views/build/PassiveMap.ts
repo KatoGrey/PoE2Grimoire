@@ -82,7 +82,7 @@ function context(canvas: HTMLCanvasElement) {
 const sheets = new Map<string, HTMLImageElement>()
 function tile(c: CanvasRenderingContext2D, n: Node, x: number, y: number, r: number, refresh: () => void) {
   const match = n.icon?.match(
-    /^(https:\/\/assets-ng\.maxroll\.gg\/poe2planner\/game\/items\/[\w.-]+\.webp\?tiles=\d+)#tile=(\d+)$/
+    /^(https:\/\/assets-ng\.maxroll\.gg\/poe2planner\/game\/items\/[\w.-]+\.webp\?tiles=\d+(?:&h=[a-f0-9]+)?)#tile=(\d+)$/
   )
   if (!match) return
   const [, url, i] = match
