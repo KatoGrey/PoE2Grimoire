@@ -1,0 +1,166 @@
+.stage-timeline {
+  --st-pad: clamp(10px, 1.1cqw, 20px);
+  border: 1px solid #57462e;
+  border-top: none;
+  background: linear-gradient(110deg, #211f1ce0, #111419 50%), #101115;
+  color: #d8cfbf;
+  font-size: clamp(14px, .95cqw, 17px);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.st-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--st-pad);
+  padding: 6px var(--st-pad);
+  background: linear-gradient(95deg, #99703610, transparent 30%, #4d686c10);
+  box-shadow: inset 0 -2px 0 #07090c77;
+}
+.st-title, .st-path, .st-icons, .st-boundary, .stage-timeline footer {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.st-title { gap: 10px; color: #c5b9a4; font-size: .95em }
+.st-title h2 { color: #edd6aa; font-size: 1.06em; white-space: nowrap; margin-bottom: 2px }
+.st-title .gr-mark { width: 23px; height: 23px }
+.stage-timeline .st-toggle {
+  justify-content: flex-end;
+  min-height: 36px;
+  color: var(--accent-bright);
+  font-weight: 500;
+}
+.st-icons { margin-right: 4px }
+.st-icons .gr-art + .gr-art { margin-left: -5px }
+.st-path { gap: 3px }
+.stage-timeline .st-path > button {
+  justify-content: center;
+  width: 26px;
+  min-height: 42px;
+  flex: none;
+  font-size: 24px;
+  color: #e2c188;
+}
+.stage-timeline .st-path > button:disabled { opacity: .27 }
+.st-track {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.stage-timeline .st-track button {
+  position: relative;
+  display: block;
+  flex: 1 0 8.25em;
+  min-width: 0;
+  text-align: center;
+  color: #c3b9a7;
+  padding: 19px 5px 5px;
+  background: none;
+}
+.st-track button::before,
+.st-track button::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 10px;
+  height: 1px;
+  background: #695737;
+}
+.st-track button:first-child::before { left: 50% }
+.st-track button:last-child::before { right: 50% }
+.st-track button::after {
+  top: 6px;
+  margin: auto;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: #19191c;
+  border: 1px solid #b29867;
+}
+.st-track button span, .st-track button strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-track button span { font-size: .93em }
+.st-track button strong { font-weight: 500; color: #e8dfce }
+.stage-timeline .st-track button[aria-current] { color: #8dd4c6 }
+.st-track button[aria-current]::after { background: #6ac6b2; border-color: #b8ebe2 }
+.stage-timeline .st-track button[aria-pressed=true] {
+  background: linear-gradient(transparent, var(--accent-bg));
+  box-shadow: inset 0 -2px var(--accent);
+}
+.st-track button[aria-pressed=true]::after {
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 2px #121114, 0 0 0 3px var(--accent-border), 0 0 10px var(--accent-glow);
+}
+.st-track button[aria-pressed=true] strong { color: var(--accent-bright) }
+.stage-timeline button:hover:enabled { background-color: #deb97812; color: #ffebc2 }
+.stage-timeline :is(button, .st-changes):focus-visible { outline: 2px solid #ffe6af; outline-offset: -2px }
+
+.st-boundary, .stage-timeline footer {
+  gap: 6px 18px;
+  flex-wrap: wrap;
+  border-top: 1px solid #56452f;
+  padding: 9px var(--st-pad);
+  color: #c6bba9;
+}
+.st-boundary { background: #0c0d11a6; font-size: 1.02em }
+.st-boundary strong { color: #fff0cd }
+.st-boundary b { margin-left: auto; color: var(--spirit); font-weight: 500 }
+.st-changes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17em, 100%), 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: clamp(164px, 36vh, 410px);
+  overflow: auto;
+  background: #302d27;
+}
+.st-changes li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px var(--st-pad);
+  background: #141517;
+}
+.st-changes [data-support=true] .gr-art { border-radius: 50% }
+.st-changes strong { color: #f2e7d4; font-weight: 500; font-size: 1.06em }
+.st-changes b { margin-right: 3px; color: #e8c27f; font-weight: 500 }
+.st-changes [data-change=add] b { color: color-mix(in srgb, var(--verdict-good) 60%, white) }
+.st-changes [data-change=remove] b { color: color-mix(in srgb, var(--verdict-bad) 56%, white) }
+.st-changes div > span, .st-changes small { display: block; color: #c9c0b2; margin-top: 2px }
+.st-changes small { color: #a6cfc9; font-size: .92em }
+.stage-timeline p { margin: 12px var(--st-pad) }
+.stage-timeline footer { padding-block: 5px }
+.stage-timeline footer span { margin-right: auto }
+.stage-timeline footer button { color: var(--accent-bright); min-height: 30px }
+
+@container page (max-width: 850px) {
+  .st-head { grid-template-columns: minmax(0, 1fr) auto; row-gap: 1px }
+  .st-path { grid-column: 1/-1; grid-row: 2 }
+  .st-title > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px }
+  .st-title h2 { margin: 0 }
+  .stage-timeline .st-toggle { min-height: 32px }
+}
+@container page (max-width: 460px) {
+  .st-title { gap: 6px }
+  .st-title .gr-mark { width: 18px; height: 18px }
+  .stage-timeline .st-path > button { width: 21px }
+  .st-boundary b { margin-left: 0 }
+  .stage-timeline footer span { width: 100% }
+}
+@container page (max-width: 370px) {
+  .st-icons, .st-title .gr-mark { display: none }
+}

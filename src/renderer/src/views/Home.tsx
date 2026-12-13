@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppState, Tab, BuildSubTab, Pin } from '@shared/types'
 import { buildPin, samePin } from '@shared/hud-pins'
 import { gearChecked, hasGearTarget } from '@shared/gear-progress'
@@ -11,6 +11,8 @@ import { useListingTime } from '@r/components/ListingAppraisal'
 import { PlannerButton } from '@r/components/Planner'
 import { MyExile } from '@r/components/MyExile'
 import { Progression } from '@r/components/Progression'
+import { StageTimeline, type TimelineHandle } from '@r/components/StageTimeline'
+import { stageTimeline } from '@shared/stage-timeline'
 import { buildExaltedRatesMap } from '@shared/session-loot'
 import { boardValue, inspectionQuote } from '@r/lib/inspection'
 import { checkDetails, currentMarketData } from '@shared/trade'
@@ -100,6 +102,13 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   const stream = showStreamPrices(state)
   const { key, entry, variant, doc } = useCurrentSheet(state)
   const [focusRequest,focusProgression]=useState<{kind:'stage'|'level'}>()
+  const timeline = useRef<TimelineHandle>(null)
+  const plan = useMemo(
+    () => doc && entry && doc.variantIndex === variant
+      ? stageTimeline(doc.skillSteps, character.level, entry, variant)
+      : undefined,
+    [doc, character.level, entry, variant]
+  )
   const step = c.skillStep
   const groups = (step?.groups ?? []).map((g, i) => ({ g, i })).filter(({ g }) => g.enabled !== false)
   const league = priceLeague(state)
@@ -201,9 +210,10 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
           </div>
         </section>
         <MyExile key={JSON.stringify([character.name,character.league,key,variant])} state={state} now={now}
-          rates={rates} targets={targets} reward={reward} variant={variant} next={doc?.skillSteps[c.stepIndex+1]}
+          rates={rates} targets={targets} reward={reward} variant={variant} next={plan?.next}
           act={to=>{
-            if(to==='level' || to==='stage') {
+            if (to === 'stage' && timeline.current) timeline.current.previewNext()
+            else if(to==='level' || to==='stage') {
               if(doc && entry) focusProgression({kind:to})
               else go('journey')
             } else if(to==='journey') go('journey')
@@ -214,6 +224,14 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
             state={state.settings.geForceNow ? { ...state, journey: undefined } : state}
             sheet={doc}
             entry={entry}
+          />
+        )}
+        {plan && (
+          <StageTimeline
+            key={JSON.stringify([character.name, character.league, key, variant, entry?.capturedAt, plan.current])}
+            ref={timeline}
+            plan={plan}
+            open={open}
           />
         )}
         <div className="gr-dash">
@@ -229,7 +247,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
                   <div className="gr-step ex-stage">
                     <b>{step.name}</b>
                     <span>{done} / {sockets.length} links checked</span>
-                    {doc && <button aria-label="Preview stage changes" onClick={()=>focusProgression({kind:'stage'})}>Preview ›</button>}
+                    {plan && <button aria-label="Preview stage changes" onClick={() => timeline.current?.previewNext()}>Preview ›</button>}
                   </div>
                   <div className="gr-meter">
                     <span style={{ width: (100 * done) / Math.max(1, sockets.length) + '%' }} />
