@@ -83,6 +83,10 @@ export class GameWatcher extends EventEmitter {
   /** Fallback PoE 2 HWND recognized by executable image when FindWindowW misses it. */
   private imageHwnd = 0n
   private imagePid = 0
+  // Resolve the game on the 250 ms poll. The 20 ms loops still verify the
+  // current foreground handle and PID every time, including during alt-tab.
+  private localWindow = 0n
+  private localPid = 0
   /** Cached classification for the last foreground HWND/PID pair. */
   private lastFg = { hwnd: 0n, pid: 0, isGame: false, isEe2: false }
 
@@ -185,7 +189,8 @@ export class GameWatcher extends EventEmitter {
     if (this.streaming) return this.streamHandle() !== 0n
     try {
       const fg = this.win32.foregroundWindow()
-      return fg !== 0n && fg === this.gameWindow() && !this.win32.isIconic(fg)
+      return fg !== 0n && fg === this.localWindow && this.localPid !== 0 &&
+        this.win32.windowPid(fg) === this.localPid && !this.win32.isIconic(fg)
     } catch {
       return false
     }
@@ -201,10 +206,9 @@ export class GameWatcher extends EventEmitter {
     try {
       const fg = this.win32.foregroundWindow()
       if (fg === 0n) return false
-      const gameHwnd = this.gameWindow()
-      if (gameHwnd !== 0n && fg === gameHwnd) return true
       const pid = this.win32.windowPid(fg)
       if (!pid || pid === this.ownPid) return false
+      if (fg === this.localWindow) return pid === this.localPid
       const cls = this.classifyForeground(fg, pid)
       return cls.isGame || cls.isEe2
     } catch {
@@ -285,6 +289,8 @@ export class GameWatcher extends EventEmitter {
       }
     }
 
+    this.localWindow = gameHwnd
+    this.localPid = gameHwnd === 0n ? 0 : fg === gameHwnd ? fgPid : w.windowPid(gameHwnd)
     if (fgIsGame) this.stream?.clear()
     const stream = fgIsGame ? undefined : this.stream?.observe(fg, fgPid)
     if (stream && stream.kind !== 'candidate') {

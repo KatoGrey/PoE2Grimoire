@@ -40,6 +40,10 @@ class TooltipReader {
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex MultiSpaceRx = new Regex(@"\s+", RegexOptions.Compiled);
     static OcrEngine engine;
+    [ComImport, Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMemoryBufferByteAccess {
+        void GetBuffer(out IntPtr data, out uint capacity);
+    }
 
     static string NormalizeCaption(string raw) {
         string cleaned = raw.Replace("\u2122", "").Replace("\u00ae", "").Replace("\u200b", "").Trim();
@@ -132,17 +136,49 @@ class TooltipReader {
         using(var scaled = new Bitmap(source,size)) return Recognize(scaled,origin,source.Size);
     }
 
+    // Let GDI+ write directly into the Windows OCR bitmap. No full-size
+    // managed array or second WinRT byte stream on the normal path.
+    static bool FillBitmap(Bitmap image, SoftwareBitmap target, Rectangle rect) {
+        using (var buffer = target.LockBuffer(BitmapBufferAccessMode.Write))
+        using (var memory = buffer.CreateReference()) {
+            var access = memory as IMemoryBufferByteAccess;
+            if (access == null) return false;
+            IntPtr data;
+            uint capacity;
+            access.GetBuffer(out data, out capacity);
+            var plane = buffer.GetPlaneDescription(0);
+            if (data == IntPtr.Zero || plane.StartIndex < 0 || plane.Stride != rect.Width*4 ||
+                plane.StartIndex + (long)plane.Stride*rect.Height > capacity) return false;
+            var input = new BitmapData {
+                Width = rect.Width, Height = rect.Height, Stride = plane.Stride,
+                PixelFormat = PixelFormat.Format32bppArgb, Scan0 = IntPtr.Add(data,plane.StartIndex)
+            };
+            var bits = image.LockBits(rect,ImageLockMode.ReadOnly | ImageLockMode.UserInputBuffer,
+                input.PixelFormat,input);
+            image.UnlockBits(bits);
+            return true;
+        }
+    }
+
     static string Recognize(Bitmap image, Point origin, Size original) {
         var rect = new Rectangle(Point.Empty,image.Size);
-        var bits = image.LockBits(rect,ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
-        var bytes = new byte[bits.Stride*bits.Height];
-        try { Marshal.Copy(bits.Scan0,bytes,0,bytes.Length); }
-        finally { image.UnlockBits(bits); }
         using(var sw = new SoftwareBitmap(BitmapPixelFormat.Bgra8,image.Width,image.Height,BitmapAlphaMode.Ignore)){
-            using(var writer = new DataWriter()) {
-                writer.WriteBytes(bytes);
-                sw.CopyFromBuffer(writer.DetachBuffer());
-                Array.Clear(bytes,0,bytes.Length);
+            bool filled;
+            try { filled = FillBitmap(image,sw,rect); }
+            catch (ExternalException) { filled = false; }
+            catch (ArgumentException) { filled = false; }
+            if (!filled) {
+                // Compatibility path for unusual strides or a missing buffer interface.
+                var bits = image.LockBits(rect,ImageLockMode.ReadOnly,PixelFormat.Format32bppArgb);
+                var bytes = new byte[bits.Stride*bits.Height];
+                try { Marshal.Copy(bits.Scan0,bytes,0,bytes.Length); }
+                finally { image.UnlockBits(bits); }
+                try {
+                    using(var writer = new DataWriter()) {
+                        writer.WriteBytes(bytes);
+                        sw.CopyFromBuffer(writer.DetachBuffer());
+                    }
+                } finally { Array.Clear(bytes,0,bytes.Length); }
             }
             var operation = engine.RecognizeAsync(sw);
             using(var completed = new System.Threading.ManualResetEventSlim(false)) {
@@ -184,6 +220,10 @@ class TooltipReader {
     }
 
     static int Main(string[] args) {
+        try {
+            using (var process = System.Diagnostics.Process.GetCurrentProcess())
+                process.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal;
+        } catch (System.ComponentModel.Win32Exception) { /* Keep recognition available. */ }
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Console.OutputEncoding = new UTF8Encoding(false);
         engine = OcrEngine.TryCreateFromLanguage(new Language("en-US")) ?? OcrEngine.TryCreateFromUserProfileLanguages();

@@ -31,6 +31,7 @@ export interface AutoHoverConfig {
 // hands-free dwell mode without re-scanning the same cursor spot in a loop.
 export class HoverReader {
   private child?: ChildProcessWithoutNullStreams
+  private idleTimer?: NodeJS.Timeout
   private interval?: NodeJS.Timeout
   private held = false
   private keys: Keys = { skills: false, cancel: false }
@@ -313,6 +314,14 @@ export class HoverReader {
   private receive(raw: string) {
     const request = this.pending
     this.pending = undefined
+    if (this.child) {
+      this.cancelIdleRelease()
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = undefined
+        if (!this.pending) this.release()
+      }, 90_000)
+      this.idleTimer.unref?.()
+    }
     if (!request || request.discarded) return
     if (request.dwell && this.isAutoBusy(this.autoHover?.())) {
       this.anchor = undefined
@@ -356,7 +365,13 @@ export class HoverReader {
     }
   }
 
+  private cancelIdleRelease() {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = undefined
+  }
+
   private helper() {
+    this.cancelIdleRelease()
     if (this.child) return this.child
     const child = spawn(this.path, [], { windowsHide: true })
     this.child = child
@@ -378,6 +393,7 @@ export class HoverReader {
   }
 
   private release() {
+    this.cancelIdleRelease()
     const child = this.child
     this.child = undefined
     child?.kill()

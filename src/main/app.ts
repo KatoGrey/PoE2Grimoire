@@ -131,6 +131,7 @@ import { DEFAULT_UPDATE_REPO, parseSemver, type UpdateState } from '@shared/upda
 import { installBlocker } from './web/blocker'
 import { WebPane } from './web/pane'
 import { createWin32, type Win32 } from './win32'
+import { deliveries, HotCache, IdleWindow } from './live/resources'
 import { BubbleWindow } from './windows/bubble'
 import { CodexWindow, gameDisplay, isOwnRendererUrl, targetDisplay } from './windows/codex'
 import { CompanionWindow } from './windows/companion'
@@ -367,6 +368,17 @@ interface UiPersistedState {
 }
 
 /** Main-process orchestrator for PoE2Grimoire; `index.ts` only handles lifecycle & single-instance lock. */
+// Keep the complete journal in the dock and only send it to the copied-item
+// window when its comparable offers need it. Hover never consumes that list.
+function panelState(snapshot: AppState): AppState {
+  return { ...snapshot, bubble: undefined, recentChecks: [], displays: [] }
+}
+
+function itemState(snapshot: AppState, panel: AppState): AppState {
+  return { ...panel, bubble: snapshot.bubble,
+    recentChecks: snapshot.bubble?.source !== 'hover' ? snapshot.recentChecks : [] }
+}
+
 export class PoE2GrimoireApp {
   private settingsStore = new JsonStore<Settings>(dataPath('settings.json'), DEFAULT_SETTINGS)
   private pinsStore = new JsonStore<Pin[]>(dataPath('pins.json'), [])
@@ -382,9 +394,13 @@ export class PoE2GrimoireApp {
   readonly gamedata = new GameDataStore(ensureDir('gamedata'))
 
   private codex!: CodexWindow
-  private hud!: HudWindow
-  private companion!: CompanionWindow
-  private bubble!: BubbleWindow
+  private readonly hudWindow = new IdleWindow(() => this.createHud())
+  private readonly drawerWindow = new IdleWindow(() => this.createCompanion())
+  private readonly itemWindow = new IdleWindow(() => this.createBubble())
+  private get hud() { return this.hudWindow.current }
+  private get companion() { return this.drawerWindow.current }
+  private get bubble() { return this.itemWindow.current }
+  private dockWasOpen = false
   private inlays?: Inlays
   private readonly offlineMarket = new Market()
   private readonly exchange = new ExchangeHistory()
@@ -405,9 +421,10 @@ export class PoE2GrimoireApp {
   private priceKeys:string[] = []
 
   private readonly panes = new Map<Which, WebPane>()
-  private readonly plannerCache = new Map<string, unknown>()
-  private readonly sheetCache = new Map<string, Poe2BuildSheet>()
-  private readonly treeCache = new Map<string, PassiveTreeViewModel>()
+  private readonly sleepingPages = new Map<Which, import('./web/pane').SleepingPage>()
+  private readonly plannerCache = new HotCache<unknown>(16)
+  private readonly sheetCache = new HotCache<Poe2BuildSheet>(12)
+  private readonly treeCache = new HotCache<PassiveTreeViewModel>(4)
   private referenceCache: { version: number; catalog: ReferenceCatalog } | null = null
 
   private win32: Win32 | null = null
@@ -471,6 +488,49 @@ export class PoE2GrimoireApp {
     return this.keyboardOwner !== null
   }
 
+  private createHud(): HudWindow {
+    const hud = new HudWindow(this.settings, (b, byPlayer) => {
+      if (byPlayer) {
+        this.settingsStore.update((s) => ({
+          ...s,
+          hud: { ...s.hud, x: b.x, y: b.y, anchor: 'custom' }
+        }))
+        this.pushState()
+      }
+    })
+    hud.win.webContents.on('did-finish-load', () => {
+      if (this.hud === hud) this.pushState()
+    })
+    hud.place(this.settings, this.game.gameRect)
+    return hud
+  }
+
+  private createCompanion(): CompanionWindow {
+    const companion = new CompanionWindow(this.settings, (pos) => {
+      this.settingsStore.update((s) => ({
+        ...s,
+        companion: { ...s.companion, x: pos.x, y: pos.y }
+      }))
+      this.pushState()
+    })
+    companion.win.webContents.on('did-finish-load', () => {
+      if (this.companion === companion) this.pushState()
+    })
+    if (isShots()) companion.configure(this.settings, this.game.gameRect)
+    return companion
+  }
+
+  private createBubble(): BubbleWindow {
+    const bubble = new BubbleWindow()
+    bubble.setSides(this.settings.inlay.sides)
+    bubble.win.webContents.on('did-finish-load', () => {
+      if (this.bubble !== bubble) return
+      bubble.send('p:bubble:update', this.activeBubble)
+      this.pushState()
+    })
+    return bubble
+  }
+
   async start(): Promise<void> {
     this.settingsStore.set(normalizeSettings(this.settingsStore.value))
     this.characterStore.set(normalizeCharacter(this.characterStore.value))
@@ -513,41 +573,12 @@ export class PoE2GrimoireApp {
     })
     this.applyPassive()
 
-    this.hud = new HudWindow(this.settings, (b, byPlayer) => {
-      if (byPlayer) {
-        this.settingsStore.update((s) => ({
-          ...s,
-          hud: { ...s.hud, x: b.x, y: b.y, anchor: 'custom' }
-        }))
-        this.pushState()
-      }
-    })
-    this.hud.win.webContents.on('did-finish-load', () => {
-      this.pushState()
-      this.pushHudUpdate()
-    })
-
-    this.companion = new CompanionWindow(this.settings, (pos) => {
-      this.settingsStore.update((s) => ({
-        ...s,
-        companion: { ...s.companion, x: pos.x, y: pos.y }
-      }))
-      this.pushState()
-    })
-    this.companion.win.webContents.on('did-finish-load', () => {
-      this.pushState()
-      this.pushCompanionUpdate()
-    })
-
-    this.bubble = new BubbleWindow()
-    this.bubble.win.webContents.on('did-finish-load', () => {
-      this.pushState()
-      this.bubble.send('p:bubble:update', this.activeBubble)
-    })
-
     this.codex.applyMode(this.settings)
-    this.hud.place(this.settings)
-    this.companion.configure(this.settings)
+    if (isShots()) {
+      this.hudWindow.open()
+      this.drawerWindow.open()
+      this.itemWindow.open()
+    }
 
     // Initial Exiled Exchange 2 config sync (league, hotkeys, map rules).
     this.syncEe2Config()
@@ -678,11 +709,11 @@ export class PoE2GrimoireApp {
       cloudBrowser:()=>Boolean(this.settings.geForceNowBrowser && this.watcher?.isBrowserStream()),
       stream:()=>this.watcher?.streamTarget() ?? { hwnd: 0n, browser: false },
       inspectHeld: () =>
-        !this.win32?.keyDown(0x01) &&
-        !this.win32?.keyDown(0x11) &&
-        !this.win32?.keyDown(0x1b) &&
         !!this.win32?.keyDown(0x10) &&
-        !!this.win32?.keyDown(0x77),
+        !!this.win32?.keyDown(0x77) &&
+        !this.win32.keyDown(0x01) &&
+        !this.win32.keyDown(0x11) &&
+        !this.win32.keyDown(0x1b),
       busy: () => [0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x1b, 0x5b, 0x5c].some((vk) => !!this.win32?.keyDown(vk)),
       keys:()=>{
         const held=(vk:number|null)=>!!vk&&!!this.win32?.keyDown(vk)
@@ -743,14 +774,14 @@ export class PoE2GrimoireApp {
       show: (cursor,title,hint,type,stack) => {
         if (this.overlaysPaused) return
         const at=Date.now()
-        const side=this.bubble.showAt(cursor,'ctrl-c',{title,game:this.gameArea(),avoid:this.reservedWindows()})
+        const side=this.itemWindow.open().showAt(cursor,'ctrl-c',{title,game:this.gameArea(),avoid:this.reservedWindows()})
         this.presentBubble({id:'hover-'+at,at,source:'hover',side,kind:'inlay',hint})
         if(type) this.requestPrice(type,hint.name,stack)
       },
       missed:(point,message,suggestion)=>{
         if(this.overlaysPaused || this.activeBubble || !this.watcher?.isGameForeground())return
         const at=Date.now()
-        const side=this.bubble.showAt(point,'ctrl-c',{game:this.gameArea(),avoid:this.reservedWindows(),title:{x:point.x-65,y:point.y-20,width:130,height:40}})
+        const side=this.itemWindow.open().showAt(point,'ctrl-c',{game:this.gameArea(),avoid:this.reservedWindows(),title:{x:point.x-65,y:point.y-20,width:130,height:40}})
         const id='read-miss-'+at
         this.presentBubble({id,at,side,source:'hover',kind:'inlay',hint:{name:message,caption:'Smart Hover',tone:'warn',detail:suggestion}})
         this.bubbleTimer=setTimeout(()=>{if(this.activeBubble?.id===id)this.dismissBubble()},3000)
@@ -768,8 +799,10 @@ export class PoE2GrimoireApp {
   }
 
   private reservedWindows(includeBubble=false):Rectangle[] {
-    const windows=[this.companion.win,this.codex.win,this.hud.win]
-    if(includeBubble) windows.push(this.bubble.win)
+    const windows=[this.codex.win]
+    if (this.companion) windows.push(this.companion.win)
+    if (this.hud) windows.push(this.hud.win)
+    if (includeBubble && this.bubble) windows.push(this.bubble.win)
     return windows.filter(w=>!w.isDestroyed() && w.isVisible()).map(w=>w.getBounds())
   }
 
@@ -778,6 +811,7 @@ export class PoE2GrimoireApp {
   }
 
   private configureInlays(): void {
+    this.prepareLiveWindows()
     this.bubble?.setSides(this.settings.inlay.sides)
     const league=this.settings.inlay.league || this.ee2Status.config?.leagueId || this.characterStore.value.league || 'Standard'
     const options=this.settings.inlay
@@ -790,7 +824,7 @@ export class PoE2GrimoireApp {
     const id=this.activeBubble.id
     this.activeBubble={...this.activeBubble,price:{league,status:'loading',stack}}
     this.recentChecks=checkHistory(this.recentChecks,this.activeBubble)
-    this.bubble.send('p:bubble:update',this.activeBubble)
+    this.bubble?.send('p:bubble:update',this.activeBubble)
     void this.inlays.market.quote(league,type,name,stack).then(price=>{
       if(this.recentChecks.some(item=>item.id===id)){
         this.recentChecks=this.recentChecks.map(item=>item.id===id?{...item,price}:item)
@@ -798,7 +832,7 @@ export class PoE2GrimoireApp {
       }
       if(this.activeBubble?.id!==id || !this.settings.inlay.prices || this.inlays?.status.league!==league) return
       this.activeBubble={...this.activeBubble,price}
-      this.bubble.send('p:bubble:update',this.activeBubble)
+      this.bubble?.send('p:bubble:update',this.activeBubble)
     })
   }
 
@@ -843,16 +877,26 @@ export class PoE2GrimoireApp {
     this.clipboardWatcher = cw
   }
 
+  private prepareLiveWindows(): void {
+    if (isShots()) return
+    const playing = this.game.running && !this.overlaysPaused
+    const { ee2, inlay, companion, hud } = this.settings
+    this.itemWindow.prepare(playing && (inlay.hover || ee2.watchClipboard))
+    this.drawerWindow.prepare(playing && companion.enabled)
+    this.hudWindow.prepare(playing && hud.enabled && this.pinsStore.value.length > 0)
+  }
+
   private onGameChange(st: WatchStatus): void {
     const prev = this.game
     this.game = st
+    if (prev.running !== st.running) this.prepareLiveWindows()
     if(!st.foreground && (!st.ee2Foreground || this.activeBubble?.source==='hover') && this.activeBubble && !st.ownForeground) this.dismissBubble()
 
     if (st.foreground && !prev.foreground) {
       this.codex.bumpTop()
-      this.hud.bumpTop()
-      this.companion.bumpTop()
-      this.bubble.bumpTop()
+      this.hud?.bumpTop()
+      this.companion?.bumpTop()
+      this.bubble?.bumpTop()
       if (this.companionVisible) {
         this.panelWatcher?.updateConfig({ pinned: false })
       }
@@ -868,8 +912,8 @@ export class PoE2GrimoireApp {
     if (movedDisplay) {
       if(this.activeBubble) this.dismissBubble()
       this.codex.redock(this.settings, st.gameRect)
-      this.hud.place(this.settings, st.gameRect)
-      this.companion.place(this.settings, st.gameRect)
+      this.hud?.place(this.settings, st.gameRect)
+      this.companion?.place(this.settings, st.gameRect)
     }
 
     if (
@@ -994,7 +1038,7 @@ export class PoE2GrimoireApp {
       this.recentChecks=this.recentChecks.map(p=>p.id===id?merge(p):p)
       if(this.activeBubble?.id===id && this.settings.inlay.prices && (!this.inlays || this.inlays.status.league===league)){
         this.activeBubble=merge(this.activeBubble)
-        this.bubble.send('p:bubble:update',this.activeBubble)
+        this.bubble?.send('p:bubble:update',this.activeBubble)
       }
       this.pushState()
     }
@@ -1013,7 +1057,7 @@ export class PoE2GrimoireApp {
     const payload = this.itemCheck(ev.entry, { id, at: ev.at, source: ev.source })
     if (!payload) return
     const layout = this.settings.inlay.adaptive ? { game: this.gameArea(), avoid: this.reservedWindows() } : undefined
-    const side = this.bubble.showAt(ev.cursor, ev.source, layout)
+    const side = this.itemWindow.open().showAt(ev.cursor, ev.source, layout)
     this.lastBubbleGem = payload.kind === 'gem' ? { entry: payload.entry, source: ev.source } : null
     this.presentBubble({ ...payload, side })
     if (this.settings.inlay.prices) this.inspectPrice(id, ev.entry)
@@ -1091,13 +1135,13 @@ export class PoE2GrimoireApp {
   private presentBubble(payload: BubblePayload): void {
     if (this.companionVisible && this.companionMode==='skills') {
       const focus=focusCandidate(payload)
-      if(focus)this.companion.send('p:companion:inspect',focus)
+      if(focus)this.companion?.send('p:companion:inspect',focus)
     }
     this.recentChecks=checkHistory(this.recentChecks,payload)
     this.activeBubble = payload
     if (this.bubbleTimer) clearTimeout(this.bubbleTimer)
     this.bubbleTimer = payload.source==='hover' ? null : setTimeout(() => this.dismissBubble(), this.settings.ee2.bubbleDurationMs)
-    this.bubble.send('p:bubble:update', payload)
+    this.bubble?.send('p:bubble:update', payload)
     this.pushState()
   }
 
@@ -1110,6 +1154,7 @@ export class PoE2GrimoireApp {
     this.lastBubbleGem = null
     this.bubble?.hide()
     this.bubble?.send('p:bubble:update', null)
+    this.itemWindow.rest()
     this.pushState()
   }
 
@@ -1179,8 +1224,9 @@ export class PoE2GrimoireApp {
   }
 
   private pushCompanionUpdate(): void {
-    if (!this.companion || this.companion.win.isDestroyed()) return
-    this.companion.send('p:companion:update', this.buildCompanionState())
+    // The companion already consumes the state snapshot, including its most recent
+    // selected stage. Batch simultaneous updates with the normal state queue.
+    if (this.companionVisible) this.pushState()
   }
 
   toggleCompanion(mode?: CompanionMode, fromGameKey = false): void {
@@ -1194,7 +1240,7 @@ export class PoE2GrimoireApp {
     this.companionVisible = true
     this.panelWatcher?.updateConfig({ pinned: !fromGameKey && !this.game.foreground })
     this.panelWatcher?.setOpenMode(targetMode)
-    this.companion.show(this.settings, this.game.gameRect)
+    this.drawerWindow.open().show(this.settings, this.game.gameRect)
     this.pushCompanionUpdate()
     this.pushState()
   }
@@ -1205,7 +1251,7 @@ export class PoE2GrimoireApp {
     this.panelWatcher?.updateConfig({ pinned: false })
     this.panelWatcher?.setOpenMode(null)
     this.companion?.hide()
-    this.pushCompanionUpdate()
+    this.drawerWindow.rest()
     this.pushState()
   }
 
@@ -1272,7 +1318,6 @@ export class PoE2GrimoireApp {
     if (hit) return hit
     try {
       const built = buildPoe2Sheet(doc, v, this.gamedata.lookup(),this.characterStore.value.level)
-      if (this.sheetCache.size > 32) this.sheetCache.clear()
       this.sheetCache.set(cacheKey, built)
       return built
     } catch (err) {
@@ -1290,7 +1335,6 @@ export class PoE2GrimoireApp {
     if (hit) return hit
     try {
       const view = buildPassiveTreeView(doc, v, this.gamedata.get('tree'), stepIndex,this.characterStore.value.level,this.gamedata.lookup(),mode)
-      if (this.treeCache.size > 24) this.treeCache.clear()
       this.treeCache.set(cacheKey, view)
       return view
     } catch (err) {
@@ -1516,6 +1560,7 @@ export class PoE2GrimoireApp {
   private setOverlaysPaused(on:boolean):void {
     if(this.overlaysPaused===on)return
     this.overlaysPaused=on
+    this.prepareLiveWindows()
     this.updateHotkeys()
     this.syncTray()
     if(on){
@@ -1612,8 +1657,8 @@ export class PoE2GrimoireApp {
 
   private redock(): void {
     this.codex.applyMode(this.settings, this.game.gameRect)
-    this.hud.place(this.settings, this.game.gameRect)
-    this.companion.place(this.settings, this.game.gameRect)
+    this.hud?.place(this.settings, this.game.gameRect)
+    this.companion?.place(this.settings, this.game.gameRect)
   }
 
   applyLayout(preset: Settings['layoutPreset']): Settings {
@@ -1635,8 +1680,8 @@ export class PoE2GrimoireApp {
       this.codex.win.webContents.setZoomFactor(next.uiScale)
     }
     this.codex.redock(next, this.game.gameRect)
-    this.hud.place(next, this.game.gameRect)
-    this.companion.configure(next, this.game.gameRect)
+    this.hud?.place(next, this.game.gameRect)
+    this.companion?.configure(next, this.game.gameRect)
     this.pushState()
     return next
   }
@@ -1652,9 +1697,10 @@ export class PoE2GrimoireApp {
   }
 
   private updateHud(): void {
-    if (!this.hud || isShots()) return
+    if (isShots()) return
     const s = this.settings
     const pins = this.pinsStore.value
+    this.hudWindow.prepare(this.game.running && !this.overlaysPaused && s.hud.enabled && pins.length > 0)
 
     const overlayOpen =
       !this.codex.win.isDestroyed() &&
@@ -1666,8 +1712,11 @@ export class PoE2GrimoireApp {
       hasPins:pins.length>0,locked:s.hud.locked,overlayOpen,
       playing:this.game.foreground || (this.game.running && this.game.ownForeground)
     })
-    if (want) this.hud.show()
-    else this.hud.hide()
+    if (want) this.hudWindow.open().show()
+    else {
+      this.hud?.hide()
+      this.hudWindow.rest()
+    }
   }
 
   private addPin(pin: Pin): void {
@@ -1689,7 +1738,7 @@ export class PoE2GrimoireApp {
       ),
       sessionLoot: this.activeLoot()
     }
-    this.hud.send('p:hud:update', payload)
+    this.hud?.send('p:hud:update', payload)
   }
 
   /* ---------------------------------------------------------------- */
@@ -1778,8 +1827,18 @@ export class PoE2GrimoireApp {
         ttlMs: 6000
       })
     })
+    p.on('sleep', (snapshot: import('./web/pane').SleepingPage) => {
+      if (!p || this.panes.get(which) !== p || p.isAttached()) return
+      this.sleepingPages.set(which, snapshot)
+      this.panes.delete(which)
+      p.destroy()
+    })
     this.panes.set(which, p)
-    if (which === 'browse') p.load(MAXROLL_POE2_HOME)
+    const sleeping = this.sleepingPages.get(which)
+    if (sleeping) {
+      this.sleepingPages.delete(which)
+      p.restore(sleeping)
+    } else if (which === 'browse') p.load(MAXROLL_POE2_HOME)
     return p
   }
 
@@ -2216,11 +2275,25 @@ export class PoE2GrimoireApp {
       this.stateQueued = false
       this.settleWide()
       this.settleFollowing()
+      const shots = isShots()
+      const codex = shots || this.codex.isVisible()
+      const targets = deliveries({
+        codex, hud: shots || !!this.hud?.visible,
+        companion: shots || this.companionVisible,
+        bubble: shots || !!this.activeBubble
+      }, this.dockWasOpen, this.afterState.length > 0)
+      this.dockWasOpen = codex
+      if (!targets) return
       const snapshot = this.state()
-      this.push('state', snapshot)
-      this.pushHudUpdate()
-      if (this.companionVisible) {
-        this.companion?.send('p:companion:update', snapshot.companion)
+      if (targets.codex) this.codex.send('p:state', snapshot)
+      if (targets.hud || targets.companion || targets.bubble) {
+        const panel = panelState(snapshot)
+        if (targets.companion) this.companion?.send('p:state', panel)
+        if (targets.hud) {
+          this.hud?.send('p:state', panel)
+          this.pushHudUpdate()
+        }
+        if (targets.bubble) this.bubble?.send('p:state', itemState(snapshot, panel))
       }
       for (const fn of this.afterState.splice(0)) fn()
     })
@@ -2274,16 +2347,11 @@ export class PoE2GrimoireApp {
       equipped: char.equipped
     })
     this.activeBubble = { ...this.activeBubble, verdict }
-    this.bubble.send('p:bubble:update', this.activeBubble)
+    this.bubble?.send('p:bubble:update', this.activeBubble)
   }
 
   private push<K extends keyof Pushes>(channel: K, payload: Pushes[K]): void {
     this.codex?.send('p:' + channel, payload)
-    if (channel === 'state') {
-      this.hud?.send('p:state', payload)
-      this.companion?.send('p:state', payload)
-      this.bubble?.send('p:state', payload)
-    }
   }
 
   private command(cmd: UiCommand): void {
@@ -2358,7 +2426,15 @@ export class PoE2GrimoireApp {
       if (!this.isAuthorizedSender(e.sender, name) || !isOwnRendererUrl(e.senderFrame?.url ?? '')) {
         throw new Error('forbidden')
       }
-      if(name==='state:get' && this.hud && e.sender===this.hud.win.webContents)this.pushHudUpdate()
+      if (name === 'state:get' && e.sender !== this.codex.win.webContents) {
+        if (e.sender === this.hud?.win.webContents) {
+          this.pushHudUpdate()
+          this.hud.send('p:hudRoom', this.hud.room)
+        }
+        const snapshot = this.state()
+        const panel = panelState(snapshot)
+        return e.sender === this.bubble?.win.webContents ? itemState(snapshot, panel) : panel
+      }
       return fn(...(args as Parameters<Invokes[K]>))
     })
   }
@@ -2621,6 +2697,7 @@ export class PoE2GrimoireApp {
       const next = patchSettings(before, patch)
       assertShortcutEdit(before, next, this.ee2Status.config, this.hotkeys)
       this.settingsStore.set(next)
+      if (patch.inlay || patch.ee2 || patch.companion || patch.hud) this.prepareLiveWindows()
 
       if(patch.geForceNow!==undefined || patch.geForceNowBrowser!==undefined){
         this.inlays?.clear()
@@ -2651,15 +2728,15 @@ export class PoE2GrimoireApp {
         this.applyPassive(true)
       }
       if (patch.hud || patch.display !== undefined) {
-        this.hud.setLocked(next.hud.locked)
-        this.hud.place(next, this.game.gameRect)
+        this.hud?.setLocked(next.hud.locked)
+        this.hud?.place(next, this.game.gameRect)
       }
       if (patch.inlay) {
         if(this.activeBubble) this.dismissBubble()
         this.configureInlays()
       }
       if (patch.companion || patch.inlay || patch.display !== undefined) {
-        this.companion.configure(next, this.game.gameRect)
+        this.companion?.configure(next, this.game.gameRect)
         this.panelWatcher?.updateConfig({
           enabled: next.companion.enabled,
           skillsKey: next.companion.skillsKey,
@@ -2887,7 +2964,7 @@ export class PoE2GrimoireApp {
             lookup: this.gamedata.lookup()
           })
           this.activeBubble = { ...this.activeBubble, advice }
-          this.bubble.send('p:bubble:update', this.activeBubble)
+          this.bubble?.send('p:bubble:update', this.activeBubble)
         }
       }
       this.pushState()
@@ -3008,9 +3085,9 @@ export class PoE2GrimoireApp {
       this.pushCompanionUpdate()
       this.pushState()
     })
-    this.handle('companion:size', (width, height) => this.companion.setContentSize(width, height))
+    this.handle('companion:size', (width, height) => this.companion?.setContentSize(width, height))
 
-    this.handle('bubble:size', (width, height) => this.bubble.setContentSize(width, height))
+    this.handle('bubble:size', (width, height) => this.bubble?.setContentSize(width, height))
 
     this.handle('pins:set', (pins) => {
       this.pinsStore.set(Array.isArray(pins) ? pins.slice(-MAX_PINS) : [])
@@ -3020,19 +3097,19 @@ export class PoE2GrimoireApp {
     this.handle('pins:add', (pin) => this.addPin(pin))
     this.handle('hud:lock', (locked) => {
       this.settingsStore.update((s) => ({ ...s, hud: { ...s.hud, locked: Boolean(locked) } }))
-      this.hud.setLocked(Boolean(locked))
+      this.hud?.setLocked(Boolean(locked))
       this.updateHud()
       this.pushState()
     })
     this.handle('hud:toggle', () => this.toggleHud())
-    this.handle('hud:height', (h) => this.hud.setContentHeight(h))
+    this.handle('hud:height', (h) => this.hud?.setContentHeight(h) ?? 0)
 
     this.handle('web:slot', (which, rect) => {
-      const p = this.pane(which)
-      if (!rect) {
-        p.detach()
+      if (!rect || (!isShots() && !this.codex.isVisible())) {
+        this.panes.get(which)?.detach()
         return
       }
+      const p = this.pane(which)
       for (const [w, other] of this.panes) {
         if (w !== which) other.detach()
       }
@@ -3041,7 +3118,7 @@ export class PoE2GrimoireApp {
     this.handle('web:navigate', (which, url) => this.pane(which).load(url))
     this.handle('web:nav', (which, action) => this.pane(which).nav(action))
     this.handle('web:section', (which, id) => this.pane(which).scrollTo(id))
-    this.handle('web:state', (which) => this.pane(which).state())
+    this.handle('web:state', (which) => this.sleepingPages.get(which)?.state ?? this.pane(which).state())
 
     this.handle('lookup', (q) => this.lookup(q))
     this.handle('reference:get', () => this.getReferenceCatalog())
@@ -3500,8 +3577,8 @@ export class PoE2GrimoireApp {
     this.tray?.destroy()
     for (const p of this.panes.values()) p.destroy()
     if (this.codex && !this.codex.win.isDestroyed()) this.codex.unhook()
-    if (this.hud && !this.hud.win.isDestroyed()) this.hud.unhook()
-    if (this.companion && !this.companion.win.isDestroyed()) this.companion.unhook()
-    if (this.bubble && !this.bubble.win.isDestroyed()) this.bubble.unhook()
+    this.hudWindow.stop()
+    this.drawerWindow.stop()
+    this.itemWindow.stop()
   }
 }

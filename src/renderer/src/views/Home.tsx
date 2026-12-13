@@ -21,6 +21,7 @@ import { formatElapsed } from '@shared/journey'
 import { useZoneTip } from '@r/lib/rewards'
 import { Art, GemDetail, useInspect } from '@r/components/Art'
 import { Sigil } from '@r/components/Sigil'
+import { useVisibleClock } from '@r/lib/visible-clock'
 import { poe2, isGemChecked, toggleStepGemCheckedSynced, countSupportOccurrencesInStep } from '@r/lib/bridge'
 
 export function useCurrentSheet(state: AppState) {
@@ -120,12 +121,7 @@ export function Home({ state, go }: { state: AppState; go: (tab: Tab) => void })
   const available = rates?.status === 'fresh' || rates?.status === 'cached'
   const expired = rates?.status === 'stale' || (available && !currentMarketData(rates, league, quoteTime))
   const { inspect, clear, tooltip } = useInspect()
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!j?.startedAt) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [j?.startedAt])
+  const now = useVisibleClock(1000, j?.startedAt)
   const open = (sub: BuildSubTab) =>
     key ? void poe2.invoke('openBuildSection',key,sub,variant) : go('library')
   const pin = (kind: 'journey' | 'skills' | 'gear' | 'route') => {

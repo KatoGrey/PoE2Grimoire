@@ -64,7 +64,7 @@ export class HudWindow {
         contextIsolation: true,
         nodeIntegration: false,
         spellcheck: false,
-        backgroundThrottling: false,
+        backgroundThrottling: !isShots(),
         offscreen: isShots() ? { useSharedTexture: false } : false
       }
     })

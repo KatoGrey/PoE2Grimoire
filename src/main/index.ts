@@ -17,8 +17,7 @@ if (!single) {
 
   app.on('second-instance', () => grimoire?.showCodex(true))
 
-  // Keep overlay windows responsive while Path of Exile 2 owns the GPU.
-  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+  // Let Chromium throttle timers and painting while overlay windows are hidden.
 
   app.whenReady().then(async () => {
     grimoire = new PoE2GrimoireApp()

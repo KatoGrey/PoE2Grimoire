@@ -58,12 +58,15 @@ export const WATCH_SCRIPT = `(() => {
   };
   const onOut = () => setTimeout(() => { if (typing && !isEdit(document.activeElement)) off(); }, 0);
   const onBlur = () => off();
+  const onEdit = () => { window.__poe2gEdited = true; console.log(P + 'edited'); };
+  document.addEventListener('input', onEdit, {capture:true, once:true});
   document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('focusout', onOut, true);
   window.addEventListener('blur', onBlur);
   report();
   window.__poe2gWatch = {
     stop() {
+      document.removeEventListener('input', onEdit, true);
       window.removeEventListener('scroll', onScroll);
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('focusout', onOut, true);

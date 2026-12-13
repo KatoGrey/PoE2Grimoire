@@ -1,3 +1,4 @@
+import { canUnload, PageIdle } from './idle'
 import { EventEmitter } from 'node:events'
 import { BrowserWindow, Menu, WebContentsView, shell, type Session } from 'electron'
 import type { Poe2GameDataKind } from '@shared/poe2-types'
@@ -18,6 +19,13 @@ import {
   scrollToSection,
   scrollToY
 } from './page-scripts'
+
+export interface SleepingPage {
+  state: WebState
+  entries: Electron.NavigationEntry[]
+  index: number
+  scroll?: number
+}
 
 export interface Rect {
   x: number
@@ -91,6 +99,10 @@ export class WebPane extends EventEmitter {
   private lastDocSig = ''
   private pendingSection: string | null = null
   private lastPath = ''
+  private interacted = false
+  private edited = false
+  private attachment = 0
+  private readonly idle = new PageIdle(() => this.unload())
 
   constructor(
     readonly which: 'guide' | 'browse',
@@ -110,13 +122,15 @@ export class WebPane extends EventEmitter {
         spellcheck: false
       }
     })
+    this.wc = this.view.webContents
     this.view.setBackgroundColor('#070709')
+    this.view.setVisible(false)
     this.wire()
+    this.idle.hidden()
   }
 
-  get wc(): Electron.WebContents {
-    return this.view.webContents
-  }
+  // The view drops its webContents on close. Delayed page callbacks still need isDestroyed().
+  readonly wc: Electron.WebContents
 
   private wire(): void {
     const wc = this.wc
@@ -144,9 +158,15 @@ export class WebPane extends EventEmitter {
     wc.on('did-stop-loading', () => this.emitState())
     wc.on('page-title-updated', () => this.emitState())
     wc.on('input-event', (_e, input) => {
-      if (input.type === 'mouseDown') this.lastPointerDown = Date.now()
+      if (input.type === 'mouseDown') {
+        this.lastPointerDown = Date.now()
+        this.interacted = true
+      }
     })
     wc.on('did-navigate', (_e, url) => {
+      this.edited = false
+      this.interacted = false
+      this.attachment++
       this.emit('navigated')
       this.lastPath = url.split(/[?#]/)[0]
       this.toc = []
@@ -171,6 +191,7 @@ export class WebPane extends EventEmitter {
     wc.on('context-menu', (_e, params) => this.contextMenu(params))
     wc.on('before-input-event', (e, input) => {
       if (input.type !== 'keyDown') return
+      this.interacted = true
       const ctrl = input.control || input.meta
       const k = input.key
       if (k === 'Escape' && !ctrl && !input.alt && !input.shift) {
@@ -262,15 +283,15 @@ export class WebPane extends EventEmitter {
     hit: { url: string; kind: 'gamedata' | 'planner' | 'remix'; dataKind?: Poe2GameDataKind; plannerId?: string },
     text: string
   ): void {
+    if (hit.kind === 'gamedata' && hit.dataKind) {
+      this.emit('gamedata', hit.dataKind, text)
+      return
+    }
+
     let json: unknown
     try {
       json = JSON.parse(text)
     } catch {
-      return
-    }
-
-    if (hit.kind === 'gamedata' && hit.dataKind) {
-      this.emit('gamedata', hit.dataKind, json)
       return
     }
 
@@ -352,6 +373,8 @@ export class WebPane extends EventEmitter {
       this.emitState()
     } else if (msg.startsWith('scroll:')) {
       this.emit('scroll', Number(msg.slice(7)) || 0)
+    } else if (msg === 'edited') {
+      this.edited = true
     } else if (msg === 'keyboard:off') {
       this.emit('keyboard', false)
     } else if (msg === 'keyboard:on' && Date.now() - this.lastPointerDown < 1500) {
@@ -413,10 +436,12 @@ export class WebPane extends EventEmitter {
 
   attach(win: BrowserWindow, rect: Rect): void {
     if (this.host !== win) {
+      this.attachment++
       this.detach()
       win.contentView.addChildView(this.view)
       this.host = win
     }
+    this.idle.visible()
     this.view.setBounds(roundRect(rect))
     this.view.setVisible(true)
   }
@@ -430,6 +455,44 @@ export class WebPane extends EventEmitter {
       }
     }
     this.host = null
+    if (!this.wc.isDestroyed()) this.view.setVisible(false)
+    this.idle.hidden()
+  }
+
+  private unload(): boolean {
+    const wc = this.wc
+    if (this.host || wc.isDestroyed()) return true
+    const state = this.state()
+    if (!canUnload({ url: state.url, interacted: this.interacted, active: !!this.host,
+      edited: this.edited, playing: wc.isCurrentlyAudible(), loading: state.loading })) {
+      return !state.loading && !wc.isCurrentlyAudible()
+    }
+    // A hidden page can miss a scroll event. Ask for its position once and
+    // abort if it changed, was reattached or received input in the meantime.
+    const attachment = this.attachment
+    void wc.executeJavaScript('window.__poe2gWatch && !window.__poe2gEdited ? window.scrollY : null')
+      .then((scroll: unknown) => {
+        if (typeof scroll !== 'number' || !Number.isFinite(scroll) || this.host || this.edited ||
+          attachment !== this.attachment || wc.isDestroyed() || wc.isLoading() ||
+          wc.isCurrentlyAudible() || wc.getURL() !== state.url) return
+        const entries = wc.navigationHistory.getAllEntries()
+        const index = wc.navigationHistory.getActiveIndex()
+        if (!entries[index] || entries[index].url !== state.url || !entries.every(e => isAllowedPoe2Url(e.url))) return
+        const page: SleepingPage = { state, entries, index, scroll }
+        this.emit('sleep', page)
+      }).catch(() => undefined)
+    return true
+  }
+
+  restore(page: SleepingPage) {
+    const { state, entries, index } = page
+    if (state.captured && state.pageKey) this.capturedKeys.add(state.pageKey)
+    this.pendingScroll = page.scroll ?? null
+    const wc = this.wc
+    // Restore directly into a fresh WebContents. No navigation or page state is written to disk.
+    void wc.navigationHistory.restore({ entries, index }).catch(() => {
+      if (!wc.isDestroyed() && !wc.getURL()) this.load(state.url, { scrollY: page.scroll })
+    })
   }
 
   isAttached(): boolean {
@@ -442,6 +505,7 @@ export class WebPane extends EventEmitter {
 
   load(url: string, opts: { scrollY?: number } = {}): void {
     if (!isAllowedPoe2Url(url)) return
+    if (!this.host) this.idle.hidden()
     this.pendingScroll = opts.scrollY ?? null
     void this.wc.loadURL(url).catch(() => undefined)
   }
@@ -502,6 +566,8 @@ export class WebPane extends EventEmitter {
 
   destroy(): void {
     this.detach()
+    this.idle.visible()
+    this.removeAllListeners()
     try {
       if (this.wc.debugger.isAttached()) this.wc.debugger.detach()
     } catch {

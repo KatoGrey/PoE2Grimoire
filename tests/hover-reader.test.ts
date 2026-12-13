@@ -289,6 +289,24 @@ describe('Hands-free auto smart hover (dwell mode)', () => {
     }
   }
 
+  it('retires idle OCR without re-reading the item or latching a failure', () => {
+    const h = setupDwell()
+    try {
+      vi.advanceTimersByTime(320)
+      expect(h.readCmd()).toBe('read\n')
+      h.respond([])
+      vi.advanceTimersByTime(30000)
+      expect(h.child.kill).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(65000)
+      expect(h.child.kill).toHaveBeenCalledOnce()
+      expect(env.spawn).toHaveBeenCalledTimes(1)
+      h.state.pointer = { x: 620, y: 505 }
+      vi.advanceTimersByTime(440)
+      expect(env.spawn).toHaveBeenCalledTimes(2)
+      expect(h.status).not.toHaveBeenCalledWith(expect.stringContaining('unavailable'))
+    } finally { h.reader.stop() }
+  })
+
   it('triggers one cursor-local read after dwelling >= dwellMs and never loops at the same spot', async () => {
     const h = setupDwell({ dwellMs: 260 })
     try {

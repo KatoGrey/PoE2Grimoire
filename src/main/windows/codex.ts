@@ -132,7 +132,7 @@ export class CodexWindow {
         contextIsolation: true,
         nodeIntegration: false,
         spellcheck: false,
-        backgroundThrottling: false,
+        backgroundThrottling: !isShots(),
         offscreen: shots ? { useSharedTexture: false } : false
       }
     })

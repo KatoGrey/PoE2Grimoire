@@ -1,3 +1,4 @@
+import { useVisibleClock } from '@r/lib/visible-clock'
 import {manualSkillStep} from '@shared/skill-selection'
 import {gearChecked} from '@shared/gear-progress'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -240,17 +241,10 @@ export function JourneyPin({
   build?: string
 }) {
   const hasLoot = Boolean(sessionLoot && sessionLoot.length > 0)
-  const [now, setNow] = useState(Date.now)
+  const now = useVisibleClock(journey?.enteredAt ? 1000 : 5000, journey?.enteredAt, Number(hasLoot))
   const { data: economy } = useRates(league, hasLoot, 'Currency')
   const current = recent(economy, league) ? economy : undefined
   const rates = useMemo(() => buildExaltedRatesMap(current, league), [current, league])
-
-  useEffect(() => {
-    if (!journey?.enteredAt && !hasLoot) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), journey?.enteredAt ? 1000 : 5000)
-    return () => clearInterval(timer)
-  }, [journey?.enteredAt, hasLoot])
 
   const lootPace = useMemo(() => {
     if (!sessionLoot || sessionLoot.length === 0) return null

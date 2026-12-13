@@ -512,6 +512,23 @@ describe('GameDataLookup — full bundle resolution', () => {
 })
 
 describe('GameDataStore — disk cache round-trip', () => {
+  it('ignores identical page data across reloads while accepting same-version changes and a forced refresh', () => {
+    const dir = makeTempDir()
+    const first = JSON.stringify({ defaultVersion: 405, icons: { '2dart/skillicons': ['a', 'b'] } })
+    const reordered = first.replace('["a","b"]', '["b","a"]')
+    const store = new GameDataStore(dir)
+    expect(store.ingest('data', first)).toBe(true)
+    const original = store.lookup()
+    expect(store.ingest('data', first)).toBe(false)
+    expect(store.lookup()).toBe(original)
+    const next = new GameDataStore(dir)
+    next.load()
+    expect(next.ingest('data', first)).toBe(false)
+    expect(next.ingest('data', reordered)).toBe(true)
+    expect(next.ingest('data', reordered, { force: true })).toBe(true)
+    expect(next.ingest('data', first)).toBe(true)
+  })
+
   it('keeps current gem artwork when another planner sends an older dictionary', () => {
     const dir = makeTempDir()
     const store = new GameDataStore(dir)

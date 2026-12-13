@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { campaignRewards, formatElapsed, rewardsForZone, type JourneySnapshot } from '@shared/journey'
 import { recent } from '@shared/deal-math'
 import {
@@ -12,19 +12,14 @@ import {
   type SessionLootDrop
 } from '@shared/session-loot'
 import type { AppState } from '@shared/types'
+import { useVisibleClock } from '@r/lib/visible-clock'
 import { poe2 } from '@r/lib/bridge'
 import { useRates } from '@r/lib/quotes'
 import { rewardKey } from '@r/lib/rewards'
 import '../styles/journey.css'
 
 function Clock({ since }: { since?: number }) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!since) return
-    setNow(Date.now())
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [since])
+  const now = useVisibleClock(1000, since)
   return <>{since ? formatElapsed(now - since) : '—'}</>
 }
 
@@ -414,7 +409,6 @@ function SessionLootCard({
   const rates = useMemo(() => buildExaltedRatesMap(current, league), [current, league])
   const prices = useMemo(() => sessionLootPrices(rates), [rates])
 
-  const [now, setNow] = useState(Date.now)
   const [customName, setCustomName] = useState('')
   const [customCount, setCustomCount] = useState('1')
   const [customEx, setCustomEx] = useState('')
@@ -424,12 +418,7 @@ function SessionLootCard({
 
   const startedAt = run?.startedAt ?? drops[0]?.at
 
-  useEffect(() => {
-    if (!startedAt && drops.length === 0) return
-    setNow(Date.now())
-    const id = setInterval(() => setNow(Date.now()), 5000)
-    return () => clearInterval(id)
-  }, [startedAt, drops.length])
+  const now = useVisibleClock(5000, startedAt, drops.length)
 
   const summary = useMemo(
     () => summarizeSessionLoot(drops, startedAt, now, run?.visits ?? 0, rates),

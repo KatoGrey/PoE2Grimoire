@@ -2,7 +2,7 @@
 
 A Windows companion for Path of Exile 2. Follow a Maxroll guide, a Path of Building 2 build or a native PoE 2 plan. See your next passive, check support sockets and compare a drop without leaving the game.
 
-[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.8.0 release notes](docs/releases/v0.8.0.md) · [Build from source](#building--testing-from-source)
+[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.8.1 release notes](docs/releases/v0.8.1.md) · [Build from source](#building--testing-from-source)
 
 <p align="center">
   <img src="docs/screenshots/route.png" width="31%" alt="A pinned map marking the current and next passive">
@@ -15,6 +15,10 @@ A Windows companion for Path of Exile 2. Follow a Maxroll guide, a Path of Build
 In the GitHub release assets, choose the **Windows ZIP** for the installer and offline field guide, or the **Setup EXE** alone. Compare the file against the release checksum. The installer is unsigned. Extract the ZIP before opening **START HERE.html**.
 
 Press **F6** to open the dock, **Ctrl+F6** for fullscreen and **Shift+F6** for search. Use **G** and **P** beside the in-game panels. Copy an item with **Ctrl+C** or use **Ctrl+D** with Exiled Exchange 2.
+
+### Performance in 0.8.1
+
+Hidden panels stop refreshing until you open them. The item and companion windows warm up when you start playing, and the HUD waits until you have pins. The tooltip reader releases memory after 90 seconds of inactivity. Inactive Maxroll guides can sleep and restore your place when you return. See [what we measured](docs/verification-0.8.1.md).
 
 ### New in 0.8.0
 
@@ -221,7 +225,7 @@ npm run dist
 npm run share
 ```
 
-The share script checks the packaged version and native resources, then verifies every file in the ZIP. See the [offline field guide](docs/start-here.html), [verification report](docs/verification-0.8.0.md) and [release workflow](docs/releasing.md).
+The share script checks the packaged version and native resources, then verifies every file in the ZIP. See the [offline field guide](docs/start-here.html), [verification report](docs/verification-0.8.1.md) and [release workflow](docs/releasing.md).
 
 ### Project Layout
 

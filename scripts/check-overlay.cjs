@@ -60,24 +60,37 @@ async function verify() {
   app.setAppPath(root)
   app.setPath('userData', process.env.POE2G_DATA_DIR)
   app.on('browser-window-created', (_, window) => {
-    for (const method of ['show', 'showInactive', 'focus', 'moveTop']) window[method] = () => {}
+    // Exercise visible-only deliveries while keeping test windows off the desktop.
+    let visible = false
+    for (const method of ['show', 'showInactive']) window[method] = () => { visible = true }
+    window.hide = () => { visible = false }
+    window.isVisible = () => visible
+    for (const method of ['focus', 'moveTop']) window[method] = () => {}
   })
   await app.whenReady()
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] },
     (_, done) => done({ cancel: true }))
   await import(pathToFileURL(entry).href)
-  const pages = await until('all four windows', () => {
-    const loaded = new Map()
+  const pageFor = name => {
     for (const win of BrowserWindow.getAllWindows()) {
       const page = win.webContents
-      if (page.getURL() && !page.isLoadingMainFrame()) loaded.set(new URL(page.getURL()).pathname.split('/').pop(), page)
+      if (page.getURL().endsWith('/' + name + '.html') && !page.isLoadingMainFrame()) return page
     }
-    if (['codex', 'hud', 'companion', 'bubble'].every(name => loaded.has(name + '.html'))) return loaded
-  })
-  const main = pages.get('codex.html')
+  }
+  const main = await until('dock', () => pageFor('codex'))
+  assert.equal(BrowserWindow.getAllWindows().length, 1, 'Unused overlays should not start at the desktop')
+  BrowserWindow.fromWebContents(main).show()
   const js = source => main.executeJavaScript(source)
   const invoke = (...args) => js('window.poe2.invoke(...' + JSON.stringify(args) + ')')
   await until('main navigation', () => js('!!document.querySelector(".expedition-nav")'))
+  await invoke('companion:toggle', 'skills')
+  const drawer = await until('skills drawer', () => pageFor('companion'))
+  const currentMode = () => drawer.executeJavaScript('document.querySelector(".comp-mode-pill.active")?.textContent')
+  await until('skills mode', async () => (await currentMode()) === 'Skills')
+  await invoke('companion:setMode', 'passives')
+  await until('passives mode', async () => (await currentMode()) === 'Passives')
+  await invoke('companion:close')
+  assert.equal(BrowserWindow.fromWebContents(drawer).isVisible(), false)
   for (const [scene, count, value] of [['gloves', 8, 22], ['partial', 7, undefined], ['weapon', 6, 135]]) {
     const { field } = await invoke('inlay:practice', scene)
     assert.equal(field.rows.length, count, scene)
@@ -112,7 +125,7 @@ async function verify() {
   await until('reversed comparison', async () =>
     (await deltas())['Maximum life'] === (first['Maximum life'] === '+40' ? '−40' : '+40'))
   assert.equal((await invoke('state:get')).recentChecks.length, 2)
-  console.log('Passed four windows, three practice cards, both cloud settings, two pastes, unread defence and column swap.')
+  console.log('Passed lazy startup, skills and passives, three practice cards, both cloud settings, two pastes, unread defence and column swap.')
 }
 
 if (process.versions.electron) {

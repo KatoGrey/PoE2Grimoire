@@ -1,6 +1,7 @@
 // Local disk cache for Maxroll Path of Exile 2 game data files.
 // Pure Node (node:fs + node:path) with injected cacheDir so tests use temp directories safely.
 
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Poe2GameDataKind } from '@shared/poe2-types'
@@ -45,7 +46,12 @@ function skillIconCount(data: unknown): number {
   return active + support
 }
 
+function fingerprint(payload: string | Buffer) {
+  return createHash('sha256').update(payload).digest('hex')
+}
+
 export class GameDataStore {
+  private readonly digests = new Map<Poe2GameDataKind, string>()
   private readonly cacheDir: string
   private readonly bundle: Partial<Record<Poe2GameDataKind, unknown>> = {}
   private cachedLookup: GameDataLookup | null = null
@@ -65,9 +71,11 @@ export class GameDataStore {
       const path = this.filePath(kind)
       if (!existsSync(path)) continue
       try {
-        const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+        const payload = readFileSync(path)
+        const parsed: unknown = JSON.parse(payload.toString('utf8'))
         if (isJsonContainer(parsed)) {
           this.bundle[kind] = parsed
+          this.digests.set(kind, fingerprint(payload))
           changed = true
         }
       } catch {
@@ -80,7 +88,12 @@ export class GameDataStore {
   /** Persist a captured or imported game data file atomically to disk and refresh the lookup index. */
   ingest(kind: Poe2GameDataKind, data: unknown, opts?: { force?: boolean }): boolean {
     let parsed = data
+    let digest: string | undefined
     if (typeof data === 'string') {
+      // Maxroll resends the whole dictionary on navigation. Skip the parse,
+      // cache rebuild and disk write for byte-identical page captures only.
+      digest = fingerprint(data)
+      if (!opts?.force && digest === this.digests.get(kind) && existsSync(this.filePath(kind))) return false
       try {
         parsed = JSON.parse(data)
       } catch {
@@ -103,9 +116,11 @@ export class GameDataStore {
     mkdirSync(this.cacheDir, { recursive: true })
     const dest = this.filePath(kind)
     const tmp = `${dest}.tmp`
-    writeFileSync(tmp, JSON.stringify(parsed), 'utf8')
+    const payload = typeof data === 'string' ? data : JSON.stringify(parsed)
+    writeFileSync(tmp, payload, 'utf8')
     renameSync(tmp, dest)
 
+    this.digests.set(kind, digest ?? fingerprint(payload))
     this.bundle[kind] = parsed
     this.cachedLookup = null
     return true

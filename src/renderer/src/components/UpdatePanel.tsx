@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
 import type { AppState } from '@shared/types'
 import { compareSemver, type UpdateSettings } from '@shared/updater'
+import { useVisibleClock } from '@r/lib/visible-clock'
 import { poe2 } from '@r/lib/bridge'
 
 function formatMb(bytes: number): string {
@@ -29,14 +29,7 @@ export function UpdatePanel({
   const release = upd?.release
   const progress = upd?.progress
   const repoUrl = upd?.releasesUrl || releasesPage
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    setNow(Date.now())
-    if (!upd?.checkedAt) return
-    const timer = setInterval(() => setNow(Date.now()), 30_000)
-    return () => clearInterval(timer)
-  }, [upd?.checkedAt])
+  const now = useVisibleClock(30_000, upd?.checkedAt)
 
   const releaseIsNewer = Boolean(release && compareSemver(release.version, state.appVersion) > 0)
   const publishedMs = release?.publishedAt ? Date.parse(release.publishedAt) : Number.NaN

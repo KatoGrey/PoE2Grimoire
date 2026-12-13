@@ -303,6 +303,29 @@ describe('Generic GeForce NOW session binding', () => {
     expect(watcher.status().cloud).toBeUndefined()
   })
 })
+describe('local foreground hot paths', () => {
+  it('avoids desktop-wide searches between polls but checks the live foreground and its owner', () => {
+    const { watcher, state, api } = desktop()
+    state.fg = local
+    state.localRunning = true
+    const search = vi.spyOn(api, 'findGameWindow')
+    watcher.poll()
+    for (let i = 0; i < 50; i++) {
+      expect(watcher.isGameForeground()).toBe(true)
+      expect(watcher.isClipboardTargetActive()).toBe(true)
+    }
+    expect(search).toHaveBeenCalledTimes(1)
+    state.fg = other
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.isClipboardTargetActive()).toBe(false)
+    state.fg = exchange
+    expect(watcher.isClipboardTargetActive()).toBe(true)
+    state.fg = local
+    vi.spyOn(api, 'windowPid').mockReturnValue(Number(other))
+    expect(watcher.isGameForeground()).toBe(false)
+    expect(watcher.isClipboardTargetActive()).toBe(false)
+  })
+})
 
 describe('Opt-in Browser GeForce NOW targeting', () => {
   function browserDesktop(geForceNow = true, geForceNowBrowser = true) {

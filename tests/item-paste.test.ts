@@ -48,6 +48,7 @@ function desk(prices = true) {
     })
   )
   const forItem = vi.fn(async () => ({ hour: 123, rows: [] }))
+  const bubble = { showAt: vi.fn(() => 'left'), send: vi.fn() }
   const app = Object.assign(Object.create(PoE2GrimoireApp.prototype), {
     handle: (name: keyof Invokes, fn: never) => { handlers[name] = fn },
     settingsStore: { value: {
@@ -61,7 +62,7 @@ function desk(prices = true) {
     offlineMarket: { inspect },
     exchange: { forItem },
     pushState: vi.fn(),
-    bubble: { showAt: vi.fn(() => 'left'), send: vi.fn() },
+    itemWindow: { current: bubble, open: vi.fn(() => bubble) },
     ee2Status: { lastClipboardAt: 123, lastSource: 'ctrl-c' },
     activeBubble: { id: 'live', kind: 'equipment', source: 'ctrl-c' },
     lastBubbleGem: { entry: { name: 'Still active' } },
@@ -92,6 +93,7 @@ it('checks a stack and its listed lot without the watcher, bubble, current copy 
   expect(app.activeBubble.id).toBe('live')
   expect(app.lastBubbleGem.entry.name).toBe('Still active')
   expect(app.ee2Status).toEqual({ lastClipboardAt: 123, lastSource: 'ctrl-c' })
+  expect(app.itemWindow.open).not.toHaveBeenCalled()
   expect(app.bubble.showAt).not.toHaveBeenCalled()
   expect(app.bubble.send).not.toHaveBeenCalled()
 })
