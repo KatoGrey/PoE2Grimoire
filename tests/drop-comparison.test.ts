@@ -278,6 +278,17 @@ describe('manual paste evidence', () => {
     expect(view.rows).toContainEqual({ label: 'Elemental DPS', before: 0, after: 37.5, delta: 37.5 })
     expect(view.rows).toContainEqual({ label: 'Weapon DPS', before: 0, after: 82.5, delta: 82.5 })
   })
+
+  it('preserves zero physical DPS when an unread elemental range obscures the total', () => {
+    const old = paste('Death Wind', [
+      'Physical Damage: 0-0', 'Elemental Damage: #-#', 'Attacks per Second: 1.50'
+    ].join('\n'), 'Bows', 'Shortbow')
+    const next = paste('Rune Wind', 'Physical Damage: 20-40\nAttacks per Second: 1.50', 'Bows', 'Shortbow')
+    const { rows } = compareDrops([next, old], { slot: 'Weapon' })
+    expect(rows).toContainEqual({ label: 'Physical DPS', before: 0, after: 45, delta: 45 })
+    expect(rows).toContainEqual({ label: 'Weapon DPS', after: 45 })
+    expect(rows.find(row => row.label === 'Elemental DPS')).toBeUndefined()
+  })
 })
 
 describe('drop comparison in the journal', () => {

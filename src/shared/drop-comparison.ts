@@ -72,8 +72,9 @@ function properties(item: ParsedEquipment) {
       else if (+pair[2] > 0) nonzero = true
     }
   }
-  // All-zero ranges are the one complete case in which the parser omits weaponDps.
-  const zero = aps && seen.size && !nonzero && !unread.size ? 0 : undefined
+  // The parser omits weaponDps when all readable ranges are zero. Check unread
+  // ranges per component below, and across all components for the total.
+  const zero = aps && seen.size && !nonzero ? 0 : undefined
   const component = (key: 'physical' | 'elemental' | 'chaos') => {
     if (!aps || unread.has(key)) return
     return seen.has(key) ? weapon?.[key] ?? zero : weapon?.[key] || undefined
