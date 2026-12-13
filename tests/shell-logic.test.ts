@@ -293,6 +293,29 @@ describe('Library CRUD, gem progress, gear checklist, and undoRemove', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
+  it('keeps existing gem checks on preview guides after IDs resolve, including older compound keys', async () => {
+    const { writeFileSync } = await import('node:fs')
+    const checkedGems = {
+      '1:preview10-gem-iQpOWb26':true,
+      '0:2:preview10-gem-iQpOWb26:preview10-gem-rmyvDJ7l':true,
+      '1:preview10-gem-Missing1':true
+    }
+    writeFileSync(join(tempDir, 'library.json'),JSON.stringify([{key:'planner:old',variant:1,checkedGems}]))
+    const library = new Library(tempDir)
+    const key = '1:Metadata/Items/Gems/SkillGemBladePlunge'
+    expect(library.entry('planner:old')?.checkedGems).toEqual({
+      [key]:true,
+      '0:2:Metadata/Items/Gems/SkillGemBladePlunge:Metadata/Items/Gems/SupportGemImpalingBladeTwo':true,
+      '1:preview10-gem-Missing1':true
+    })
+    library.toggleGemChecked('planner:old',key,false)
+    library.flush()
+    expect(new Library(tempDir).entry('planner:old')?.checkedGems[key]).toBeUndefined()
+    library.toggleGemChecked('planner:old','1:preview10-gem-iQpOWb26',true)
+    library.flush()
+    expect(library.entry('planner:old')?.checkedGems[key]).toBe(true)
+  })
+
   it('imports a single build without changing the recipient league or overwriting matching local progress', async () => {
     const library = new Library(tempDir)
     const doc = makeGuideDoc()
@@ -526,6 +549,8 @@ describe('isAllowedPoe2Url & matchGameDataKind', () => {
 
   it('matches all 6 Maxroll PoE 2 game JSON filenames and ignores non-PoE2 or unrelated JSONs', () => {
     expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/data.min.json')).toBe('data')
+    // Preview planners fetch the pre-Duelist tree. Never save it over the released tree.
+    expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/tree404.json?aeeef759')).toBeNull()
     expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/tree405.json')).toBe('tree')
     expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/tree512.json?v=3')).toBe('tree')
     expect(matchGameDataKind('https://assets-ng.maxroll.gg/poe2planner/game/endgame.json')).toBe('endgame')

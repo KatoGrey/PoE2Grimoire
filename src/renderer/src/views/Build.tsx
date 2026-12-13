@@ -23,6 +23,34 @@ const SUB_TABS: Array<{ id: BuildSubTab; label: string }> = [
   { id: 'notes', label: 'Notes' }
 ]
 
+function RefreshGameData({ legacy }: { legacy: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  async function refresh() {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const result = await poe2.invoke('gamedata:refresh')
+      const { gameData } = await poe2.invoke('state:get')
+      setFailed(!result.ok || !gameData.kinds.data || !gameData.kinds.tree || !!gameData.outdated)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="build-tree-refresh" role="status">
+      <span>{failed ? 'Couldn’t refresh game data. Check your connection and retry.'
+        : legacy ? 'Older Maxroll data can hide skill icons and Knight passives.'
+        : 'Refresh from Maxroll to load skill icons and the passive tree.'}</span>
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void refresh()}>
+        {busy ? 'Refreshing…' : 'Refresh game data'}
+      </button>
+    </div>
+  )
+}
+
 export function Build({ state }: BuildProps) {
   const { library, activeKey, buildSubTab, following, character, settings, gameData } = state
 
@@ -261,6 +289,9 @@ export function Build({ state }: BuildProps) {
       </header>
 
       {sheet&&<Progression state={state} sheet={sheet} entry={entry}/>}
+      {sheet && (gameData.outdated || (!gameData.kinds.data && sheet.skillSteps.length > 0) ||
+        (!gameData.kinds.tree && entry.patch === '1001' && buildSubTab !== 'tree')) &&
+        <RefreshGameData legacy={!!gameData.outdated}/>}
       {/* Sub-Tabs */}
       <nav className="build-subtabs" role="tablist" aria-label="Build Sections">
         {SUB_TABS.map((t) => (

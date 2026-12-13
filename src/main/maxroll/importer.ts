@@ -4,7 +4,7 @@
 import type { Poe2GameDataKind } from '@shared/poe2-types'
 import type { GuideDoc } from '@shared/types'
 import { parseMaxrollPoe2Url } from '@shared/maxroll-url'
-import { GAME_DATA_FILES, GAME_DATA_KINDS } from '../gamedata/store'
+import { BASE_GAME_VERSION, GAME_DATA_FILES, GAME_DATA_KINDS } from '../gamedata/store'
 import { attachPlannerToGuide, guideFromLoaderData, guideFromPlannerResponse } from './capture'
 
 const GUIDE_PAGE = (slug: string) => `https://maxroll.gg/poe2/build-guides/${slug}`
@@ -124,7 +124,10 @@ export class Importer {
     const settled = await Promise.allSettled(
       GAME_DATA_KINDS.map(async (kind) => {
         const url = `${GAME_DATA_BASE}${GAME_DATA_FILES[kind]}`
-        const json = await this.getGameFile(url)
+        // The bare data URL can return an older dictionary than the versioned tree.
+        const json = kind === 'data'
+          ? await this.getGameFile(`${url}?v=${BASE_GAME_VERSION}`).catch(() => this.getGameFile(url))
+          : await this.getGameFile(url)
         return [kind, json] as const
       })
     )

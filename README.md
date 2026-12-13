@@ -2,7 +2,7 @@
 
 A Windows companion for Path of Exile 2. Follow a Maxroll guide, a Path of Building 2 build or a native PoE 2 plan. See your next passive, check support sockets and compare a drop without leaving the game.
 
-[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.7.0 release notes](docs/releases/v0.7.0.md) · [Build from source](#building--testing-from-source)
+[Windows quick start](docs/quick-start.md) · [GeForce NOW](docs/geforce-now.md) · [0.7.1 release notes](docs/releases/v0.7.1.md) · [Build from source](#building--testing-from-source)
 
 <p align="center">
   <img src="docs/screenshots/route.png" width="31%" alt="A pinned map marking the current and next passive">

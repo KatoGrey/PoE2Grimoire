@@ -8,6 +8,7 @@ import type { GearSlotKey, Poe2BuildVariantRef, Poe2PlannerProfile } from '@shar
 import type { GuideDoc, LibraryEntry, TocItem } from '@shared/types'
 import type { NativeImport } from './build/native-import'
 import { resolvePoe2Ascendancy } from './gamedata/lookup'
+import { canonicalGemCheckKey, canonicalGemChecks } from './maxroll/preview-gems'
 import { dataDir } from './paths'
 import { JsonStore, readJson, writeJson } from './store'
 
@@ -155,7 +156,7 @@ function sanitizePlannerProgress(raw: unknown): StoredGuideDoc['plannerProgressB
       variant: item.variant,
       skillStepsByVariant: sanitizedSteps(item.skillStepsByVariant),
       checkedGear: readGearChecks(item.checkedGear),
-      checkedGems: checks(item.checkedGems),
+      checkedGems: canonicalGemChecks(checks(item.checkedGems)),
       passiveMarkers: sanitizeMarkers(item.passiveMarkers),
       ascendancyMarkers: sanitizeMarkers(item.ascendancyMarkers)
     }
@@ -190,7 +191,7 @@ function normalizeLoadedEntry(raw: LibraryEntry): LibraryEntry {
     skillStepsByVariant: steps,
     skillStep: manualSkillStep({ ...raw, variant, skillStepsByVariant: steps }, variant),
     checkedGear: readGearChecks(raw.checkedGear),
-    checkedGems: raw.checkedGems && typeof raw.checkedGems === 'object' ? raw.checkedGems : {},
+    checkedGems: raw.checkedGems && typeof raw.checkedGems === 'object' ? canonicalGemChecks(raw.checkedGems) : {},
     ...(raw.checkedQuests && typeof raw.checkedQuests === 'object' ? { checkedQuests: raw.checkedQuests } : {}),
     notes: typeof raw.notes === 'string' ? raw.notes : ''
   }
@@ -513,12 +514,13 @@ export class Library {
   }
 
   toggleGemChecked(key: string, gemKey: string, checked: boolean): void {
+    const id = canonicalGemCheckKey(gemKey)
     this.store.update((list) =>
       list.map((e) => {
         if (e.key !== key) return e
         const next = { ...e.checkedGems }
-        if (checked) next[gemKey] = true
-        else delete next[gemKey]
+        if (checked) next[id] = true
+        else delete next[id]
         return { ...e, checkedGems: next }
       })
     )

@@ -1,6 +1,7 @@
 // Pure Path of Exile 2 build-sheet normalizer (GuideDoc + GameDataLookup -> Poe2BuildSheet).
 // Zero Electron or Node runtime imports so it can be shared and tested anywhere.
 
+import { canonicalGemId } from '../maxroll/preview-gems'
 import {
   GEAR_SLOT_KEYS,
   GEAR_SLOT_LABELS,
@@ -403,7 +404,7 @@ function resolveRotations(
 
     for (const entry of rawSteps) {
       if (typeof entry === 'string') {
-        const trimmed = entry.trim()
+        const trimmed = canonicalGemId(entry.trim())
         if (!trimmed) continue
         if (trimmed.includes('/')) {
           const gem = lookup.gemById(trimmed)
@@ -418,22 +419,23 @@ function resolveRotations(
         const rawEntry = entry as Obj
         const skillId = nonEmpty(rawEntry.skillId)
         const rawSkill = nonEmpty(rawEntry.skill) ?? nonEmpty(rawEntry.name)
+        const skillRef = rawSkill && canonicalGemId(rawSkill)
         let skillName = ''
         let resolvedId = skillId
 
         if (skillId) {
           const gem = lookup.gemById(skillId)
           resolvedId = gem.id
-          skillName = rawSkill ?? gem.name
-        } else if (rawSkill) {
-          if (rawSkill.includes('/')) {
-            const gem = lookup.gemById(rawSkill)
+          skillName = skillRef === gem.id ? gem.name : rawSkill ?? gem.name
+        } else if (skillRef) {
+          if (skillRef.includes('/')) {
+            const gem = lookup.gemById(skillRef)
             resolvedId = gem.id
             skillName = gem.name
           } else {
-            const byName = lookup.gemByName(rawSkill)
+            const byName = lookup.gemByName(skillRef)
             if (byName) resolvedId = byName.id
-            skillName = byName?.name ?? rawSkill
+            skillName = byName?.name ?? skillRef
           }
         }
 

@@ -419,6 +419,7 @@ export interface AppState {
   gameData: {
     ready: boolean
     kinds: Partial<Record<Poe2GameDataKind, boolean>>
+    outdated?: boolean
     updatedAt?: number
     source?: 'page' | 'import' | 'cache'
   }

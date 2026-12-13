@@ -1604,7 +1604,7 @@ export class PoE2GrimoireApp {
     p = new WebPane(which, ses, { compact: which === 'guide', adFree: () => this.settings.blockAds })
     p.on('state', (st: WebState) => this.push('web', st))
     p.on('gamedata', (kind: Poe2GameDataKind, json: unknown) => {
-      this.gamedata.ingest(kind, json)
+      if (!this.gamedata.ingest(kind, json)) return
       this.gameDataUpdatedAt = Math.max(Date.now(), (this.gameDataUpdatedAt ?? 0) + 1)
       this.gameDataSource = 'page'
       this.sheetCache.clear()
@@ -1828,10 +1828,7 @@ export class PoE2GrimoireApp {
       const fetched = await new Importer(fetch).fetchGameData()
       let count = 0
       for (const kind of GAME_DATA_KINDS) {
-        if (fetched[kind] !== undefined) {
-          this.gamedata.ingest(kind, fetched[kind])
-          count++
-        }
+        if (fetched[kind] !== undefined && this.gamedata.ingest(kind, fetched[kind])) count++
       }
       this.gameDataUpdatedAt = Math.max(Date.now(), (this.gameDataUpdatedAt ?? 0) + 1)
       this.gameDataSource = 'import'
@@ -2064,6 +2061,7 @@ export class PoE2GrimoireApp {
       gameData: {
         ready,
         kinds,
+        outdated: this.gamedata.hasLegacyGameData(),
         ...(this.gameDataUpdatedAt ? { updatedAt: this.gameDataUpdatedAt } : {}),
         ...(this.gameDataSource ? { source: this.gameDataSource } : {})
       },

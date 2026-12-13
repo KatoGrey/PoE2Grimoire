@@ -6,9 +6,10 @@ import { join } from 'node:path'
 import type { Poe2GameDataKind } from '@shared/poe2-types'
 import { createGameDataLookup, type GameDataLookup } from './lookup'
 
+export const BASE_GAME_VERSION = 405
 export const GAME_DATA_FILES: Record<Poe2GameDataKind, string> = {
   data: 'data.min.json',
-  tree: 'tree405.json',
+  tree: `tree${BASE_GAME_VERSION}.json`,
   endgame: 'endgame.json',
   gemAcquisition: 'gemAcquisition.min.json',
   tradeStats: 'trade_stats.json',
@@ -26,6 +27,13 @@ export const GAME_DATA_KINDS: readonly Poe2GameDataKind[] = [
 
 function isJsonContainer(value: unknown): value is Record<string, unknown> | unknown[] {
   return typeof value === 'object' && value !== null
+}
+
+function dictionaryVersion(data: unknown): number {
+  const version = (data as { defaultVersion?: unknown } | null)?.defaultVersion
+  if (typeof version !== 'number' && typeof version !== 'string') return 0
+  const parsed = Number(version)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0
 }
 
 export class GameDataStore {
@@ -61,16 +69,18 @@ export class GameDataStore {
   }
 
   /** Persist a captured or imported game data file atomically to disk and refresh the lookup index. */
-  ingest(kind: Poe2GameDataKind, data: unknown): void {
+  ingest(kind: Poe2GameDataKind, data: unknown): boolean {
     let parsed = data
     if (typeof data === 'string') {
       try {
         parsed = JSON.parse(data)
       } catch {
-        return
+        return false
       }
     }
-    if (!isJsonContainer(parsed)) return
+    if (!isJsonContainer(parsed)) return false
+    // The preview planner and the CDN can still serve a pre-Duelist dictionary.
+    if (kind === 'data' && dictionaryVersion(parsed) < dictionaryVersion(this.bundle.data)) return false
 
     mkdirSync(this.cacheDir, { recursive: true })
     const dest = this.filePath(kind)
@@ -80,10 +90,21 @@ export class GameDataStore {
 
     this.bundle[kind] = parsed
     this.cachedLookup = null
+    return true
   }
 
   get(kind: Poe2GameDataKind): unknown | undefined {
     return this.bundle[kind]
+  }
+
+  // Older releases stored tree404 under the tree405 filename when a preview
+  // planner opened. Keep that data usable offline until the player refreshes.
+  hasLegacyGameData(): boolean {
+    const version = dictionaryVersion(this.bundle.data)
+    if (version && version < BASE_GAME_VERSION) return true
+    const tree = this.bundle.tree as { passive_skills?: { AscendancyDuelist2Notable5?: { name?: unknown } } } | undefined
+    const name = tree?.passive_skills?.AscendancyDuelist2Notable5?.name
+    return typeof name === 'string' && name.startsWith('[DNT-UNUSED]')
   }
 
   status(): Record<Poe2GameDataKind, boolean> {

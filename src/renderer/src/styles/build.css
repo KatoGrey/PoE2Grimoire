@@ -369,6 +369,19 @@
   color: var(--accent-bright);
 }
 
+.build-tree-refresh {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--accent-bg);
+  color: var(--accent-bright);
+  font-size: 0.93em;
+  flex-shrink: 0;
+}
+.build-tree-refresh button { flex-shrink: 0; }
+
 /* Sub-tabs */
 .build-subtabs {
   display: flex;

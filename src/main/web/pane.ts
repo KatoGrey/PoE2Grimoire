@@ -4,6 +4,7 @@ import type { Poe2GameDataKind } from '@shared/poe2-types'
 import type { GuideDoc, TocItem, WebState } from '@shared/types'
 import { parseMaxrollPoe2Url, type ParsedMaxrollUrl } from '@shared/maxroll-url'
 import { tabForDigit } from '@shared/tabs'
+import { BASE_GAME_VERSION } from '../gamedata/store'
 import { guideFromLoaderData, guideFromPlannerResponse, guideFromRemixData } from '../maxroll/capture'
 import {
   AD_SLOT_CSS,
@@ -56,7 +57,9 @@ export function matchGameDataKind(url: string): Poe2GameDataKind | null {
   if (!m) return null
   const stem = m[1].toLowerCase()
   if (stem === 'data.min') return 'data'
-  if (stem.startsWith('tree')) return 'tree'
+  // Preview builds can load pre-release tree404 even with the released game
+  // dictionary. Do not let that response replace the shared character tree.
+  if (stem.startsWith('tree')) return Number(stem.slice(4)) >= BASE_GAME_VERSION ? 'tree' : null
   if (stem.startsWith('endgame')) return 'endgame'
   if (stem === 'gemacquisition.min') return 'gemAcquisition'
   if (stem === 'trade_stats') return 'tradeStats'

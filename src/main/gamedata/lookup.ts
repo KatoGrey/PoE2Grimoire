@@ -3,6 +3,7 @@
 
 import type { AnointRecipe, GemKind, Poe2Attribute, Poe2GameDataKind } from '@shared/poe2-types'
 import { PLANNER_CLASSES } from '@shared/classes'
+import { canonicalGemId } from '../maxroll/preview-gems'
 
 type Obj = Record<string, unknown>
 
@@ -1041,7 +1042,7 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     humanizeMetadataId,
 
     gemById(id: string): ResolvedGemInfo {
-      const trimmed = id.trim()
+      const trimmed = canonicalGemId(id.trim())
       if (trimmed) {
         const hit = gemsById.get(trimmed) ?? gemsByLowerId.get(trimmed.toLowerCase())
         if (hit) return hit
@@ -1079,9 +1080,9 @@ export function createGameDataLookup(bundle: Partial<Record<Poe2GameDataKind, un
     },
 
     gemAcquisition(idOrName: string): GemAcquisitionInfo | undefined {
-      const direct = findAcq(idOrName)
+      const trimmed = canonicalGemId(idOrName.trim())
+      const direct = findAcq(trimmed)
       if (direct) return direct
-      const trimmed = idOrName.trim()
       if (!trimmed) return undefined
       const gem =
         gemsById.get(trimmed) ??

@@ -512,6 +512,45 @@ describe('GameDataLookup — full bundle resolution', () => {
 })
 
 describe('GameDataStore — disk cache round-trip', () => {
+  it('keeps current gem artwork when another planner sends an older dictionary', () => {
+    const dir = makeTempDir()
+    const store = new GameDataStore(dir)
+    const current = { defaultVersion: 405, icons: { '2dart/skillicons': ['duelistplungingblade'] } }
+    const older = { defaultVersion: '404', icons: {} }
+    store.ingest('data', older)
+    expect(store.hasLegacyGameData()).toBe(true)
+    store.ingest('data', current)
+    expect(store.hasLegacyGameData()).toBe(false)
+    const lookup = store.lookup()
+    expect(store.ingest('data', JSON.stringify(older))).toBe(false)
+    expect(store.ingest('data', {})).toBe(false)
+    expect(store.lookup()).toBe(lookup)
+    const reloaded = new GameDataStore(dir)
+    reloaded.load()
+    expect(reloaded.get('data')).toEqual(current)
+    expect(reloaded.ingest('data', { ...current, defaultVersion: 406 })).toBe(true)
+    expect(reloaded.ingest('data', current)).toBe(false)
+  })
+
+  it('recognizes a legacy preview tree cached as tree405 and clears the warning on a real Knight tree', () => {
+    const dir = makeTempDir()
+    const snapshot = (name: string) => ({
+      passive_skills: { AscendancyDuelist2Notable5: { name } }
+    })
+    const obsolete = snapshot('[DNT-UNUSED] Duelist2Notable5')
+    writeFileSync(join(dir, 'tree405.json'), JSON.stringify(obsolete))
+    const store = new GameDataStore(dir)
+    store.load()
+    expect(store.hasLegacyGameData()).toBe(true)
+    expect(store.get('tree')).toEqual(obsolete)
+    store.ingest('tree', snapshot('Glorious Entrance'))
+    expect(store.hasLegacyGameData()).toBe(false)
+    const next = new GameDataStore(dir)
+    next.load()
+    expect(next.hasLegacyGameData()).toBe(false)
+    expect(next.get('tree')).toEqual(snapshot('Glorious Entrance'))
+  })
+
   it('persists ingested files to temp cacheDir and reloads them into a fresh instance', () => {
     const dir = makeTempDir()
     const store = new GameDataStore(dir)
