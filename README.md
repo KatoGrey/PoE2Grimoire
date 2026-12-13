@@ -221,7 +221,7 @@ npm run dist
 npm run share
 ```
 
-The share script checks the packaged version and native resources, then verifies every file in the ZIP. See the [offline field guide](docs/start-here.html), [verification report](docs/verification-0.7.0.md) and [release workflow](docs/releasing.md).
+The share script checks the packaged version and native resources, then verifies every file in the ZIP. See the [offline field guide](docs/start-here.html), [verification report](docs/verification-0.8.0.md) and [release workflow](docs/releasing.md).
 
 ### Project Layout
 
