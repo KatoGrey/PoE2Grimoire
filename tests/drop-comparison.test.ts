@@ -7,6 +7,7 @@ import { compareDrops } from '@shared/drop-comparison'
 import { DEFAULT_CHARACTER, DEFAULT_SETTINGS, type AppState } from '@shared/types'
 import type { BubblePayload, ParsedEquipment } from '@shared/poe2-types'
 import { parsePoe2Clipboard } from '../src/main/poe2/clipboard-parser'
+import { parseManualCheck } from '../src/main/poe2/manual-check'
 import { evaluateItemVerdict } from '../src/main/poe2/item-verdict'
 
 function equipment(name: string, mods: string, itemClass = 'Boots', base = 'Rawhide Boots') {
@@ -191,6 +192,91 @@ describe('item measures', () => {
     expect(view.rows).toContainEqual({ label: 'Weapon DPS', before: 26, after: 29, delta: 3 })
     expect(view.rows).toContainEqual({ label: 'Attacks / sec', before: 1.3, after: 1.45, delta: 0.15 })
     expect(view.rows).toContainEqual({ label: 'Weapon crit', before: 5.5, unit: '%' })
+  })
+})
+
+describe('manual paste evidence', () => {
+  function paste(name: string, lines: string, kind = 'Boots', base = 'Rawhide Boots') {
+    const parsed = parseManualCheck([
+      'Item Class: ' + kind, 'Rarity: Rare', name, base, '--------',
+      'Item Level: 73', '--------', lines
+    ].join('\n'), 'Standard')
+    if (!parsed.ok || parsed.item.kind !== 'equipment') throw new Error('Expected pasted equipment')
+    return pasted(name, parsed.item)
+  }
+
+  const bow = (name: string, elemental: string) => paste(name, [
+    'Physical Damage: 20-40', 'Elemental Damage: ' + elemental, 'Attacks per Second: 1.50'
+  ].join('\n'), 'Bows', 'Shortbow')
+
+  it('withholds a partial life total when a second source has an unread roll', () => {
+    const old = paste('Dusk Track', '+55 to maximum Life\n+# to maximum Life (rune)\n+5 to Strength')
+    const next = paste('Rune March', '+70 to maximum Life\n+7 to Strength')
+    const view = compareDrops([next, old])
+    expect(view.rows).toEqual([
+      { label: 'Maximum life', after: 70 },
+      { label: 'Strength', before: 5, after: 7, delta: 2 }
+    ])
+    expect(view.onlyA).toContainEqual({ source: 'Rune', text: '+# to maximum Life' })
+    expect(compareDrops([old, next]).rows).toContainEqual({ label: 'Maximum life', before: 70 })
+  })
+
+  it('withholds just the affected totals across combined rolls and skill categories', () => {
+    const old = paste('Dusk Track', [
+      '+10% to all Elemental Resistances', '+#% to Cold and Fire Resistances (implicit)',
+      '+5 to all Attributes', '+? to Strength (fractured)', '+10 to Spirit',
+      '+2 to Level of all Spell Skills', '+# to Level of all Spell Skills (rune)'
+    ].join('\n'))
+    const next = paste('Rune March', [
+      '+15% to all Elemental Resistances', '+8 to all Attributes', '+15 to Spirit',
+      '+3 to Level of all Spell Skills'
+    ].join('\n'))
+    expect(compareDrops([next, old]).rows).toEqual(expect.arrayContaining([
+      { label: 'Cold res.', after: 15, unit: '%' }, { label: 'Fire res.', after: 15, unit: '%' },
+      { label: 'Lightning res.', before: 10, after: 15, delta: 5, unit: '%' },
+      { label: 'Strength', after: 8 }, { label: 'Spell skills', after: 3 },
+      { label: 'Spirit', before: 10, after: 15, delta: 5 }
+    ]))
+  })
+
+  it.each(['#-#', '5-10 (augmented), #-#', '5-'])('withholds incomplete weapon DPS for %s', elemental => {
+    const view = compareDrops([bow('Rune Wind', '20-30'), bow('Death Wind', elemental)], { slot: 'Weapon' })
+    expect(view.rows).toContainEqual({ label: 'Weapon DPS', after: 82.5 })
+    expect(view.rows).toContainEqual({ label: 'Elemental DPS', after: 37.5 })
+    expect(view.rows).toContainEqual({ label: 'Physical DPS', before: 45, after: 45, delta: 0 })
+  })
+
+  it('collapses the same mace under equivalent class labels', () => {
+    const mace = (kind: string) => paste('Skull Breaker', '+10 to Strength', kind, 'Club')
+    const view = compareDrops([mace('One Hand Maces'), { ...mace('One-Hand Maces'), id: 'second' }])
+    expect(view.drops).toHaveLength(1)
+    expect(view.b).toBeUndefined()
+  })
+
+  it('distinguishes a measured zero socket count from a missing or unread count', () => {
+    const next = paste('Rune March', 'Sockets: S')
+    expect(compareDrops([next, paste('Dusk Track', 'Sockets: 0')]).rows).toEqual([
+      { label: 'Sockets', before: 0, after: 1, delta: 1 }
+    ])
+    for (const lines of ['Sockets: ???', 'Sockets: S #', 'Armour: 100']) {
+      expect(compareDrops([next, paste('Dusk Track', lines)]).rows).toContainEqual({ label: 'Sockets', after: 1 })
+    }
+  })
+
+  it('distinguishes an explicit zero damage range from a missing property', () => {
+    const next = bow('Rune Wind', '20-30 (augmented), 4-6 (augmented)')
+    const previous = bow('Death Wind', '0-0')
+    const view = compareDrops([next, previous], { slot: 'Weapon2' })
+    expect(view.rows).toContainEqual({ label: 'Elemental DPS', before: 0, after: 45, delta: 45 })
+    expect(view.rows).toContainEqual({ label: 'Weapon DPS', before: 45, after: 90, delta: 45 })
+    expect(view.rows.find(row => row.label === 'Chaos DPS')).toBeUndefined()
+  })
+
+  it('preserves a genuine zero even when every listed damage range is zero', () => {
+    const old = paste('Death Wind', 'Elemental Damage: 0-0\nAttacks per Second: 1.50', 'Bows', 'Shortbow')
+    const view = compareDrops([bow('Rune Wind', '20-30'), old], { slot: 'Weapon' })
+    expect(view.rows).toContainEqual({ label: 'Elemental DPS', before: 0, after: 37.5, delta: 37.5 })
+    expect(view.rows).toContainEqual({ label: 'Weapon DPS', before: 0, after: 82.5, delta: 82.5 })
   })
 })
 

@@ -22,13 +22,76 @@ function modifiers(item: ParsedEquipment): Modifier[] {
 
 const lineKey = ({ source, text }: Modifier) => source + ' ' + text.trim().replace(/\s+/g, ' ').toLowerCase()
 
+// A paste can include a second, unreadable roll for a stat already measured.
+// Use the shared matcher to identify affected keys only. Never add the placeholder to a total.
+function completeMeasures(item: ParsedEquipment) {
+  const values = measureGear(item)
+  const unread = values.mods.flatMap(line => {
+    const roll = /^([+#?\d-][^%\s]*)(%?\s+.+)$/.exec(line)
+    return roll && !/^[+-]?\d+(?:\.\d+)?$/.test(roll[1]) ? ['0' + roll[2]] : []
+  })
+  if (!unread.length) return values
+  const affected = measureGear({ ...item, spirit: undefined }, unread)
+  for (const key of ['life', 'mana', 'spirit', 'movement', 'attack', 'cast', 'spell'] as const) {
+    if (affected[key] !== undefined) delete values[key]
+  }
+  for (const group of ['attr', 'res', 'maxRes'] as const) {
+    for (const key of Object.keys(affected[group])) Reflect.deleteProperty(values[group], key)
+  }
+  for (const key of affected.levels.keys()) values.levels.delete(key)
+  return values
+}
+
+// The clipboard parser defaults omitted socket and damage properties to zero
+// and sums any readable ranges. Check the original properties for completeness.
+function properties(item: ParsedEquipment) {
+  const weapon = item.weaponDps
+  let sockets: number | undefined = item.sockets || undefined
+  let aps = weapon?.aps
+  let nonzero = false
+  const seen = new Set<string>()
+  const unread = new Set<string>()
+  for (const raw of item.raw.split(/\r\n?|\n/)) {
+    const line = raw.trim().toLowerCase().replace(/\s*\((?:augmented|fire|cold|lightning|physical|chaos)\)/g, '')
+    if (line.startsWith('sockets:')) {
+      sockets = /^sockets:\s*(?:\d+|[srgbwao](?:[-\s]+[srgbwao])*)$/.test(line) ? item.sockets : undefined
+      continue
+    }
+    if (line.startsWith('attacks per second:')) {
+      const rate = /^attacks per second:\s*(\d+(?:\.\d+)?)$/.exec(line)
+      aps = rate && Number.isFinite(+rate[1]) && +rate[1] > 0 ? +rate[1] : undefined
+      continue
+    }
+    const damage = /^(physical|chaos|elemental|fire|cold|lightning) damage:\s*(.*)$/.exec(line)
+    if (!damage) continue
+    const kind = ['fire', 'cold', 'lightning'].includes(damage[1]) ? 'elemental' : damage[1]
+    seen.add(kind)
+    for (const range of damage[2].split(',')) {
+      const pair = /^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/.exec(range.trim())
+      if (!pair || !Number.isFinite(+pair[2]) || +pair[1] > +pair[2]) unread.add(kind)
+      else if (+pair[2] > 0) nonzero = true
+    }
+  }
+  // All-zero ranges are the one complete case in which the parser omits weaponDps.
+  const zero = aps && seen.size && !nonzero && !unread.size ? 0 : undefined
+  const component = (key: 'physical' | 'elemental' | 'chaos') => {
+    if (!aps || unread.has(key)) return
+    return seen.has(key) ? weapon?.[key] ?? zero : weapon?.[key] || undefined
+  }
+  return {
+    sockets, aps, critChance: weapon?.critChance,
+    total: aps && !unread.size ? weapon?.total ?? zero : undefined,
+    physical: component('physical'), elemental: component('elemental'), chaos: component('chaos')
+  }
+}
+
 function dropFor(check: BubblePayload) {
   if (check.source === 'hover') return
   const item = copiedItem(check)
   if (item?.kind !== 'equipment' || item.unidentified || !item.slotCandidates.length) return
   const { id, source, at } = check
   const icon = check.kind === 'inlay' ? check.hint.icon : check.icon
-  return { id, source, at, item, icon, lines: modifiers(item), league: check.price?.league }
+  return { id, source, at, item, icon, lines: modifiers(item), league: check.price?.league, properties: properties(item) }
 }
 
 type Drop = NonNullable<ReturnType<typeof dropFor>>
@@ -42,9 +105,9 @@ function recentDrops(checks: BubblePayload[], selection: DropSelection) {
     const { item, lines, id } = drop
     const { armour, energyShield, evasion, block } = item.defences ?? {}
     const key = JSON.stringify([
-      item.itemClass, item.name, item.baseType, item.rarity, item.ilvl, item.quality,
-      item.corrupted, item.mirrored, item.sockets, armour, energyShield, evasion, block,
-      item.weaponDps, item.spirit, item.requirements.level,
+      item.slotCandidates, item.name, item.baseType, item.rarity, item.ilvl, item.quality,
+      item.corrupted, item.mirrored, drop.properties, armour, energyShield, evasion, block,
+      item.spirit, item.requirements.level,
       lines.map(lineKey).sort()
     ])
     if (!seen.has(key) || id === selection.a || id === selection.b) seen.set(key, drop)
@@ -79,9 +142,9 @@ function uniqueLines(a: Modifier[], b: Modifier[]) {
 
 // Unlike a recorded gear verdict, these two copies may both be incomplete.
 // A missing roll stays unknown, even when we have a value for the other item.
-function readings(a: ParsedEquipment, b: ParsedEquipment): DropRow[] {
-  const first = measureGear(a)
-  const second = measureGear(b)
+function readings({ item: a, properties: from }: Drop, { item: b, properties: to }: Drop): DropRow[] {
+  const first = completeMeasures(a)
+  const second = completeMeasures(b)
   const rows: DropRow[] = []
   const add = (label: string, before?: number, after?: number, unit?: '%') => {
     if (!Number.isFinite(before)) before = undefined
@@ -92,14 +155,12 @@ function readings(a: ParsedEquipment, b: ParsedEquipment): DropRow[] {
     rows.push(row)
   }
 
-  const from = a.weaponDps
-  const to = b.weaponDps
-  add('Weapon DPS', from?.total, to?.total)
-  add('Physical DPS', from?.physical || undefined, to?.physical || undefined)
-  add('Elemental DPS', from?.elemental || undefined, to?.elemental || undefined)
-  add('Chaos DPS', from?.chaos || undefined, to?.chaos || undefined)
-  add('Attacks / sec', from?.aps, to?.aps)
-  add('Weapon crit', from?.critChance, to?.critChance, '%')
+  add('Weapon DPS', from.total, to.total)
+  add('Physical DPS', from.physical, to.physical)
+  add('Elemental DPS', from.elemental, to.elemental)
+  add('Chaos DPS', from.chaos, to.chaos)
+  add('Attacks / sec', from.aps, to.aps)
+  add('Weapon crit', from.critChance, to.critChance, '%')
   for (const key of new Set([...first.levels.keys(), ...second.levels.keys()])) {
     const title = key ? key.charAt(0).toUpperCase() + key.slice(1) : 'All'
     add(title + ' skills', first.levels.get(key), second.levels.get(key))
@@ -122,7 +183,7 @@ function readings(a: ParsedEquipment, b: ParsedEquipment): DropRow[] {
   add('Spell damage', first.spell, second.spell, '%')
   add('Cast speed', first.cast, second.cast, '%')
   add('Attack speed', first.attack, second.attack, '%')
-  add('Sockets', a.sockets || undefined, b.sockets || undefined)
+  add('Sockets', from.sockets, to.sockets)
   return rows
 }
 
@@ -140,7 +201,7 @@ export function compareDrops(checks: BubblePayload[], selection: DropSelection =
     (selection.slot !== undefined && !slot)
   return {
     drops, a, b, alternatives, slots, slot, stale,
-    rows: a && b && slot ? readings(a.item, b.item) : [],
+    rows: a && b && slot ? readings(a, b) : [],
     onlyA: a && b && slot ? uniqueLines(a.lines, b.lines) : [],
     onlyB: a && b && slot ? uniqueLines(b.lines, a.lines) : []
   }
