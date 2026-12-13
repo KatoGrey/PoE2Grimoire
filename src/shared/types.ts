@@ -241,6 +241,8 @@ export interface Ee2Settings {
 }
 
 export interface Settings {
+  /** Local gear minimums for each guide, variant and equipment slot. */
+  hunt?: import('./hunt').HuntGoal[]
   journey: {enabled:boolean; path:string}
   geForceNow?: boolean
   geForceNowBrowser?: boolean

@@ -336,7 +336,7 @@ export function Build({ state }: BuildProps) {
         <PassiveTreeView key={requestKey} following={isFollowed} level={character.level} entry={entry} sheet={sheet} gameDataUpdatedAt={gameData.updatedAt} />
       ) : (
         <div className="codex-scroll">
-          {buildSubTab === 'gear' && <Paperdoll entry={entry} sheet={sheet} character={character} />}
+          {buildSubTab === 'gear' && <Paperdoll entry={entry} sheet={sheet} character={character} settings={settings} following={isFollowed} />}
           {buildSubTab === 'skills' && <SkillsView entry={entry} sheet={sheet} character={character} />}
           {buildSubTab === 'plan' && <PlanView entry={entry} sheet={sheet} character={character} />}
           {buildSubTab === 'notes' && (

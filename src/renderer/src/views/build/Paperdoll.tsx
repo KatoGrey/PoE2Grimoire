@@ -8,17 +8,20 @@ import {
   type Poe2GearItem,
   type Poe2JewelItem
 } from '@shared/poe2-types'
-import type { Character, LibraryEntry } from '@shared/types'
+import type { Character, LibraryEntry, Settings } from '@shared/types'
 import { gearChecked, hasGearTarget } from '@shared/gear-progress'
 import { PoeTooltip } from '@r/components/PoeTooltip'
 import { Art, useInspect } from '@r/components/Art'
 import { ResAttrBar } from '@r/components/ResAttrBar'
 import { poe2, rarityColor } from '@r/lib/bridge'
+import { PersonalGoals } from './PersonalGoals'
 
 interface PaperdollProps {
   entry: LibraryEntry
   sheet: Poe2BuildSheet
   character: Character
+  settings: Settings
+  following: boolean
 }
 
 type InspectRef =
@@ -41,7 +44,7 @@ function SocketPips({ total, filled }: { total: number; filled: number }) {
   )
 }
 
-export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
+export function Paperdoll({ entry, sheet, character, settings, following }: PaperdollProps) {
   const { inspect, clear, tooltip } = useInspect()
   const [weaponSet, setWeaponSet] = useState<1 | 2>(1)
   const [viewMode, setViewMode] = useState<'paperdoll' | 'list'>('paperdoll')
@@ -250,6 +253,16 @@ export function Paperdoll({ entry, sheet, character }: PaperdollProps) {
           Gear Checklist: <strong style={{ color: 'var(--ink-bright)' }}>{totalChecked}</strong> / {targets.length}
         </span>
       </div>
+
+      <PersonalGoals
+        key={`${entry.key}:${sheet.variantIndex}`}
+        settings={settings}
+        guideKey={entry.key}
+        variant={sheet.variantIndex}
+        following={following}
+        pinnedSlot={pinnedRef?.kind === 'gear' ? pinnedRef.slot : undefined}
+        defaultSlot={targets[0]?.slot ?? mainWeaponSlot}
+      />
 
       <div className="paperdoll-layout">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -1,0 +1,122 @@
+.hunt-panel {
+  container: hunt / inline-size;
+  min-width: 0;
+  border-block: 1px solid var(--bronze-mid);
+  background: linear-gradient(110deg, #211d18, #15151a 48%, #101116);
+  box-shadow: inset 0 1px #e9ce9e0d;
+  font-size: 15px;
+}
+
+.hunt-panel > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 39px;
+  padding: 7px 14px 7px 11px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--bronze-sheen);
+}
+.hunt-panel > summary:hover { background: var(--accent-bg) }
+.hunt-panel > summary:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: -2px }
+.hunt-panel > summary .gr-mark { width: 20px; height: 20px; color: var(--accent-bright) }
+.hunt-panel > summary .font-display { color: inherit; font-size: 14px; white-space: nowrap }
+.hunt-summary {
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+.hunt-panel > summary::after {
+  content: '';
+  flex: 0 0 7px;
+  height: 7px;
+  border: solid var(--bronze-gilt);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.hunt-panel[open] > summary::after { transform: translateY(2px) rotate(225deg) }
+
+.hunt-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--bronze-dark);
+  background: #0c0d10b0;
+}
+.hunt-context, .hunt-context label, .hunt-row, .hunt-reset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hunt-context { justify-content: space-between; flex-wrap: wrap }
+.hunt-context label { color: var(--bronze-sheen) }
+.hunt-context > span { color: var(--accent-bright) }
+.hunt-content p, .hunt-editor label {
+  margin: 0;
+  color: #c1b8aa;
+  font-size: 14px;
+  line-height: 1.3;
+}
+.hunt-editor { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) }
+.hunt-editor form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px auto;
+  gap: 6px;
+  align-items: end;
+}
+.hunt-editor label { display: grid; min-width: 0; gap: 4px }
+.hunt-panel :is(.field-input, .field-select) {
+  width: 100%;
+  min-width: 0;
+  height: 33px;
+  padding: 4px 7px;
+  font-size: 15px;
+  text-overflow: ellipsis;
+}
+.hunt-context .field-select { width: 142px }
+.hunt-panel optgroup { background: var(--bg-obsidian); color: var(--bronze-sheen) }
+.hunt-panel option:disabled { color: var(--ink-muted) }
+.hunt-panel .btn { min-height: 30px; padding: 4px 9px; font-size: 14px }
+.hunt-editor button[type="submit"] { height: 33px }
+.hunt-editor form .btn-ghost { grid-column: 1 / -1; justify-self: end }
+.hunt-editor [role="alert"] { grid-column: 1 / -1; color: var(--verdict-warn) }
+.hunt-row {
+  padding: 3px 0 3px 8px;
+  border-block-start: 1px solid #d5b87a30;
+  gap: 3px;
+  line-height: 1.16;
+}
+.hunt-row[data-editing="true"] { box-shadow: inset 2px 0 var(--accent); background: var(--accent-bg) }
+.hunt-row > span { flex: 1; overflow-wrap: anywhere }
+.hunt-row > strong { color: var(--accent-bright); white-space: nowrap; font-weight: 600 }
+.hunt-row .btn { color: var(--ink) }
+.hunt-row .btn:last-child { font-size: 19px; line-height: 1; color: var(--ink-dim) }
+.hunt-row .btn:last-child:hover { color: #ffc3af }
+.hunt-reset { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid #d5b87a30; padding-top: 3px }
+
+@container hunt (max-width: 435px) {
+  .hunt-content { padding: 9px }
+  .hunt-editor form { grid-template-columns: minmax(0, 1fr) auto auto }
+  .hunt-editor form label:first-child { grid-column: 1 / -1 }
+  .hunt-editor form .btn-ghost { grid-column: auto }
+  .hunt-editor button:only-of-type { grid-column: 2 / -1 }
+}
+@container hunt (max-width: 310px) {
+  .hunt-panel > summary { gap: 6px; padding-inline: 8px 11px }
+  .hunt-panel > summary .gr-mark { display: none }
+  .hunt-summary { font-size: 13px }
+  .hunt-panel .btn { padding-inline: 7px }
+}
+@container hunt (min-width: 810px) {
+  .hunt-content { grid-template-columns: 170px minmax(0, 1fr); column-gap: 16px }
+  .hunt-context { flex-direction: column; align-items: start; justify-content: start; gap: 5px }
+  .hunt-context label { width: 100%; display: grid; gap: 4px; font-size: 14px; line-height: 1.3 }
+  .hunt-content p { grid-column: 1 / -1 }
+  .hunt-editor { align-items: start }
+}
+@container hunt (min-width: 960px) {
+  .hunt-editor:has(form):has(.hunt-saved) { grid-template-columns: minmax(430px, 1.3fr) minmax(280px, 1fr); gap: 18px }
+}

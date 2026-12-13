@@ -1,4 +1,5 @@
 import { normalizeSides } from '../shared/inspection'
+import { normalizeHunt } from '@shared/hunt'
 import {
   DEFAULT_SETTINGS,
   POE2_ACCENTS,
@@ -150,6 +151,8 @@ export function normalizeSettings(raw: unknown): Settings {
     }
   }
 
+  const hunt = normalizeHunt(s.hunt)
+  if (hunt.length) out.hunt = hunt
   if (windowBounds) out.windowBounds = windowBounds
   return out
 }
