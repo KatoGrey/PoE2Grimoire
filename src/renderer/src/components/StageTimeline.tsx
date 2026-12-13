@@ -55,7 +55,7 @@ export function StageTimeline({ ref, plan, open }: Props) {
   const { steps, current, manual, next } = plan
   const [preview, select] = useState<number>()
   const [expanded, expand] = useState(false)
-  const { index, before, stage, missing, changes } = useMemo(() => stageTransition(plan, preview), [plan, preview])
+  const { index, before, stage, missing, changes, ranks } = useMemo(() => stageTransition(plan, preview), [plan, preview])
   const panelId = useId()
   const rail = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -88,7 +88,8 @@ export function StageTimeline({ ref, plan, open }: Props) {
   const spirit = before && before.totalSpirit !== stage.totalSpirit
     ? before.totalSpirit + ' → ' + stage.totalSpirit + ' Spirit'
     : stage.totalSpirit ? stage.totalSpirit + ' Spirit' : undefined
-  const summary = changes.length ? changes.length + (changes.length === 1 ? ' change' : ' changes') : 'Review'
+  const count = changes.length + ranks.length
+  const summary = count ? count + (count === 1 ? ' change' : ' changes') : 'Review'
   return (
     <section className="stage-timeline" aria-label="Build timeline" onKeyDown={event => {
       if (event.key === 'Escape' && expanded) {
@@ -138,7 +139,7 @@ export function StageTimeline({ ref, plan, open }: Props) {
         <button className="st-toggle" type="button" ref={toggle} aria-expanded={expanded} aria-controls={panelId}
           onClick={() => expand(!expanded)}>
           <span className="st-icons">
-            {changes.slice(0, 3).map(({ gem }, i) => <Art key={i} icon={gem.icon} name={gem.name} size={24} />)}
+            {[...changes, ...ranks].slice(0, 3).map(({ gem }, i) => <Art key={i} icon={gem.icon} name={gem.name} size={24} />)}
           </span>
           {expanded ? 'Hide changes' : summary} <span aria-hidden="true">{expanded ? '▴' : '▾'}</span>
         </button>
@@ -152,7 +153,27 @@ export function StageTimeline({ ref, plan, open }: Props) {
           <ul className="st-changes" key={index} tabIndex={0} aria-label="Skill and socket changes">
             {changes.map((change, i) => <GemChange key={i} change={change} />)}
           </ul>
-        ) : <p>{before ? 'No changes to skills or links.' : 'No enabled skills in this stage.'}</p>}
+        ) : !ranks.length && <p>{before ? 'No changes to skills or links.' : 'No enabled skills in this stage.'}</p>}
+        {ranks.length > 0 && (
+          <details key={'ranks-' + index} className="st-ranks" open={ranks.length <= 3}>
+            <summary>Gem levels &amp; quality · {ranks.length}</summary>
+            <ul tabIndex={0} aria-label="Gem level and quality changes">
+              {ranks.map(({ gem, slot, level, quality }, i) => (
+                <li key={i}>
+                  <Art icon={gem.icon} name={gem.name} size={22} />
+                  <div>
+                    <strong>{gem.name}</strong>
+                    {(slot.socket || slot.copy || slot.weaponSet !== 'both') && ' · ' + slotLabel(slot)}
+                    <span>{[
+                      level && 'Lv ' + level.from + ' → ' + level.to,
+                      quality && 'Quality ' + quality.from + '% → ' + quality.to + '%'
+                    ].filter(Boolean).join(' · ')}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <footer>
           <span>Active stage · {steps[current].name}</span>
           <button type="button" onClick={() => open('skills')}>Open skills ›</button>

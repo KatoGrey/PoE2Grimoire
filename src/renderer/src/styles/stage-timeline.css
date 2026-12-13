@@ -104,7 +104,7 @@
 }
 .st-track button[aria-pressed=true] strong { color: var(--accent-bright) }
 .stage-timeline button:hover:enabled { background-color: #deb97812; color: #ffebc2 }
-.stage-timeline :is(button, .st-changes):focus-visible { outline: 2px solid #ffe6af; outline-offset: -2px }
+.stage-timeline :is(button, summary, ul):focus-visible { outline: 2px solid #ffe6af; outline-offset: -2px }
 
 .st-boundary, .stage-timeline footer {
   gap: 6px 18px;
@@ -116,7 +116,7 @@
 .st-boundary { background: #0c0d11a6; font-size: 1.02em }
 .st-boundary strong { color: #fff0cd }
 .st-boundary b { margin-left: auto; color: var(--spirit); font-weight: 500 }
-.st-changes {
+.st-changes, .st-ranks ul {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(17em, 100%), 1fr));
   gap: 1px;
@@ -127,7 +127,7 @@
   overflow: auto;
   background: #302d27;
 }
-.st-changes li {
+.st-changes li, .st-ranks li {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -142,6 +142,17 @@
 .st-changes [data-change=remove] b { color: color-mix(in srgb, var(--verdict-bad) 56%, white) }
 .st-changes div > span, .st-changes small { display: block; color: #c9c0b2; margin-top: 2px }
 .st-changes small { color: #a6cfc9; font-size: .92em }
+.st-ranks summary {
+  border-top: 1px solid #443b2d;
+  cursor: pointer;
+  padding: 8px var(--st-pad);
+  color: #e8d2a6;
+}
+.st-ranks summary:hover { color: #fff0cd; background: #deb97812 }
+.st-ranks ul { max-height: 10em }
+.st-ranks li { padding-block: 6px; font-size: .97em; color: #c9c0b2 }
+.st-ranks strong { font-weight: 500; color: #f2e7d4 }
+.st-ranks div > span { display: block; color: #a6cfc9 }
 .stage-timeline p { margin: 12px var(--st-pad) }
 .stage-timeline footer { padding-block: 5px }
 .stage-timeline footer span { margin-right: auto }

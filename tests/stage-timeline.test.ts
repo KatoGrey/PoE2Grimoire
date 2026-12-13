@@ -78,6 +78,82 @@ it('identifies a swap between two copies of the same skill in the same weapon se
   expect(html).toContain('Arc (2) #2 → Arc (1) #2')
 })
 
+it('preserves intact duplicate setups when a copy disappears, appears or changes position', () => {
+  const pierce = group('Arc', ['Pierce'])
+  const echo = group('Arc', ['Echo'])
+  const plan = stageTimeline([
+    step(0, 'Start', [pierce, echo]),
+    step(1, 'Keep Echo', [group('Arc', ['Echo'])]),
+    step(2, 'Restore', [group('Arc', ['Pierce']), group('Arc', ['Echo'])]),
+    step(3, 'Reverse', [group('Arc', ['Echo']), group('Arc', ['Pierce'])])
+  ], 1, { variant: 0 }, 0)!
+  expect(stageTransition(plan, 1).changes).toMatchObject([
+    { kind: 'remove', gem: { id: 'Arc' }, from: { copy: 1 } },
+    { kind: 'remove', gem: { id: 'Pierce' }, from: { copy: 1 } }
+  ])
+  expect(stageTransition(plan, 2).changes).toMatchObject([
+    { kind: 'add', gem: { id: 'Arc' }, to: { copy: 1 } },
+    { kind: 'add', gem: { id: 'Pierce' }, to: { copy: 1 } }
+  ])
+  expect(stageTransition(plan, 3).changes).toEqual([])
+})
+
+it('reports level and quality changes on retained gems only when both values are known', () => {
+  const old = group('Arc', ['Echo', 'Tempo'])
+  const next = group('Arc', ['Echo', 'Tempo'])
+  old.active.level = 7
+  next.active.level = 8
+  old.active.quality = 0
+  next.active.quality = 10
+  old.supports[0].quality = 12
+  next.supports[0].quality = 0
+  old.supports[1].level = 4
+  next.supports[1].quality = 10
+  const plan = stageTimeline([step(0, 'Start', [old]), step(1, 'Improve', [next])], 1, { variant: 0 }, 0)!
+  expect(stageTransition(plan).ranks).toMatchObject([
+    { gem: { id: 'Arc' }, level: { from: 7, to: 8 }, quality: { from: 0, to: 10 } },
+    { gem: { id: 'Echo' }, quality: { from: 12, to: 0 }, slot: { skill: 'Arc', socket: 1 } }
+  ])
+  const html = renderToStaticMarkup(h(StageTimeline, { plan, open: () => {} }))
+  expect(html).toContain('Lv 7 → 8')
+  expect(html).toContain('Quality 0% → 10%')
+  expect(html).toContain('Quality 12% → 0%')
+  expect(html).not.toContain('No changes')
+  expect(html).toContain('2 changes')
+})
+
+it('does not downgrade or upgrade an unchanged copy when identical links have different gem levels', () => {
+  const low = group('Arc', ['Echo'])
+  const high = group('Arc', ['Echo'])
+  low.active.level = 7
+  high.active.level = 12
+  const plan = stageTimeline([
+    step(0, 'Start', [low, high]), step(1, 'Keep', [high])
+  ], 1, { variant: 0 }, 0)!
+  const { changes, ranks } = stageTransition(plan)
+  expect(ranks).toEqual([])
+  expect(changes).toMatchObject([
+    { kind: 'remove', gem: { id: 'Arc', level: 7 } }, { kind: 'remove', gem: { id: 'Echo' } }
+  ])
+})
+
+it('keeps a long set of rank changes compact while still showing a moved support and its new rank', () => {
+  const old = group('Spark', ['Echo'])
+  const next = group('Bolt', ['Echo'])
+  old.supports[0].level = 3
+  next.supports[0].level = 4
+  const skills = (level: number) => ['Arc', 'Storm', 'Blink', 'Orb'].map(name => ({
+    ...group(name, []), active: { ...gem(name), level }
+  }))
+  const plan = stageTimeline([
+    step(0, 'Start', [old, ...skills(1)]), step(1, 'Improve', [next, ...skills(2)])
+  ], 1, { variant: 0 }, 0)!
+  const html = renderToStaticMarkup(h(StageTimeline, { plan, open: () => {} }))
+  expect(html).toContain('Spark #1 → Bolt #1')
+  expect(html).toContain('Lv 3 → 4')
+  expect(html).toMatch(/<details(?![^>]* open)[^>]*><summary>[^<]*5/)
+})
+
 it('does not advise removing or reacquiring every gem across a gap in the guide', () => {
   const plan = stageTimeline([steps[0], step(1, 'Empty', []), steps[2]], 1, { variant: 0 }, 0)!
   expect(stageTransition(plan)).toMatchObject({ missing: true, changes: [] })
